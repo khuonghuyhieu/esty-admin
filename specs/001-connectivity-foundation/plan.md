@@ -1,5 +1,59 @@
 # Implementation plan: Connectivity foundation
 
+## BE Actions UX split — approved source/local design
+
+**Problem and authority.** The owner approved separate CI, routine deployment and maintenance entrypoints. Work stays in the original dirty `main` worktree. Effective published comparison is `76b2e8679ba177a1c22be4d88c1ab5fd088b99e1`; local HEAD remains `8828705`. Before writes, full status, HEAD/index/origin diffs and tracked-source SHA-256 inventory were saved in the local evidence bundle. The only preexisting difference against origin/main is the unpublished T302 evidence amendment below. Preserve it and all T303 acceptance. No refs/index/publication, extra workers, external operations, installs or private/auth reads are authorized.
+
+**Solution.** Three direct workflows, sharing the existing `routine-retained.mjs`, `ci-delivery.ts`, provider, journal and diagnostic runtime. `be-ci.yml` owns the sole direct `checks` job named exactly `BE required checks`. `be-deploy.yml` is `BE Deploy`, with input-free `workflow_dispatch` and direct `routine_candidate`, `production`, `completion` jobs. Keep `be-delivery.yml` at its existing path/identity (historical ID `404086547`) for maintenance and activation only. Keep its production job ID/name, environment, claim steps and historical audit namespace. Do not introduce reusable workflows: their prefixed job names and caller/callee workflow identity would add avoidable compatibility risks. Small checkout/relay/receipt orchestration is repeated, not release logic; no copied controller, migration or provider implementation.
+
+| Event/form | Before | After |
+| --- | --- | --- |
+| PR | BE delivery: checks → completion, plus skipped retrieval/candidate/production/activation nodes | BE CI: direct `BE required checks` (build, test, package, diagnostics) only |
+| main push | Same mixed graph; tested artifact produced by be-delivery | BE CI: same direct check and immutable artifact, no release nodes |
+| Routine main dispatch | Five custom fields: mode, release_run_id, release_artifact_id, activation_artifact_id, held_incident; candidate → production → completion amid skipped maintenance nodes | BE Deploy: zero custom inputs; resolve exact dispatch SHA → protected same-artifact production → honest completion |
+| Maintenance dispatch | Same five-field form and mixed CI/recovery graph | Existing be-delivery identity: migration/strict-cutover/activation inputs; retrieval → existing protected production or activation → completion; no CI or routine-main candidate |
+
+**Identity and safety contract.** Routine mode is code-owned `current-schema-only`, not synthesized from a caller selector. Reject any custom dispatch input and wrong workflow ref. Authenticate exact repository ID/name, current main, remote workflow registry path/state/ID and matching run path/ID; new numeric workflow IDs are discovered remotely, never guessed or accepted from an environment string. Resolve only successful first-attempt push runs from `be-ci.yml` at the exact dispatch SHA, then revalidate producer check, immutable artifact metadata/archive, controller/source/tree and frozen same-run request before effects. Explicit maintenance may consume the new CI producer with the same independent identity checks; immutable historical proof functions retain their old same-workflow bindings and byte pins. Keep `production` direct so runtime `GITHUB_JOB` and historical maintenance job names do not change.
+
+`be-production`, approval policy, credential-isolated steps, `esty-admin-be-production` / `cancel-in-progress: false`, durable journal/replay fences, deployment ID and final `api.lovora.us` checks remain unchanged. Candidate selection gets repository policy and read-only GitHub credentials only, no production environment/secrets. Routine production has no SQL step or migration inputs. No approval/environment/branch configuration changes are included.
+
+**Versioned handoff versus immutable history.** New live selection receipts use version2 with frozen controller/producer registry path+ID. Current execution reads require version2 and fresh reauthentication must match those identities. The existing version1 explicit-selection shape remains valid only as historical proof data for the unchanged source-bound failed-authorization/history verifiers; it is not upgraded, given invented workflow IDs or accepted as a live execution handoff. The first full regression run exposed this distinction; preserve its failed evidence and the narrow correction rather than weakening historical byte/profile guards.
+
+**Rollout and history validation.** Publish the removal of PR/push from be-delivery together with the dedicated direct CI job, so only one workflow emits the required context. Existing strict protected-main context `BE required checks`, GitHub Actions app `15368`, must remain unchanged. The PR and first main push must confirm the actual effective check name and graph on GitHub; local YAML cannot prove either. After merge, wait for successful new `be-ci.yml` push CI and its exact immutable artifact before any new BE Deploy dispatch. Old be-delivery artifacts are not an automatic routine fallback. Confirm new workflow registry identities, zero-input UI, protected approval/serialization and hosted missing-artifact refusal under separate authority. T302 stays open; T303 remains dated accepted evidence, not new-workflow acceptance. Preserve all historical fixture/workflow bytes and run maintenance/activation regressions against the original bindings.
+
+**Verification plan.** Existing Node24/dependencies only: compiler; parsed workflow triggers/jobs/permissions/env/concurrency and Bash checks; executable context, missing/wrong producer/artifact, registry/path/ref/identity and tampered relay tests; gate/completion and affected historical maintenance regressions; emitted synthetic resolver → protected ingress → same-artifact create/promotion/domain journey with real network/SQL denied. Record exact commands, counts, failures and syntax-tool availability. Coordinator owns independent review after `READY_FOR_REVIEW / STOP WRITES`.
+
+### Source/local verification — READY_FOR_REVIEW
+
+T304–T307 are complete for source/local scope. Final Node24.22.1 TypeScript compilation exited0. Corrected focused selection passed **225/225**, zero skips. Final CI/release/artifact run passed **1,192/1,196**, zero failures and **four existing conditional skips**, in42.951s. This includes isolated staged-operator import/no-input CLI closure and affected historical activation, authorization, read-only-history, continuation and recovery contracts. Counts overlap; do not add focused and full totals.
+
+Four unrun cases require separate genuine evidence fixtures: readiness-successor full admission, committed-incident promotion recovery, actual retained-bundle manual reservation, and private-child mutation boundaries. No private files were read to enable them. Synthetic maintenance/recovery regressions passed; this is not actual incident replay.
+
+Installed `js-yaml` parsed all three workflows. The executable contract harness passed **1/3/5 jobs**, **69 Bash syntax blocks** and **48 routine production predicate cases**. It checked the sole direct required check; trigger/form separation; candidate credential isolation; absence of routine SQL inputs/steps; shared protected environment, permissions and noncanceling concurrency; equivalent parsed activation jobs and maintenance production steps except removal of the obsolete candidate-output alternative. `actionlint` and `shellcheck` were unavailable on PATH. GitHub's expression/schema engine and actual graph/check naming were not exercised.
+
+The emitted synthetic smoke executed resolution, archive extraction, source/operator verification, protected ingress reauthentication, reservation, uploaded-byte attestation, candidate checks, same-ID promotion and final-domain checks. Artifact inventory remained unchanged; **CREATE1 / promotion1 / real-network attempts0 / SQL calls0**, with network and pg connection denial. Fixture IDs are not hosted identities. This is not a native Linux rebuild, real upload/TLS/domain response, scheduler serialization or hosted approval proof.
+
+**Retained failures.** Initial compiler TS7022 was fixed with the existing `SpawnSyncReturns<string>` annotation. Initial focus:95 pass/2 fail (obsolete exact transport-call count and its parent); removed the implementation-coupled assertion rather than repinning it. Initial full run:1,143 pass/26 fail/4 skips; requiring new fields in immutable version1 historical selection proofs caused the failures. Version2 live handoffs/version1 historical proof separation fixed this without modifying historical profile bytes. Intermediate focus:224 pass/1 fail; the new downgrade test's noncanonical macOS temporary path was fixed with the existing `realpathSync` convention. Final results above cover corrected source.
+
+The local evidence bundle retains original status/diffs/hashes, failure/final logs, `results.json`, executable workflow/smoke recipes, preservation receipt and final review manifest. Exact compiler and full-suite commands, from the repository root:
+
+```sh
+NODE24="$(command -v node)" # Node 24.22.1
+EVIDENCE="$(mktemp -d)"
+mkdir "$EVIDENCE/home" "$EVIDENCE/tmp"
+"$NODE24" node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
+env -i PATH="${NODE24%/*}:/usr/bin:/bin" HOME="$EVIDENCE/home" TMPDIR="$EVIDENCE/tmp" COPYFILE_DISABLE=1 \
+  "$NODE24" --test apps/api/build/tests/ci.test.js apps/api/build/tests/release.test.js apps/api/build/tests/artifact.test.js
+```
+
+The focused run used the same isolated environment and `--test-name-pattern='dispatch-main|maintenance consumes|historical selection proof|failed read-only history|failed authorization|completion Bash|actual workflow production|L1 |untrusted, stale-attempt'` against `ci.test.js`. Throwaway recipes `validate-workflows.mjs` and `same-artifact-smoke.mjs` remain outside the repository with their result logs for review.
+
+Both finite background suite runs completed; no services, containers, extra workers, worktrees or scheduled jobs were started. Fixtures were cleaned by their test/smoke cleanup. Evidence remains outside the repository; no repository scaffolding was added.
+
+**Independent review.** A scoped read-only GPT-6-Luna review of the verified 13-file bundle found no actionable issues. The review covered workflow and job identity, registry and artifact provenance, the v2 execution handoff, v1 historical proof compatibility, credentials, approval, serialization and the maintenance paths. The reviewer relied on recorded local execution evidence and did not rerun checks. The coordinator matched all 13 source hashes and verified the working diff has no whitespace errors.
+
+**Remaining gates.** No publication, configuration change, dispatch, deployment, provider operation, SQL operation or private credential read occurred. T308 requires separate authorization to verify the actual GitHub graph, required check identity, first new producer and the protected deployment workflow. T302 remains open. The T303 evidence and the prior T302 amendment are preserved.
+
 ## Required-checks CI summary — source/local cleanup
 
 **Authority and problem:** the owner paused real Etsy consent and authorized this CI-only increment on existing `main`, coordinator-reported clean base `c5793e9`. The current summary reports step outcomes but does not show the measured stages already retained by `ChecksDiagnostics`. No speedup, reordered checks, additional collection, workflow, dependency or production action is part of this change.

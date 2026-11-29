@@ -1,18 +1,14 @@
-name: BE delivery
+name: BE maintenance
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
-        description: Select a checked routine bundle, or the isolated historical activation path
+        description: Explicit migration, recovery or historical activation only; routine releases use BE Deploy
         required: true
-        default: current-schema-only
+        default: versioned-migration
         type: choice
         options:
-          - current-schema-only
           - versioned-migration
           - etsy-strict-cutover
           - activation
@@ -38,132 +34,6 @@ permissions:
   contents: read
 
 jobs:
-  checks:
-    name: BE required checks
-    if: ${{ github.event_name != 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    outputs:
-      archive_hash: ${{ steps.verify.outputs.archive_hash }}
-      artifact_hash: ${{ steps.verify.outputs.artifact_hash }}
-      source_tree: ${{ steps.verify.outputs.source_tree }}
-      approval_hash: ${{ steps.verify.outputs.approval_hash }}
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
-    services:
-      postgres:
-        image: postgres:17.11@sha256:0b81cec82228160abfa753aeaad0609b709eb26eeb950f2e404ad2326e1cc370
-        env:
-          POSTGRES_USER: foundation_local
-          POSTGRES_PASSWORD: local_fixture_only
-          POSTGRES_DB: foundation_local
-        ports:
-          - 127.0.0.1:55432:5432
-        options: >-
-          --health-cmd "pg_isready -U foundation_local -d foundation_local"
-          --health-interval 5s --health-timeout 5s --health-retries 12
-    steps:
-      - name: Check out exact event source without persisted credentials
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Set pinned Node without shared dependency cache
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24.22.1
-          package-manager-cache: false
-      - name: Explain production gating without credentials
-        env:
-          DELIVERY_ENABLED: ${{ vars.BE_DELIVERY_ENABLED }}
-          DELIVERY_MODE: ${{ inputs.mode || vars.BE_DELIVERY_MODE || 'current-schema-only' }}
-          SCHEMA_APPROVED: ${{ vars.BE_DELIVERY_SCHEMA_SHA256 != '' }}
-        run: |
-          printf '## BE delivery gate\nEnabled: `%s`\nMode: `%s`\nApproved schema configured: `%s`\n\nChecks success is not deployment acceptance. Production requires be-production inputs and successful exact-artifact final-domain checks.\n' \
-            "$DELIVERY_ENABLED" "$DELIVERY_MODE" "$SCHEMA_APPROVED" >> "$GITHUB_STEP_SUMMARY"
-      - name: Install unchanged-lock API dependencies on this disposable runner
-        id: install
-        run: node apps/api/scripts/checks-diagnostics.ts public-command "$RUNNER_TEMP/be-setup-diagnostics/install" install npm ci --workspace=@esty-admin/api --include-workspace-root=false --ignore-scripts --no-audit --no-fund
-      - name: Verify generated contract
-        id: codegen
-        run: node apps/api/scripts/checks-diagnostics.ts public-command "$RUNNER_TEMP/be-setup-diagnostics/codegen" codegen npm run codegen:check --workspace=@esty-admin/api
-      - name: Compile exact API source
-        id: compile
-        run: node apps/api/scripts/checks-diagnostics.ts public-command "$RUNNER_TEMP/be-setup-diagnostics/compile" compile npm run build --workspace=@esty-admin/api
-      - name: Build native artifact and require functional plus actual HTTP-to-test-DB checks
-        id: verify
-        run: node apps/api/build/scripts/ci.js "$GITHUB_WORKSPACE" "$RUNNER_TEMP/be-transfer" "$RUNNER_TEMP/be-checks-diagnostics"
-      - name: Retain one immutable mode-preserving tested bundle
-        id: upload
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: be-tested-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/be-transfer/be-release.tar.gz
-            ${{ runner.temp }}/be-transfer/be-release-approval.json
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
-          overwrite: false
-      - name: Summarize checks including not-run dependencies
-        if: always()
-        continue-on-error: true
-        env:
-          CHECKS_JOB_STATUS: ${{ job.status }}
-          INSTALL: ${{ steps.install.outcome }}
-          CODEGEN: ${{ steps.codegen.outcome }}
-          COMPILE: ${{ steps.compile.outcome }}
-          VERIFY: ${{ steps.verify.outcome }}
-          UPLOAD: ${{ steps.upload.outcome }}
-        run: >-
-          node apps/api/scripts/checks-diagnostics.ts summary "$RUNNER_TEMP/be-release-diagnostics" checks
-          "install=${INSTALL:-unknown}" "codegen=${CODEGEN:-unknown}" "compile=${COMPILE:-unknown}"
-          "native-functional-integration-package=${VERIFY:-unknown}" "tested-artifact-upload=${UPLOAD:-unknown}"
-      - name: Retain bounded setup diagnostics even before compilation
-        id: setup_diagnostics_upload
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: be-setup-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/be-setup-diagnostics/*/*-stage.json
-            ${{ runner.temp }}/be-setup-diagnostics/*/failed-stage.json
-            ${{ runner.temp }}/be-setup-diagnostics/*/*-stdout.log
-            ${{ runner.temp }}/be-setup-diagnostics/*/*-stderr.log
-            ${{ runner.temp }}/be-release-diagnostics/*-events.jsonl
-            ${{ runner.temp }}/be-release-diagnostics/*-limits.json
-            ${{ runner.temp }}/be-release-diagnostics/*-failure.json
-          if-no-files-found: warn
-          retention-days: 14
-          overwrite: false
-      - name: Retain bounded public required-checks diagnostics even after failure
-        id: checks_diagnostics_upload
-        if: always()
-        continue-on-error: true
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: be-checks-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/be-checks-diagnostics/*-stage.json
-            ${{ runner.temp }}/be-checks-diagnostics/failed-stage.json
-            ${{ runner.temp }}/be-checks-diagnostics/*-stdout.log
-            ${{ runner.temp }}/be-checks-diagnostics/*-stderr.log
-          if-no-files-found: warn
-          retention-days: 14
-          overwrite: false
-      - name: Report diagnostic upload failures without replacing checks failure
-        if: always()
-        env:
-          SETUP_UPLOAD: ${{ steps.setup_diagnostics_upload.outcome }}
-          CHECKS_UPLOAD: ${{ steps.checks_diagnostics_upload.outcome }}
-        run: |
-          for result in "$SETUP_UPLOAD" "$CHECKS_UPLOAD"; do
-            if [[ "$result" != success ]]; then
-              printf '%s\n' '::warning::BE diagnostic upload unavailable; inspect original failing step and retained runner logs. No release approval is implied.'
-              printf '%s\n' 'BE diagnostic upload failed or did not run; logs may be unavailable.' >> "$GITHUB_STEP_SUMMARY" || true
-            fi
-          done
-
   routine_retrieval:
     name: Select an approved checked routine bundle
     if: &production-eligible >-
@@ -186,11 +56,9 @@ jobs:
       BE_DELIVERY_ENVIRONMENT: be-production
       BE_DELIVERY_MODE: ${{ inputs.mode }}
       BE_HELD_INCIDENT: ${{ inputs.held_incident }}
-      BE_ROUTINE_SELECTION: ${{ inputs.mode == 'current-schema-only' && 'dispatch-main' || 'explicit' }}
-      # T302 alone may enable this after separately verifying main and reviewer restrictions.
-      BE_ROUTINE_MAIN_ENABLED: ${{ vars.BE_ROUTINE_MAIN_ENABLED }}
-      BE_RELEASE_CONTROLLER_SHA: ${{ inputs.mode != 'current-schema-only' && vars.BE_RELEASE_CONTROLLER_SHA || '' }}
-      BE_RELEASE_APPROVAL_SHA256: ${{ inputs.mode != 'current-schema-only' && vars.BE_RELEASE_APPROVAL_SHA256 || '' }}
+      BE_ROUTINE_SELECTION: explicit
+      BE_RELEASE_CONTROLLER_SHA: ${{ vars.BE_RELEASE_CONTROLLER_SHA }}
+      BE_RELEASE_APPROVAL_SHA256: ${{ vars.BE_RELEASE_APPROVAL_SHA256 }}
       BE_RELEASE_TARGET: ${{ vars.BE_RELEASE_TARGET }}
       BE_DELIVERY_CONFIG_SHA256: ${{ vars.BE_DELIVERY_CONFIG_SHA256 }}
       BE_DELIVERY_SCHEMA_SHA256: ${{ vars.BE_DELIVERY_SCHEMA_SHA256 }}
@@ -212,14 +80,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$BE_ROUTINE_SELECTION" == dispatch-main ]]; then
-            node apps/api/scripts/routine-retained.mjs resolve "$RUNNER_TEMP/be-transfer"
-          else
-            node apps/api/scripts/routine-retained.mjs select "$RUNNER_TEMP/be-transfer"
-          fi
+          node apps/api/scripts/routine-retained.mjs select "$RUNNER_TEMP/be-transfer"
       - name: Download only the selected producer run and artifact
         id: download
-        if: inputs.mode != 'current-schema-only'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           artifact-ids: ${{ steps.select.outputs.artifact_id }}
@@ -283,34 +146,15 @@ jobs:
             printf '%s\n' 'Diagnostic upload failed or did not run. Missing logs do not prove no effect.' >> "$GITHUB_STEP_SUMMARY" || true
           fi
 
-  routine_candidate:
-    name: Resolve the exact dispatch-main candidate before approval
-    if: &candidate-eligible >-
-      ${{ github.repository == 'khuonghuyhieu/esty-admin' &&
-      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
-      github.event_name == 'workflow_dispatch' && vars.BE_DELIVERY_ENABLED == 'true' &&
-      vars.BE_ROUTINE_MAIN_ENABLED == 'true' && inputs.mode == 'current-schema-only' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    outputs: *routine-outputs
-    # Repository-scoped stable policy only; no environment and no production secrets.
-    env: *routine-expectations
-    steps: *routine-retrieval-steps
-
   production:
     name: BE production delivery
-    needs: [routine_retrieval, routine_candidate]
+    needs: routine_retrieval
     if: >-
       ${{ !cancelled() && github.repository == 'khuonghuyhieu/esty-admin' &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
       github.event_name == 'workflow_dispatch' && vars.BE_DELIVERY_ENABLED == 'true' &&
-      ((inputs.mode == 'current-schema-only' && vars.BE_ROUTINE_MAIN_ENABLED == 'true' &&
-      needs.routine_candidate.result == 'success' && needs.routine_retrieval.result == 'skipped') ||
-      ((inputs.mode == 'versioned-migration' || inputs.mode == 'etsy-strict-cutover') &&
-      needs.routine_retrieval.result == 'success' && needs.routine_candidate.result == 'skipped')) }}
+      (inputs.mode == 'versioned-migration' || inputs.mode == 'etsy-strict-cutover') &&
+      needs.routine_retrieval.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: be-production
@@ -339,15 +183,15 @@ jobs:
         id: download
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          artifact-ids: ${{ needs.routine_candidate.outputs.artifact_id || needs.routine_retrieval.outputs.artifact_id }}
+          artifact-ids: ${{ needs.routine_retrieval.outputs.artifact_id }}
           path: ${{ runner.temp }}/be-transfer
           merge-multiple: true
       - name: Reverify approved relay and exact controller/operator before executing bundle code
         id: consume
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          BE_RELEASE_SELECTION_SHA256: ${{ needs.routine_candidate.outputs.selection_sha || needs.routine_retrieval.outputs.selection_sha }}
-          BE_RELEASE_REQUEST_SHA256: ${{ needs.routine_candidate.outputs.request_sha || needs.routine_retrieval.outputs.request_sha }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.routine_retrieval.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.routine_retrieval.outputs.request_sha }}
         run: node apps/api/scripts/routine-retained.mjs consume-relay "$RUNNER_TEMP/be-transfer" "$RUNNER_TEMP/be-consume" "$GITHUB_WORKSPACE"
       - name: Bootstrap independently verified public CLI before provider secrets
         id: tools
@@ -464,8 +308,8 @@ jobs:
         id: routine_delivery
         env:
           BE_ROUTINE_ACTION: deliver
-          BE_RELEASE_SELECTION_SHA256: ${{ needs.routine_candidate.outputs.selection_sha || needs.routine_retrieval.outputs.selection_sha }}
-          BE_RELEASE_REQUEST_SHA256: ${{ needs.routine_candidate.outputs.request_sha || needs.routine_retrieval.outputs.request_sha }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.routine_retrieval.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.routine_retrieval.outputs.request_sha }}
           GITHUB_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
@@ -911,20 +755,18 @@ jobs:
 
   completion:
     name: BE completion
-    needs: [checks, routine_retrieval, routine_candidate, production, manual_retrieval, manual_activation]
+    needs: [routine_retrieval, production, manual_retrieval, manual_activation]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
     steps:
-      - name: Report checks-only success or require accepted delivery
+      - name: Require accepted maintenance or activation
         env:
           MANUAL_ACTIVATION: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'activation' }}
           MANUAL_ROUTINE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'activation' }}
-          ROUTINE_RETRIEVAL_RESULT: ${{ inputs.mode == 'current-schema-only' && needs.routine_candidate.result || needs.routine_retrieval.result }}
-          LEGACY_ELIGIBLE: *production-eligible
-          CANDIDATE_ELIGIBLE: *candidate-eligible
-          CHECKS_RESULT: ${{ needs.checks.result }}
+          ROUTINE_RETRIEVAL_RESULT: ${{ needs.routine_retrieval.result }}
+          PRODUCTION_ELIGIBLE: *production-eligible
           DELIVERY_RESULT: ${{ needs.production.result }}
           DELIVERY_ACCEPTED: ${{ needs.production.outputs.accepted }}
           RETRIEVAL_RESULT: ${{ needs.manual_retrieval.result }}
@@ -932,9 +774,7 @@ jobs:
           ACTIVATION_ACCEPTED: ${{ needs.manual_activation.outputs.accepted }}
         shell: bash
         run: |
-          PRODUCTION_ELIGIBLE="${LEGACY_ELIGIBLE-}"
-          if [[ "${CANDIDATE_ELIGIBLE:-false}" == true ]]; then PRODUCTION_ELIGIBLE=true; fi
-          trap 'code=$?; printf "BE completion command ended: exit=%s; checks=%s retrieval=%s production=%s accepted=%s\n" "$code" "$CHECKS_RESULT" "$ROUTINE_RETRIEVAL_RESULT" "$DELIVERY_RESULT" "$DELIVERY_ACCEPTED" | tee -a "$GITHUB_STEP_SUMMARY" || true' EXIT
+          trap 'code=$?; printf "BE completion command ended: exit=%s retrieval=%s production=%s accepted=%s\n" "$code" "$ROUTINE_RETRIEVAL_RESULT" "$DELIVERY_RESULT" "$DELIVERY_ACCEPTED" | tee -a "$GITHUB_STEP_SUMMARY" || true' EXIT
           if [[ "$MANUAL_ACTIVATION" == true ]]; then
             if [[ "$RETRIEVAL_RESULT" != success || "$ACTIVATION_RESULT" != success || "$ACTIVATION_ACCEPTED" != true ]]; then
               printf '%s\n' 'BE activation not accepted: retained retrieval, activation and final BE acceptance must all succeed.' >&2
@@ -942,16 +782,11 @@ jobs:
             fi
             message='Exact-artifact BE activation accepted. First-activation FE acceptance remains a separate gate.'
           elif [[ "$MANUAL_ROUTINE" == true ]]; then
-            if [[ "$PRODUCTION_ELIGIBLE" != true || "$CHECKS_RESULT" != skipped || "$ROUTINE_RETRIEVAL_RESULT" != success || "$DELIVERY_RESULT" != success || "$DELIVERY_ACCEPTED" != true ]]; then
+            if [[ "$PRODUCTION_ELIGIBLE" != true || "$ROUTINE_RETRIEVAL_RESULT" != success || "$DELIVERY_RESULT" != success || "$DELIVERY_ACCEPTED" != true ]]; then
               printf '%s\n' 'BE routine release not accepted: explicit eligibility, retained checks and final delivery acceptance must all succeed.' >&2
               exit 1
             fi
             message='Exact retained-artifact BE delivery accepted. Real product acceptance remains a separate gate.'
-          elif [[ "$CHECKS_RESULT" != success ]]; then
-            printf '%s\n' 'BE completion failed: required checks did not succeed.' >&2
-            exit 1
-          elif [[ "$PRODUCTION_ELIGIBLE" == false && "$ROUTINE_RETRIEVAL_RESULT" == skipped && "$DELIVERY_RESULT" == skipped && -z "$DELIVERY_ACCEPTED" ]]; then
-            message='BE checks-only succeeded: production intentionally ineligible; not deployed; delivery not accepted.'
           else
             printf '%s\n' 'BE delivery not accepted: eligible production and final delivery acceptance must both succeed.' >&2
             exit 1

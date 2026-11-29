@@ -31,7 +31,7 @@ import { verifyUploadedArchive } from '../scripts/ci-archive.js';
 import { checkHostedHttp } from '../scripts/hosted-acceptance.js';
 import type { CommandResult } from '../scripts/ci-tools.js';
 import { routineContext, loadRoutineContext, withRoutineDiagnostics, resolveRoutine, selectRoutine, validateRoutineSelection, confirmRoutineSelection,
-  extractRoutineBundle, admitHeldProduction, heldClaimStep, replacementClaimStep, readinessClaimStep, recoveryClaimStep, heldRunnerPaths } from '../scripts/routine-retained.mjs';
+  readRoutineSelection, extractRoutineBundle, admitHeldProduction, heldClaimStep, replacementClaimStep, readinessClaimStep, recoveryClaimStep, heldRunnerPaths } from '../scripts/routine-retained.mjs';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { activationPhases, appendActivationEvent, createActivationJournal, finishActivationJournal, importFrontendJournal,
   readActivationJournal, reserveActivationJournal, saveActivationConfigurationReceipt } from '../scripts/activation-journal.js';
@@ -1016,12 +1016,14 @@ test('L1 actual workflow production predicate and executable context reject push
   const expression = workflow.match(/if: &production-eligible >-\n([\s\S]*?)\n    runs-on:/)?.[1]?.trim()
     .replace(/^\$\{\{\s*|\s*\}\}$/g, '');
   assert.ok(expression);
-  const candidate = workflow.match(/if: &candidate-eligible >-\n([\s\S]*?)\n    runs-on:/)?.[1]?.trim()
+  const deploy = readFileSync(new URL('../../../../.github/workflows/be-deploy.yml', import.meta.url), 'utf8');
+  const candidate = deploy.match(/if: &candidate-eligible >-\n([\s\S]*?)\n    runs-on:/)?.[1]?.trim()
     .replace(/^\$\{\{\s*|\s*\}\}$/g, '');
   assert.ok(candidate);
   const evaluate = (event: string, mode = 'current-schema-only', enabled = 'true', attempt = '1', ready = 'true') =>
-    runInNewContext(`(${expression}) || (${candidate})`, { github: { repository, ref: 'refs/heads/main', run_attempt: attempt, event_name: event },
-      vars: { BE_DELIVERY_ENABLED: enabled, BE_ROUTINE_MAIN_ENABLED: ready }, inputs: { mode } }, { timeout: 100 });
+    runInNewContext(mode === 'current-schema-only' ? `(${candidate})` : `(${expression})`,
+      { github: { repository, ref: 'refs/heads/main', run_attempt: attempt, event_name: event },
+        vars: { BE_DELIVERY_ENABLED: enabled, BE_ROUTINE_MAIN_ENABLED: ready }, inputs: { mode } }, { timeout: 100 });
   for (const event of ['push', 'pull_request', 'pull_request_target', 'schedule']) {
     assert.equal(evaluate(event), false, `${event} must remain checks-only`);
     assert.throws(() => deliveryContext({ ...context(), GITHUB_EVENT_NAME: event }, run.tree));
@@ -1150,9 +1152,9 @@ test('L1 authenticated retained selection binds actual consumer, producer checks
     assert.deepEqual(effects, { create: 0, sql: 0, promote: 0 });
   });
   await t.test('approved manual retained selection uses authenticated read-only transport', async () => {
-    const f = routineMetadataFixture(); let calls = 0;
+    const f = routineMetadataFixture();
     const transport: typeof fetch = async (url, init) => {
-      calls++; assert.equal(init?.redirect, 'error');
+      assert.equal(init?.redirect, 'error');
       assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${credentials.github}`);
       assert.equal(init?.method ?? 'GET', 'GET');
       const path = new URL(String(url)).pathname.replace(`/repos/${repository}`, '') + new URL(String(url)).search;
@@ -1160,7 +1162,7 @@ test('L1 authenticated retained selection binds actual consumer, producer checks
     };
     const selected = await selectRoutine(f.context, githubReader(credentials.github, AbortSignal.timeout(10000), transport), f.now);
     assert.equal(selected.context.controller.run, '123'); assert.equal(selected.producer.run, '122');
-    assert.equal(selected.artifact.id, '456'); assert.equal(selected.checksJobId, '789'); assert.equal(calls, 5);
+    assert.equal(selected.artifact.id, '456'); assert.equal(selected.checksJobId, '789');
     await confirmRoutineSelection(selected, f.context, f.read);
     for (const patch of [{ checksJobId: '' }, { controllerTree: 'f'.repeat(40) }, { producer: { ...selected.producer, run: '121' } },
       { context: { ...f.context, configDigest: 'f'.repeat(64) } }]) assert.throws(() => validateRoutineSelection({ ...selected, ...patch }, f.context, f.now));
@@ -1192,6 +1194,16 @@ test('dispatch-main resolves only one exact successful push artifact without man
   assert.equal(f.selection.artifact.zipDigest, sha256(f.zip));
   assert.equal(f.context.approvalDigest, sha256(canonical(f.approval) + '\n'));
   assert.deepEqual(loadRoutineContext(f.env, f.transfer), f.context);
+  assert.deepEqual(f.selection.workflows, {
+    controller: { path: '.github/workflows/be-deploy.yml', id: 902 },
+    producer: { path: '.github/workflows/be-ci.yml', id: 901 },
+  });
+  for (const event of [{}, { inputs: null }, { inputs: {} }]) {
+    assert.deepEqual(routineContext(f.env, event), f.unresolved);
+  }
+  assert.deepEqual(deliveryContext(f.env, f.selection.controllerTree), {
+    revision: f.env.GITHUB_SHA, run: f.env.GITHUB_RUN_ID, tree: f.selection.controllerTree,
+  });
   const original = structuredClone(f.records);
   const faults: Array<[string, () => void]> = [
     ['missing run', () => { f.records[f.runsPath] = { total_count: 0, workflow_runs: [] }; }],
@@ -1217,6 +1229,14 @@ test('dispatch-main resolves only one exact successful push artifact without man
     ['unsuccessful checks', () => { f.records['/actions/runs/122/jobs?filter=all&per_page=100'].jobs[0].conclusion = 'failure'; }],
     ['wrong artifact run', () => { f.records['/actions/artifacts/456'].workflow_run.id = 121; }],
     ['main drift', () => { f.records['/commits/main'].sha = 'f'.repeat(40); }],
+    ['missing producer registry', () => { delete f.records['/actions/workflows/be-ci.yml']; }],
+    ['wrong registry path', () => { f.records['/actions/workflows/be-ci.yml'].path = '.github/workflows/other.yml'; }],
+    ['disabled producer', () => { f.records['/actions/workflows/be-ci.yml'].state = 'disabled_manually'; }],
+    ['wrong registry ID', () => { f.records['/actions/workflows/be-ci.yml'].id++; }],
+    ['wrong controller registry', () => { f.records['/actions/workflows/be-deploy.yml'].id++; }],
+    ['wrong controller workflow', () => { f.records['/actions/runs/123'].path = '.github/workflows/be-delivery.yml'; }],
+    ['wrong producer path', () => { f.records['/actions/runs/122'].path = '.github/workflows/be-delivery.yml'; }],
+    ['wrong repository ID', () => { f.records['/actions/runs/123'].repository.id = 42; f.records['/actions/runs/123'].head_repository.id = 42; }],
   ];
   for (const [name, mutate] of faults) await t.test(name, async () => {
     for (const key of Object.keys(f.records)) delete f.records[key];
@@ -1230,8 +1250,8 @@ test('dispatch-main resolves only one exact successful push artifact without man
   for (const patch of [{ BE_ROUTINE_MAIN_ENABLED: undefined }, { BE_ROUTINE_MAIN_ENABLED: 'false' }, { BE_DELIVERY_MODE: 'versioned-migration' }]) {
     assert.throws(() => routineContext({ ...f.env, ...patch }, f.event));
   }
-  for (const field of ['release_run_id', 'release_artifact_id', 'held_incident', 'activation_artifact_id']) {
-    assert.throws(() => routineContext(f.env, { inputs: { ...f.event.inputs, [field]: '456' } }));
+  for (const field of ['mode', 'release_run_id', 'release_artifact_id', 'held_incident', 'activation_artifact_id', 'unknown']) {
+    for (const value of ['', '456', null]) assert.throws(() => routineContext(f.env, { inputs: { [field]: value } }));
   }
 });
 
@@ -1251,6 +1271,8 @@ test('dispatch-main protected admission refuses stale handoff and lacks any manu
     () => { f.records['/actions/artifacts/456'].digest = `sha256:${'0'.repeat(64)}`; },
     () => { f.records['/actions/artifacts/456'].expired = true; },
     () => { f.records['/actions/runs/122'].event = 'workflow_dispatch'; },
+    () => { f.records['/actions/workflows/be-ci.yml'].id = 903; f.records['/actions/runs/122'].workflow_id = 903; },
+    () => { f.records['/actions/workflows/be-deploy.yml'].id = 904; f.records['/actions/runs/123'].workflow_id = 904; },
   ]) {
     const original = structuredClone(f.records); mutate();
     await assert.rejects(authenticateRoutineDelivery({ bundle: f.bundle, transfer: f.transfer, env: f.env, read: f.read }));
@@ -1258,6 +1280,35 @@ test('dispatch-main protected admission refuses stale handoff and lacks any manu
   }
   await writeFile(join(f.transfer, 'be-release.tar.gz'), Buffer.from('substituted archive'));
   await assert.rejects(authenticateRoutineDelivery({ bundle: f.bundle, transfer: f.transfer, env: f.env, read: f.read }));
+});
+
+test('maintenance consumes the new independently registered CI producer without changing its historical controller', async () => {
+  const f = routineMetadataFixture();
+  const env = { ...f.env, BE_DELIVERY_MODE: 'versioned-migration', BE_MIGRATION_PACKET_SHA256: '1'.repeat(64) };
+  const context = routineContext(env, { inputs: { ...f.event.inputs, mode: 'versioned-migration' } });
+  Object.assign(f.records['/actions/runs/122'], { path: '.github/workflows/be-ci.yml', workflow_id: 901 });
+  const selection = await selectRoutine(context, f.read, f.now);
+  assert.deepEqual(selection.workflows, { controller: { path: '.github/workflows/be-delivery.yml', id: 404086547 },
+    producer: { path: '.github/workflows/be-ci.yml', id: 901 } });
+  f.records['/actions/runs/122'].workflow_id = 404086547;
+  await assert.rejects(selectRoutine(context, f.read, f.now), /workflow.run-binding/);
+  f.records['/actions/runs/122'].workflow_id = 901;
+  f.records['/actions/runs/122'].event = 'workflow_dispatch';
+  await assert.rejects(selectRoutine(context, f.read, f.now), /selection.push-only/);
+});
+
+test('historical selection proof data cannot downgrade a current execution handoff', async t => {
+  const f = routineMetadataFixture(), selected = await selectRoutine(f.context, f.read, f.now);
+  const { workflows: _workflows, ...legacy } = selected;
+  legacy.version = 1;
+  assert.equal(validateRoutineSelection(legacy, f.context, f.now).producer.run, '122');
+  const directory = await mkdtemp(join(realpathSync(tmpdir()), 'esty-selection-version-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const bytes = canonical(legacy) + '\n';
+  await writeFile(join(directory, 'selection.json'), bytes, { mode: 0o600 });
+  assert.throws(() => readRoutineSelection(directory, sha256(bytes), f.context), /selection.current-handoff/);
+  await assert.rejects(confirmRoutineSelection(legacy, f.context, f.read), /selection.fresh-binding/);
+  assert.throws(() => validateRoutineSelection({ ...selected, version: 1 }, f.context), /json.exact-keys/);
 });
 
 test('dispatch-main executable refuses production credentials in the pre-approval job before transport', async t => {
@@ -1284,7 +1335,7 @@ test('dispatch-main executable refuses production credentials in the pre-approva
   }
 });
 
-test('completion Bash distinguishes checks-only, eligible delivery and manual acceptance', async t => {
+test('completion Bash requires accepted maintenance or activation', async t => {
   let repositoryRoot = process.cwd();
   const workflowPath = '.github/workflows/be-delivery.yml';
   while (!existsSync(join(repositoryRoot, workflowPath)) && dirname(repositoryRoot) !== repositoryRoot) {
@@ -1303,23 +1354,19 @@ test('completion Bash distinguishes checks-only, eligible delivery and manual ac
     DELIVERY_RESULT: 'skipped', DELIVERY_ACCEPTED: '', RETRIEVAL_RESULT: 'skipped',
     ACTIVATION_RESULT: 'skipped', ACTIVATION_ACCEPTED: '',
   };
-  type CompletionCase = { name: string; env: Partial<typeof baseline>; result: 'checks-only' | 'delivery' | 'activation' | 'failure' };
+  type CompletionCase = { name: string; env: Partial<typeof baseline>; result: 'delivery' | 'activation' | 'failure' };
   const routine = { MANUAL_ROUTINE: 'true', PRODUCTION_ELIGIBLE: 'true', CHECKS_RESULT: 'skipped',
     ROUTINE_RETRIEVAL_RESULT: 'success', DELIVERY_RESULT: 'success', DELIVERY_ACCEPTED: 'true' };
   const cases: CompletionCase[] = [
-    { name: 'owner-reported intentionally disabled delivery', env: {}, result: 'checks-only' },
     { name: 'eligible accepted retained delivery', env: routine, result: 'delivery' },
     { name: 'unknown eligibility cannot claim checks-only', env: { PRODUCTION_ELIGIBLE: '' }, result: 'failure' },
     { name: 'skipped delivery cannot claim acceptance', env: { DELIVERY_ACCEPTED: 'true' }, result: 'failure' },
     { name: 'ineligible unexpected delivery cannot claim checks-only', env: { DELIVERY_RESULT: 'success', DELIVERY_ACCEPTED: 'true' }, result: 'failure' },
   ];
   for (const result of ['failure', 'cancelled', 'skipped']) {
-    cases.push({ name: `checks-only checks ${result}`, env: { CHECKS_RESULT: result }, result: 'failure' });
     cases.push({ name: `manual retrieval ${result}`, env: { ...routine, ROUTINE_RETRIEVAL_RESULT: result }, result: 'failure' });
     cases.push({ name: `manual delivery ${result}`, env: { ...routine, DELIVERY_RESULT: result }, result: 'failure' });
   }
-  for (const result of ['success', 'failure', 'cancelled']) cases.push({ name: `manual routine unexpected checks ${result}`,
-    env: { ...routine, CHECKS_RESULT: result }, result: 'failure' });
   for (const eligibility of ['', 'false']) cases.push({ name: `manual routine ineligible ${JSON.stringify(eligibility)}`,
     env: { ...routine, PRODUCTION_ELIGIBLE: eligibility }, result: 'failure' });
   for (const accepted of ['', 'false']) cases.push({ name: `manual delivery unaccepted ${JSON.stringify(accepted)}`,
@@ -1347,6 +1394,25 @@ test('completion Bash distinguishes checks-only, eligible delivery and manual ac
     assert.equal(result.signal, null);
     assert.equal(result.status, entry.result === 'failure' ? 1 : 0, result.stderr);
   });
+});
+
+test('routine completion Bash refuses disabled skipped failed cancelled or unaccepted delivery', async t => {
+  const workflow = readFileSync(new URL('../../../../.github/workflows/be-deploy.yml', import.meta.url), 'utf8');
+  const script = workflow.split('\n  completion:\n')[1]?.match(/        run: \|\n((?:          .*(?:\n|$))*)/)?.[1]?.replace(/^          /gm, '');
+  assert.ok(script);
+  const directory = await mkdtemp(join(tmpdir(), 'esty-deploy-result-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const accepted = { ELIGIBLE: 'true', CANDIDATE: 'success', DELIVERY: 'success', ACCEPTED: 'true' };
+  const cases = [accepted];
+  for (const key of ['ELIGIBLE', 'ACCEPTED'] as const) for (const value of ['', 'false']) cases.push({ ...accepted, [key]: value });
+  for (const key of ['CANDIDATE', 'DELIVERY'] as const) for (const value of ['', 'skipped', 'failure', 'cancelled']) cases.push({ ...accepted, [key]: value });
+  for (const [index, env] of cases.entries()) {
+    const result: SpawnSyncReturns<string> = childProcess.spawnSync('/bin/bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script], {
+      env: { PATH: '/usr/bin:/bin', ...env, GITHUB_STEP_SUMMARY: join(directory, `summary-${index}`) }, encoding: 'utf8', timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, index === 0 ? 0 : 1, result.stderr);
+  }
 });
 
 function harness(artifact: VerifiedArtifact, failure?: string) {

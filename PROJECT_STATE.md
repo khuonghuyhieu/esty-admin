@@ -1,5 +1,13 @@
 # Current handoff
 
+## BE Actions UX split — source/local READY_FOR_REVIEW
+
+T304–T307 separate direct **BE CI** (`be-ci.yml`, sole `BE required checks`) from input-free **BE Deploy** (`be-deploy.yml`, resolve → protected production → result). Existing `be-delivery.yml` remains **BE maintenance**, preserving historical workflow identity, production/activation contracts, credential isolation, common noncanceling concurrency and journal/audit behavior. New workflow IDs are registry-bound at runtime, not guessed. Live handoffs use version2; immutable version1 historical proof cannot enter current execution.
+
+Final Node24.22.1 compiler0; focused225/225; affected suites1,192 passed/0 failed/4 existing conditional skips. YAML,69 Bash blocks and48 production predicates passed; `actionlint`/`shellcheck` unavailable. Emitted synthetic same-artifact → same-ID promotion/final-domain smoke passed with CREATE1/promotion1/network0/SQL0. Initial failures and exact evidence are retained in [feature001](specs/001-connectivity-foundation/plan.md#sourcelocal-verification--ready_for_review).
+
+Effective comparison is published `76b2e8679ba177a1c22be4d88c1ab5fd088b99e1`, not behind local HEAD8828705. Preexisting T302 evidence and T303 acceptance history are preserved. Coordinator `t1gm` owns independent review; T308 hosted workflow/check/UI/producer/approval confirmations and T302 hosted missing-artifact refusal remain open. No publication, dispatch, deployment, provider/SQL operation, private/auth read, install, FE edit or additional worker occurred. **READY_FOR_REVIEW / STOP WRITES** after evidence freeze. [README owns the operator/rollout guide](README.md#current-be-manual-release-guide).
+
 ## Replacement readiness failure and end-to-end verification
 
 BE CI `45576480325` passed on `26b0ddd`. Production run `45578212592` verified the artifacts and release lineage, reserved journal `8052686808`, and confirmed three database migrations. It stopped at the candidate readiness JSON contract before SQL authorization. Vercel logged `migrations_pending` after the history query with verified TLS. The candidate's application-wide error filter converted the degraded readiness payload to a generic 84-byte error. A loopback HTTP reproduction on the exact retained candidate artifact matched the failure. Migration and promotion were skipped, and the domain still resolves to predecessor `dpl_7M1zdXedTx62ch7t5wdEDWXcS1p7`.

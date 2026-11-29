@@ -1,5 +1,9 @@
 # Connectivity foundation validation guide
 
+## Current BE workflow routing
+
+The source/local Actions UX split uses direct **BE CI** for PR/main-push checks, input-free **BE Deploy** for protected unchanged-schema delivery, and the existing `be-delivery.yml` identity for **BE maintenance**. [README owns runnable commands and the operator/rollout guide](../../README.md#current-be-manual-release-guide); [the plan records graphs, exact local evidence and hosted limits](plan.md#be-actions-ux-split--approved-sourcelocal-design). The following activation/push/completion descriptions remain dated evidence and do not authorize those older routine entrypoints. T302 remains open and T303 historical acceptance is unchanged.
+
 ## Retained-artifact manual workflow — READY_FOR_REVIEW
 
 The bounded source/local correction now separates explicit manual activation from ordinary delivery. This section supersedes the older missing-channel continuation below only as a source implementation/status record; it does not authorize real input consumption. Coordinator t11c independently resolved the earlier default-profile403 through the approved gh-lovora profile and reported repository admin/maintain/push plus the names-only be-production inventory: `BE_PREVIEW_ACCESS_KEY`, `VERCEL_AUTOMATION_BYPASS_SECRET` and `VERCEL_TOKEN` already exist; the six intended new activation destinations were absent. OMP did not repeat that account inspection or transfer any value.
