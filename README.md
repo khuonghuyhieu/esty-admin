@@ -1,5 +1,7 @@
 # Etsy Admin
 
+[GitHub Actions deployment guide](#current-be-manual-release-guide) · [T302 and T308 acceptance](#t302-and-t308-acceptance)
+
 ## BE end-to-end diagnostics — review accepted
 
 **READY_FOR_BE_END_TO_END_LOGGING_ACCEPTED; source/local review accepted, not production approval.** Root accepted ONE verified Company Codex `gpt-6-luna` medium read-only review by `t1dw`, with no confirmed actionable findings; the same pass completed its source/base comparison after tooling-only failures. No fixes or checks were rerun. [Review and docs-only closeout](specs/001-connectivity-foundation/plan.md#t230-accepted-diagnostic-review-and-docs-only-closeout). The owner reports `BE_DELIVERY_ENABLED=true`; older `false` statements remain earlier status, not instructions to toggle the gate or repeat setup. The existing manual release route is unchanged. A prior packet may be expired and cannot bind changed source after future publication: new publication/artifact/approval and actual-run gates require separate authorization. No dispatch/retry, SQL, deployment or configuration action is granted here.
@@ -36,13 +38,21 @@ Actual final compiler0; broad selection215/246 passed with31 failures, then corr
 
 ## Current BE manual release guide
 
-**BE Actions UX split — source/local verification; publication and hosted confirmation pending.** This is the current BE operator route after the separately authorized workflow rollout. Earlier activation/automation sections are dated records, not alternative entrypoints. Existing T303 releases remain accepted history; the new workflows have not run on GitHub. [Design, graphs and evidence](specs/001-connectivity-foundation/plan.md#be-actions-ux-split--approved-sourcelocal-design).
+The split backend workflows are live. **BE CI** passed on `main`, and the input-free **BE Deploy** completed a production release after PR #11. The deployment journal confirms the same artifact and deployment through final verification at `api.lovora.us`. [Verified BE Deploy](https://github.com/khuonghuyhieu/esty-admin/actions/runs/46224880014)
 
-**Normal unchanged-schema flow:** code → update only genuinely changed ENV → successful main-push **BE CI** → **Actions → BE Deploy → Run workflow → main** → approve the pinned candidate in `be-production` → inspect same-ID final-domain acceptance. [`be-deploy.yml`](.github/workflows/be-deploy.yml) has **zero custom inputs**: no mode, run/artifact IDs, activation ID or incident selector. It resolves the exact dispatch commit; it does not build, run SQL or fall back to another commit.
+### Choose the workflow by ticket type
 
-### Workflow rollout prerequisite
+| Ticket | Actions and checks |
+| --- | --- |
+| Backend code with unchanged schema | Open a PR, wait for **BE required checks**, merge, then wait for [BE CI](https://github.com/khuonghuyhieu/esty-admin/actions/workflows/be-ci.yml) on the new `main` commit. Open [BE Deploy](https://github.com/khuonghuyhieu/esty-admin/actions/workflows/be-deploy.yml), select `main`, and click **Run workflow**. There are no custom inputs. |
+| Frontend only | Check the Vercel preview on the PR, merge, and verify the Vercel production deployment and `app.lovora.us`. Vercel Git integration currently triggers frontend deployment. **FE delivery evidence** observes the resulting status and can run smoke checks. A manual FE Deploy workflow is not available. |
+| Backend and frontend with a new API dependency | Deploy and verify a backward-compatible backend change first. Merge the frontend change that depends on the new API after the backend is serving it, because merging can trigger an automatic Vercel frontend deployment. |
+| Database migration | Use [BE maintenance](https://github.com/khuonghuyhieu/esty-admin/actions/workflows/be-delivery.yml) with the approved migration packet, selected artifact and release window. Follow the maintenance input table below. |
+| Activation or incident recovery | Use **BE maintenance** with the approved activation or recovery instructions. **BE candidate read-only probe** is an incident-specific diagnostic entrypoint. |
 
-Publish [`be-ci.yml`](.github/workflows/be-ci.yml) and the removal of PR/push triggers from [`be-delivery.yml`](.github/workflows/be-delivery.yml) together. Only BE CI emits the direct **BE required checks** job. Preserve the existing strict protected-main requirement and GitHub Actions app **15368**; do not create a second matching check or change branch protection for this split. Confirm the actual check name/graph on the PR and first main push, then wait for that new producer's successful immutable artifact before dispatching BE Deploy. New workflow IDs are discovered through repository-scoped registry metadata; no numeric ID is assumed before publication. Local YAML checks do not prove hosted registration, UI, approval or concurrency.
+### Routine release prerequisites
+
+BE CI emits **BE required checks**, which protected `main` requires from GitHub Actions app `15368`. The PR run checks the proposed merge. The successful push run on `main` supplies the release artifact for the exact dispatch commit. Routine deployments reuse the existing approved configuration and require no per-release setting changes.
 
 The owner reports BE runtime ENV additions and `APP_ACTIVATION_CONFIG_DIGEST` complete. Values and actual runtime equality were not independently verified. Reuse the existing validated configuration; no secret entry in chat, credential reread/rekey, all-map overwrite or repeated setup questionnaire. Change only inputs genuinely required by a later approved release.
 
@@ -93,9 +103,11 @@ Stages distinguish request/artifact/configuration/reservation/history/create/pre
 
 Retain `be-delivery-receipts-<run_id>-<run_attempt>` with its archive/inventory hashes when produced. Missing receipts are missing evidence, not proof nothing happened. A lost CREATE/SQL/promote acknowledgement or failed receipt write can remain unknown despite a nonzero exit; committed SQL stays committed. Never blindly rerun, recreate, promote, unlock/delete a ledger or roll back merely because a job failed.
 
-### Separate remaining operational grants
+### T302 and T308 acceptance
 
-Feature001 [T308](specs/001-connectivity-foundation/tasks.md#be-actions-ux-split--sourcelocal-tasks) owns separately authorized publication/hosted confirmation of the new graph, exact required context/app, workflow registration, input-free UI, first new CI producer and protected production behavior. T302 remains open for actual no-eligible-artifact dispatch evidence; fixture tests on a hosted runner do not close it. T303's two accepted old-workflow releases remain historical acceptance, not new-workflow proof. Actual release and real-user/Etsy acceptance still need their own authority.
+One hosted negative check remains for [T302 and T308](specs/001-connectivity-foundation/tasks.md#be-actions-ux-split--sourcelocal-tasks). It exercises the existing workflow and requires no new feature. Coordinate the test before the next planned merge. After the new SHA reaches `main`, dispatch **BE Deploy** while **BE CI** for that SHA is still running. The decisive moment is when **Resolve checked main candidate** looks up the artifact.
+
+The check passes when the resolver reports zero eligible candidates, GitHub skips **BE production delivery**, and the run has no production approval request or release journal. **BE deploy result** is expected to be red. If CI publishes the artifact before lookup and the run reaches **Review deployments**, cancel that test run without approving it. Keep the run link as evidence and try at another planned merge. The existing fixture-based checks and the successful hosted deployment are recorded separately in the [feature plan](specs/001-connectivity-foundation/plan.md#pinned-historical-run-display-title-compatibility).
 
 ### Local workflow regression commands
 

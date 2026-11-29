@@ -2,7 +2,7 @@
 
 ## Current BE workflow routing
 
-The source/local Actions UX split uses direct **BE CI** for PR/main-push checks, input-free **BE Deploy** for protected unchanged-schema delivery, and the existing `be-delivery.yml` identity for **BE maintenance**. [README owns runnable commands and the operator/rollout guide](../../README.md#current-be-manual-release-guide); [the plan records graphs, exact local evidence and hosted limits](plan.md#be-actions-ux-split--approved-sourcelocal-design). The following activation/push/completion descriptions remain dated evidence and do not authorize those older routine entrypoints. T302 remains open and T303 historical acceptance is unchanged.
+Use [the README operator guide](../../README.md#current-be-manual-release-guide) to choose **BE CI**, input-free **BE Deploy**, **BE maintenance** or the current Vercel frontend route. The [feature plan](plan.md#pinned-historical-run-display-title-compatibility) records the successful hosted deployment after PR #11. T302 and T308 share the open [hosted missing-artifact acceptance check](../../README.md#t302-and-t308-acceptance). The activation and delivery descriptions below record earlier verification.
 
 ## Retained-artifact manual workflow — READY_FOR_REVIEW
 

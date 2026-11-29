@@ -1,6 +1,12 @@
 # Current handoff
 
-## BE Actions UX split — source/local READY_FOR_REVIEW
+## Current CI and deployment status
+
+The backend split is live. **BE CI** is the required check and creates the release artifact on `main`. **BE Deploy** accepts no custom inputs and requires production approval. **BE maintenance** covers approved migration, activation and recovery. Frontend deployment still runs through Vercel Git integration. [Operator guide by ticket type](README.md#current-be-manual-release-guide)
+
+After PR #11, [BE Deploy run 46224880014](https://github.com/khuonghuyhieu/esty-admin/actions/runs/46224880014) passed all three jobs and verified `api.lovora.us` with no migration. T303 is complete. T302 and T308 share one remaining hosted acceptance check: dispatch while the new `main` revision has no eligible CI artifact and verify refusal before production. Coordinate the check at the next planned merge. [Acceptance procedure](README.md#t302-and-t308-acceptance) · [Hosted evidence](specs/001-connectivity-foundation/plan.md#pinned-historical-run-display-title-compatibility)
+
+## BE Actions UX split — source/local verification history
 
 T304–T307 separate direct **BE CI** (`be-ci.yml`, sole `BE required checks`) from input-free **BE Deploy** (`be-deploy.yml`, resolve → protected production → result). Existing `be-delivery.yml` remains **BE maintenance**, preserving historical workflow identity, production/activation contracts, credential isolation, common noncanceling concurrency and journal/audit behavior. New workflow IDs are registry-bound at runtime, not guessed. Live handoffs use version2; immutable version1 historical proof cannot enter current execution.
 
