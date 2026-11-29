@@ -23,17 +23,21 @@ for (const route of ["/", "/privacy"]) {
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
     await expect(page.locator('link[rel="canonical"]')).toHaveCount(0);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByRole("main")).toContainText(route === "/" ? "Integrations not active" : "not submission-ready");
     await expect(page.locator('form, input, a[href^="mailto:"]')).toHaveCount(0);
     await expect(page.getByRole("main")).toContainText("own Etsy shop");
     await expect(page.getByRole("main")).toContainText("not offered to external sellers");
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (route === "/privacy") {
+      await expect(page.locator(".draft-banner")).toBeVisible();
+      await expect(page.getByRole("main")).toContainText("not submission-ready");
       await expect(page.getByRole("main")).toContainText("no login, forms, analytics or advertising trackers");
       await expect(page.getByRole("main")).toContainText("support email have not been confirmed");
       await expect(page.getByRole("main")).toContainText("hosting provider may process technical request information");
     } else {
+      await expect(page.locator(".draft-banner")).toHaveCount(0);
+      await expect(page.getByText("Draft website. Working title; publication details are not yet confirmed.", { exact: true })).toHaveCount(0);
+      await expect(page.getByText("In development · Integrations not active", { exact: true })).toHaveCount(0);
       await expect(page.getByRole("main")).toContainText("BurgerPrints is the only supplier");
       await expect(page.getByRole("main")).toContainText("not live order data");
     }
@@ -143,6 +147,7 @@ test("unknown routes return 404 and offer a working route home", async ({ page }
     expect(response?.status()).toBe(404);
     expect(response!.headers()["content-security-policy"]).toBeUndefined();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page is not here.");
+    await expect(page.locator(".draft-banner")).toBeVisible();
     await page.getByRole("link", { name: "Return to home" }).click();
     await expect(page).toHaveURL("/");
   }

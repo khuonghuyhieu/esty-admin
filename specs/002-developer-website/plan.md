@@ -4,6 +4,16 @@ Date: 2026-10-25 · Revised: 2026-10-26 · Branch: existing `main` (correction h
 
 Input: [spec.md](spec.md), [ARCH-001](../architecture.md) and the owner's Next.js/Vercel/GoDaddy decisions. This compact plan keeps technical research and validation here because this feature has no persistent entities or external API contracts. It does not claim a full Spec Kit CLI run.
 
+## Narrow landing follow-up — 2026-11-29
+
+The owner requested only removal of the home-page draft/publication banner and `In development · Integrations not active` hero line. This supersedes the historical banner/status presentation requirements below only for Home; it does not revise other copy or claim live fulfillment. `HomePage` opts out through `PublicShell.showDraftBanner={false}`; Privacy and not-found retain the default banner. The hero status element is removed, without a replacement spacer or CSS changes. Privacy content/links, route behavior, release validation, metadata and noindex policy remain unchanged. No SketchPad/application changes or site-setting changes are included.
+
+Source/local verification under installed Node24.22.1: workspace ESLint, Next type generation, TypeScript and production build exited0; existing site-config tests passed25/25; existing website Playwright tests passed33/33 with zero retries at1440×1000,360×800 and390×844. Checks used the existing isolated staging/session controls with no session credentials, private configuration, provider calls or installs; the production server bound only127.0.0.1:55444. Browser smoke confirmed Home lacks both lines, Privacy retains its draft banner, home/privacy navigation works and1440/390 layouts have no home overflow; screenshots retain the unchanged styling. The initial browser viewport override was ineffective, so captures were repeated after explicitly setting and measuring the viewport. No new reference-fidelity or hosted acceptance is claimed.
+
+The local evidence bundle retains the exact commands, results, patch and desktop/mobile captures. The temporary preview and controlled browser session were stopped after testing.
+
+The coordinator matched the five frozen file hashes and confirmed 33 passing Playwright tests in the execution log. The independent GPT-6-Luna review found no actionable issues in the scoped patch. Publication and hosted verification remain pending.
+
 ## Summary
 
 Build one Next.js frontend with a public landing page and privacy page, then deploy it on Vercel to obtain a verified URL for Etsy registration. Backend/database connectivity is a later deliverable. Use the existing three UI skills and static content reference.
