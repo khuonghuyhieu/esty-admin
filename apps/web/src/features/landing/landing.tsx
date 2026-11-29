@@ -14,7 +14,6 @@ export function Landing() {
       <section className="dotted" aria-labelledby="home-title">
         <div className="hero wrap">
           <div className="hero-copy">
-            <p className="status">In development · Integrations not active</p>
             <h1 id="home-title">A little order.<br />Before fulfillment.</h1>
             <p className="lead">A planned internal workspace for our team’s own Etsy shop. Review order details and prepare fulfillment information, with a human check before handoff.</p>
             <div className="actions">

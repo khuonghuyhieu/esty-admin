@@ -8,4 +8,4 @@ export const metadata: Metadata = {
   title: { absolute: `Internal own-shop workflow | ${site.appName}` },
   alternates: site.canonicalOrigin ? { canonical: site.canonicalOrigin } : undefined,
 };
-export default function HomePage() { return <PublicShell><Landing /></PublicShell>; }
+export default function HomePage() { return <PublicShell showDraftBanner={false}><Landing /></PublicShell>; }
