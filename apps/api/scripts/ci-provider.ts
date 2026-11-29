@@ -14,7 +14,7 @@ import { historicalHandoffDigest, historicalRecordId, historicalSnapshot, proveH
   historicalMetadataReadback, proveCompletedRecovery } from './historical-release.js';
 import type { FailedAuthorizationAdmission, HistoricalAdmission, HistoricalItem, HistoricalIo } from './historical-release.js';
 import { stoppedEtsyContinuation, stoppedReadinessContinuation, committedEtsyContinuation, isFailedReplacementReservation,
-  manualGithubIo, validateAuthorizationProducerArchive } from './activation-preflight-disposition.mjs';
+  manualGithubIo, validateAuthorizationProducerArchive, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
 import { heldEtsyIncident, verifyHeldEtsyReceipts, verifyEtsyArtifact, continuationApplication,
   continuationReplacement, etsyProviderOperations, verifyStoppedEtsyContinuation, verifyStoppedReadinessContinuation,
   verifyCommittedEtsyContinuation, continuationClaimKey } from './etsy-release.js';
@@ -128,7 +128,7 @@ export async function proveHeldEtsyIncident(approval: EtsyContinuationApproval, 
   const jobs = object(await proofIo.read(`/actions/runs/${pin.run}/jobs?filter=all&per_page=100`));
   // These complete immutable observations include ordered job/step conclusions,
   // source/attempt identities, timestamps and the original failed pre-SQL step.
-  require(sha256(canonical(run)) === 'de31affbd794d47e0be7120ae20a0460aada63fb404d42c4f31b23faa49b2c2a'
+  require(matchesPinnedHistoricalRun(run, 'de31affbd794d47e0be7120ae20a0460aada63fb404d42c4f31b23faa49b2c2a')
     && sha256(canonical(jobs)) === '9a970fd80f098a51a19a9e937508c1763be3652327d3558156cddde0baf3fafe', 'original-run-and-steps');
   const record = object(await proofIo.read(`/deployments/${pin.journal}`));
   const statuses = await proofIo.read(`/deployments/${pin.journal}/statuses?per_page=100`);
@@ -258,7 +258,7 @@ export async function proveEtsyReplacement(approval: EtsyContinuationApproval, h
     const record = object(await proofIo.read(`/deployments/${pin.journal}`));
     const statuses = await proofIo.read(`/deployments/${pin.journal}/statuses?per_page=100`);
     if (!Array.isArray(statuses)) throw new Error('Replacement refused: stopped statuses are absent.');
-    require(sha256(canonical(run)) === pin.runDigest && sha256(canonical(jobs)) === pin.jobsDigest
+    require(matchesPinnedHistoricalRun(run, pin.runDigest) && sha256(canonical(jobs)) === pin.jobsDigest
       && sha256(canonical(record)) === pin.journalDigest && sha256(canonical(statuses)) === pin.statusesDigest, 'exact-stopped-history');
     const production = jobs.jobs.find((job: unknown) => object(job).id === pin.job);
     const receiptZip = await archived(pin.run, pin.receiptArtifact, `be-delivery-receipts-${pin.run}-1`,

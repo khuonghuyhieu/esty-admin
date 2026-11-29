@@ -8,7 +8,7 @@ import type { Socket } from 'node:net';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { assertSourceApproval } from '../scripts/release-core.js';
 import { parseDeployConfig, vercelDeployment } from '../scripts/vercel-deploy.js';
-import { artifactFixture, fileTree, routineIngressFixture, routineRuntime, strictReleaseFixture, heldContinuationFixture, replacementContinuationFixture, readinessContinuationFixture, promoteRecoveryFixture, tar } from './artifact-fixture.js';
+import { artifactFixture, fileTree, routineIngressFixture, routineRuntime, strictReleaseFixture, heldContinuationFixture, replacementContinuationFixture, readinessContinuationFixture, promoteRecoveryFixture, failedReplacementFixture, tar } from './artifact-fixture.js';
 import { historicalProviderFixture } from './artifact-fixture.js';
 import { gunzipSync } from 'node:zlib';
 import completedRecoverySnapshot from './completed-recovery-fixture.json' with { type: 'json' };
@@ -27,7 +27,7 @@ import { etsyReleasePhases, etsyProviderOperations, runEtsyReleasePhase, validat
   validateEtsyContinuationApproval, verifyHeldEtsyReceipts, verifyStoppedEtsyContinuation, verifyStoppedReadinessContinuation,
   verifyCommittedEtsyContinuation, promoteRecoveryPhases } from '../scripts/etsy-release.js';
 import type { EtsyReleaseOperations, EtsyReleasePacket, EtsyReleasePhase, HeldContinuationPhase } from '../scripts/etsy-release.js';
-import { stoppedEtsyContinuation, stoppedReadinessContinuation, committedEtsyContinuation, completedEtsyRecovery } from '../scripts/activation-preflight-disposition.mjs';
+import { stoppedEtsyContinuation, stoppedReadinessContinuation, committedEtsyContinuation, completedEtsyRecovery, failedReplacementDispatch, matchesPinnedHistoricalRun } from '../scripts/activation-preflight-disposition.mjs';
 import { activationRuntimeKeys, runtimeConfigDigest } from '../src/config/activation-config.js';
 import { currentAppMetadata } from '../scripts/activation-configuration.js';
 import { manifestDigest, migrationStatus, runMigrations } from '../scripts/migrations.js';
@@ -40,6 +40,34 @@ import { historicalHandoffDigest, proveCompletedRecovery, proveFailedAuthorizati
 import { rootCertificates } from 'node:tls';
 import approvedTarget from '../config/hosted-target.example.json' with { type: 'json' };
 
+
+test('pinned historical runs accept only the observed display-title alias with every other field digest-bound', async t => {
+  const f = promoteRecoveryFixture();
+  const data = JSON.parse(gunzipSync(Buffer.from(completedRecoverySnapshot.data, 'base64')).toString('utf8'));
+  for (const [run, pin] of [
+    [f.snapshots.run, stoppedEtsyContinuation],
+    [f.readinessSnapshots.run, stoppedReadinessContinuation],
+    [f.committedSnapshots.run, committedEtsyContinuation],
+    [failedReplacementFixture().run, failedReplacementDispatch],
+    [data.records[`/actions/runs/${completedEtsyRecovery.run}`], completedEtsyRecovery],
+  ] as const) await t.test(pin.run, () => {
+    const original = canonical(run), renamed = { ...run, display_title: 'BE maintenance' };
+    assert.equal(matchesPinnedHistoricalRun(run, pin.runDigest), true);
+    assert.equal(matchesPinnedHistoricalRun(renamed, pin.runDigest), true);
+    for (const key of Object.keys(run).filter(key => key !== 'display_title')) {
+      const changed = { ...renamed, [key]: run[key] === null ? 'changed' : null };
+      assert.equal(matchesPinnedHistoricalRun(changed, pin.runDigest), false, key);
+    }
+    for (const title of ['', 'BE Deploy', 'BE maintenance ', 'be maintenance', null]) {
+      assert.equal(matchesPinnedHistoricalRun({ ...renamed, display_title: title }, pin.runDigest), false);
+    }
+    assert.equal(matchesPinnedHistoricalRun(renamed, sha256(canonical(renamed))), false, 'Cannot repin the renamed snapshot');
+    const unknown = { ...renamed, id: 999 };
+    assert.equal(matchesPinnedHistoricalRun(unknown, sha256(canonical({ ...unknown, display_title: 'BE delivery' }))), false);
+    assert.equal(canonical(run), original, 'Raw history is not mutated');
+    assert.equal(renamed.display_title, 'BE maintenance');
+  });
+});
 
 function completedRecoveryFixture(artifact: VerifiedArtifact, fault = '') {
   const data = JSON.parse(gunzipSync(Buffer.from(completedRecoverySnapshot.data, 'base64'), { maxOutputLength: 1048576 }).toString('utf8'));
@@ -74,6 +102,16 @@ function completedRecoveryFixture(artifact: VerifiedArtifact, fault = '') {
       if (Object.hasOwn(data.records, key)) {
         reads.set(key, (reads.get(key) ?? 0) + 1);
         const value = structuredClone(data.records[key]);
+        if (fault.startsWith('renamed') && path === `/actions/runs/${pin.run}`) {
+          value.display_title = fault === 'renamed-title' ? 'BE Deploy'
+            : fault === 'renamed-drift' && reads.get(key)! > 1 ? 'BE delivery' : 'BE maintenance';
+          if (fault === 'renamed-run') value.run_attempt++;
+          if (fault === 'renamed-name') value.name = 'BE maintenance';
+          if (fault === 'renamed-workflow') value.workflow_id++;
+          if (fault === 'renamed-path') value.path = '.github/workflows/be-deploy.yml';
+          if (fault === 'renamed-repository') value.repository.id++;
+        }
+        if (fault === 'renamed-jobs' && path.endsWith('/jobs')) value.jobs[0].conclusion = 'failure';
         if (path === `/deployments/${pin.journal}/statuses`) {
           if (fault === 'unresolved') value[0].state = 'error';
           if (fault === 'incomplete') value.pop();
@@ -124,7 +162,7 @@ test('ordinary release and follow-on retain genuine recovery authority after Act
   t.mock.method(Client.prototype, 'connect', noSql); t.mock.method(Pool.prototype, 'connect', noSql);
   const f = await routineIngressFixture(undefined, true);
   try {
-    for (const availability of ['expired', 'unavailable']) await t.test(availability, async () => {
+    for (const availability of ['expired', 'unavailable', 'renamed']) await t.test(availability, async () => {
       const h = completedRecoveryFixture(f.artifact, availability), signal = AbortSignal.timeout(30000);
       const provider = createProvider(f.artifact, h.run, h.schema, h.credentials, signal, h.transport);
       const id = await deliver({ artifact: f.artifact, run: h.run, schema: h.schema, provider, cli: h.cli,
@@ -201,7 +239,9 @@ test('completed recovery refuses unproven lineage, damaged durable evidence and 
     for (const fault of ['missing:8064470721', 'missing:8062283972', 'missing:8052686808', 'missing:8047533931',
       'missing:7989854763', 'duplicate', 'unknown', 'replay', 'controller', 'no-effects', 'unresolved', 'incomplete',
       'terminal', 'history-drift', 'run', 'jobs', 'workflow', 'durable-changed', 'durable-missing',
-      'source-tree', 'main', 'app-controller', 'app-artifact', 'alias', 'alias-drift', 'runtime', 'schema']) {
+      'source-tree', 'main', 'app-controller', 'app-artifact', 'alias', 'alias-drift', 'runtime', 'schema',
+      'renamed-title', 'renamed-drift', 'renamed-run', 'renamed-name', 'renamed-workflow', 'renamed-path',
+      'renamed-repository', 'renamed-jobs']) {
       await t.test(fault, async () => {
         const original = completedRecoveryReceipt.zipBase64;
         try {

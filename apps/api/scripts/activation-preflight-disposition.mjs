@@ -282,6 +282,23 @@ export const completedEtsyRecovery = Object.freeze({
     [7989854763, '04ddcd749898e66e53d2140a7e43933c4787d2ea88a4f7c949b0d1e9a60757e0', '863e91807013518be4cdffc995a4b9d6d1f21cc0e26f5ea26b702e7eceb718b9'],
   ],
 });
+
+const historicalRunDigests = new Map([
+  ['45106877912', 'de31affbd794d47e0be7120ae20a0460aada63fb404d42c4f31b23faa49b2c2a'],
+  ...[stoppedEtsyContinuation, failedReplacementDispatch, stoppedReadinessContinuation,
+    committedEtsyContinuation, completedEtsyRecovery].map(({ run, runDigest }) => [run, runDigest]),
+]);
+// GitHub rewrote only display_title after the maintenance workflow rename.
+// Normalize that exact alias only for these pinned snapshots, never raw readback
+// or archived source. Every other field remains covered by the original digest.
+export function matchesPinnedHistoricalRun(run, expectedDigest) {
+  if (!run || typeof run !== 'object' || Array.isArray(run) || !Number.isSafeInteger(run.id)
+    || historicalRunDigests.get(String(run.id)) !== expectedDigest
+    || run.workflow_id !== 404086547 || run.path !== '.github/workflows/be-delivery.yml'
+    || run.name !== 'BE delivery' || !['BE delivery', 'BE maintenance'].includes(run.display_title)) return false;
+  return hash(canonical(run.display_title === 'BE delivery' ? run : { ...run, display_title: 'BE delivery' })) === expectedDigest;
+}
+
 export function validateCompletedRecoveryReceiptArchive(zip, diagnostics) {
   const pin = completedEtsyRecovery, base = `continuation/${pin.runId}`;
   const outcomes = Array.from({ length: 8 }, (_, index) => `release-outcome-${String(index).padStart(4, '0')}.json`);

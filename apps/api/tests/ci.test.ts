@@ -495,6 +495,22 @@ test('held continuation selector cannot silently enter ordinary CREATE or a dire
   assert.equal(Object.hasOwn(ordinary, 'heldIncident'), false);
 });
 
+test('maintenance ingress retains pinned stopped and failed-dispatch history after the display-title rename', async t => {
+  for (const mode of [true, 'readiness', 'recovery'] as const) await t.test(String(mode), async () => {
+    const f = heldProductionFixture(mode);
+    for (const [path, run] of Object.entries(f.records)) {
+      if (/^\/actions\/runs\/\d+$/.test(path) && run.id !== 123) run.display_title = 'BE maintenance';
+    }
+    assert.equal((await f.admit()).job, 456);
+    const stopped = f.records[`/actions/runs/${stoppedEtsyContinuation.run}`];
+    stopped.display_title = 'BE Deploy';
+    await assert.rejects(f.admit(), /replacement.stopped-run-proof/);
+    stopped.display_title = 'BE maintenance';
+    stopped.updated_at = '2027-01-01T00:00:00Z';
+    await assert.rejects(f.admit(), /replacement.stopped-run-proof/);
+  });
+});
+
 test('replacement ingress authenticates the exact stopped attempt and refuses every other reached claim', async t => {
   const valid = heldProductionFixture(true);
   assert.equal((await valid.admit()).job, 456);

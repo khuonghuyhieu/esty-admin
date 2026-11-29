@@ -10,7 +10,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { stoppedEtsyContinuation as stopped, stoppedReadinessContinuation as readinessStopped,
   committedEtsyContinuation as committed, failedReplacementDispatch as failedReplacement,
   validateFailedReplacementReceiptArchive, isFailedReplacementReservation, manualGithubIo,
-  validateAuthorizationProducerArchive } from './activation-preflight-disposition.mjs';
+  validateAuthorizationProducerArchive, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
 
 const diagnosticContext = new AsyncLocalStorage();
 export function withRoutineDiagnostics(diagnostics, body) { return diagnosticContext.run(diagnostics, body); }
@@ -280,7 +280,7 @@ export async function admitHeldProduction(request, env, read, sourceBytes, audit
         if (replacement && pin) {
           const stoppedRun = await read(`/actions/runs/${pin.run}`);
           const stoppedJobs = await read(`/actions/runs/${pin.run}/jobs?filter=all&per_page=100`);
-          check('replacement.stopped-run-proof', hash(canonical(stoppedRun)) === pin.runDigest
+          check('replacement.stopped-run-proof', matchesPinnedHistoricalRun(stoppedRun, pin.runDigest)
             && hash(canonical(stoppedJobs)) === pin.jobsDigest
             && ['id', 'run_attempt', 'head_sha', 'status', 'conclusion', 'workflow_id', 'path', 'event', 'head_branch']
               .every(key => prior[key] === stoppedRun[key]));
@@ -289,7 +289,7 @@ export async function admitHeldProduction(request, env, read, sourceBytes, audit
         if (replacement && String(prior.id) === failedReplacement.run) {
           const failedRun = object(await read(`/actions/runs/${failedReplacement.run}`));
           const failedJobs = object(await read(`/actions/runs/${failedReplacement.run}/jobs?filter=all&per_page=100`));
-          check('replacement.failed-dispatch-snapshots', hash(canonical(failedRun)) === failedReplacement.runDigest
+          check('replacement.failed-dispatch-snapshots', matchesPinnedHistoricalRun(failedRun, failedReplacement.runDigest)
             && hash(canonical(failedJobs)) === failedReplacement.jobsDigest
             && ['id', 'run_attempt', 'head_sha', 'status', 'conclusion', 'workflow_id', 'path', 'event', 'head_branch']
               .every(key => prior[key] === failedRun[key]));
