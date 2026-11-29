@@ -7,7 +7,7 @@ import type { VerifiedArtifact } from './artifact.js';
 import { verifyActivationArtifact } from './activation-journal.js';
 import type { ActivationPacket } from './activation-journal.js';
 import { failedPreflightProof, validateRetainedArtifactArchive, validateAuthorizationProducerArchive,
-  validateAuthorizationReceiptArchive, completedEtsyRecovery } from './activation-preflight-disposition.mjs';
+  validateAuthorizationReceiptArchive, completedEtsyRecovery, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
 import { retainedActivation, retainedHistoricalArchive } from './activation-retained.mjs';
 import { extractRoutineBundle, verifyRoutineBundle } from './routine-retained.mjs';
 import { verifyHistoricalFinalAcceptance, validateHistoricalPreimages, validateHistoricalRecord } from './activation-held-proof.js';
@@ -163,7 +163,7 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
   }
   const run = object(await proofIo.read(`/actions/runs/${pin.run}`));
   const jobs = object(await proofIo.read(`/actions/runs/${pin.run}/jobs?filter=all&per_page=100`));
-  requireProof(sha256(canonical(run)) === pin.runDigest && sha256(canonical(jobs)) === pin.jobsDigest
+  requireProof(matchesPinnedHistoricalRun(run, pin.runDigest) && sha256(canonical(jobs)) === pin.jobsDigest
     && run.status === 'completed' && run.conclusion === 'success', 'completed-protected-run');
   // Source-retained bytes outlive Actions retention; all remote execution and
   // lineage proofs remain mandatory. The raw verifier pins the entire ZIP.

@@ -1,5 +1,15 @@
 # Implementation plan: Connectivity foundation
 
+## Pinned historical run display-title compatibility
+
+Coordinator-reported PR10 production run46221747364 stopped at `provider.reserve / unresolved-prior`, before reservation, CREATE, SQL or promotion. The supplied public comparison identifies only a `display_title` rewrite from `BE delivery` to `BE maintenance` on six pinned maintenance runs after the workflow rename. Historical `name`, workflow ID404086547, path and immutable source remain unchanged. Effective source comparison for this local correction is `ab92169669f00408f23de40f7d174d35f38055aa`; existing worktree changes and T302/T308 notes remain preserved.
+
+The shared snapshot predicate in `activation-preflight-disposition.mjs` permits exactly those two titles for runs45106877912,45539045779,45565670368,45578212592,45646286338 and45662757729, paired with their existing immutable digests. It restores only the observed alias in a temporary hash input; all other fields must still match the original full digest. Exact original snapshots remain valid. Caller-supplied replacement digests, unknown runs, other titles, workflow/name/path drift and unrelated field changes remain invalid.
+
+All five pinned comparison sites in `routine-retained.mjs`, `ci-provider.ts` and `historical-release.ts` use that predicate. Raw metadata stability rechecks, jobs/pages/statuses/archive/source checks, no-effect/current-main/approval constraints and zero-input workflows are unchanged. No raw fixture or historical source bytes are rewritten. Coordinator owns appended verification/review evidence and any separate publication/hosted decision; local compatibility does not imply successful production recovery.
+
+Node 24 compilation passed. The focused selection passed 65 tests. The full affected CI, release and artifact suites passed 1,211 tests with zero failures and four existing conditional skips. The synthetic reservation accepted the original and renamed snapshots, and refused a wrong title, changed attempt, or raw metadata drift before any reservation write. The coordinator independently compared the live title change to the pinned digest for all six runs and verified the seven-file source freeze. GPT-6-Luna found no actionable issues in the scoped static review. All three workflow files match published `main`. Publication and a fresh hosted deployment remain pending.
+
 ## BE Actions UX split — approved source/local design
 
 **Problem and authority.** The owner approved separate CI, routine deployment and maintenance entrypoints. Work stays in the original dirty `main` worktree. Effective published comparison is `76b2e8679ba177a1c22be4d88c1ab5fd088b99e1`; local HEAD remains `8828705`. Before writes, full status, HEAD/index/origin diffs and tracked-source SHA-256 inventory were saved in the local evidence bundle. The only preexisting difference against origin/main is the unpublished T302 evidence amendment below. Preserve it and all T303 acceptance. No refs/index/publication, extra workers, external operations, installs or private/auth reads are authorized.
