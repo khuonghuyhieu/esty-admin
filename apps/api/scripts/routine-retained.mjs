@@ -29,6 +29,7 @@ function observed(name, body) {
 }
 
 const repository = 'khuonghuyhieu/esty-admin', workflow = '.github/workflows/be-delivery.yml';
+const ciWorkflow = '.github/workflows/be-ci.yml', deployWorkflow = '.github/workflows/be-deploy.yml';
 const hex = /^[a-f0-9]{64}$/, revision = /^[a-f0-9]{40}$/, id = /^[1-9][0-9]{0,15}$/;
 const modes = ['current-schema-only', 'versioned-migration', 'etsy-strict-cutover'];
 const maximumArchive = 64 * 1024 * 1024, maximumExpanded = 250 * 1024 * 1024;
@@ -109,22 +110,24 @@ function contextShape(value) {
 }
 /** Resolved identities are accepted only from the independently hashed same-run handoff. */
 export function routineContext(env, event, resolved = undefined) {
-  const inputs = object(object(event).inputs);
+  const automatic = env.BE_ROUTINE_SELECTION === 'dispatch-main';
+  const supplied = object(event).inputs;
+  const inputs = automatic ? object(supplied ?? {}) : object(supplied);
+  const mode = automatic ? 'current-schema-only' : inputs.mode;
   for (const [key, expected] of Object.entries({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repository,
     GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '1',
-    GITHUB_WORKFLOW_REF: `${repository}/${workflow}@refs/heads/main`, BE_DELIVERY_ENABLED: 'true',
+    GITHUB_WORKFLOW_REF: `${repository}/${automatic ? deployWorkflow : workflow}@refs/heads/main`, BE_DELIVERY_ENABLED: 'true',
     BE_DELIVERY_ENVIRONMENT: 'be-production' })) {
     check(`context.${key}`, env[key] === expected, { present: env[key] !== undefined, actualContext: env[key], expectedContext: expected });
   }
-  const automatic = env.BE_ROUTINE_SELECTION === 'dispatch-main';
   if (automatic) {
-    check('context.protected-main-enabled', env.BE_ROUTINE_MAIN_ENABLED === 'true' && inputs.mode === 'current-schema-only');
-    check('context.no-manual-selectors', [inputs.release_run_id, inputs.release_artifact_id].every(value => (value ?? '') === ''));
+    check('context.protected-main-enabled', env.BE_ROUTINE_MAIN_ENABLED === 'true');
+    check('context.no-manual-selectors', Object.keys(inputs).length === 0);
   } else {
     check('context.controller-sha-binding', env.BE_RELEASE_CONTROLLER_SHA === env.GITHUB_SHA,
       { actualRevision: env.GITHUB_SHA, expectedRevision: env.BE_RELEASE_CONTROLLER_SHA });
   }
-  check('context.mode-binding', env.BE_DELIVERY_MODE === inputs.mode, { actualMode: inputs.mode, expectedMode: env.BE_DELIVERY_MODE });
+  check('context.mode-binding', env.BE_DELIVERY_MODE === mode, { actualMode: mode, expectedMode: env.BE_DELIVERY_MODE });
   const activationInput = inputs.activation_artifact_id;
   const activationKind = activationInput === null ? 'null' : Array.isArray(activationInput) ? 'array' : typeof activationInput;
   check('context.activation-input-absent', (activationInput ?? '') === '',
@@ -134,11 +137,11 @@ export function routineContext(env, event, resolved = undefined) {
     && heldIncident === (env.BE_HELD_INCIDENT ?? '') && (heldIncident === '' || inputs.mode === 'etsy-strict-cutover'));
   return contextShape({ version: 1, controller: { revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID },
     producerRun: automatic ? resolved?.producerRun ?? null : inputs.release_run_id,
-    artifactId: automatic ? resolved?.artifactId ?? null : inputs.release_artifact_id, mode: inputs.mode,
+    artifactId: automatic ? resolved?.artifactId ?? null : inputs.release_artifact_id, mode,
     approvalDigest: automatic ? resolved?.approvalDigest ?? null : env.BE_RELEASE_APPROVAL_SHA256,
     ...(automatic ? { authority: 'protected-main' } : {}), configDigest: env.BE_DELIVERY_CONFIG_SHA256,
     schemaDigest: env.BE_DELIVERY_SCHEMA_SHA256, target: env.BE_RELEASE_TARGET,
-    packetDigest: inputs.mode === 'current-schema-only' ? null : env.BE_MIGRATION_PACKET_SHA256,
+    packetDigest: mode === 'current-schema-only' ? null : env.BE_MIGRATION_PACKET_SHA256,
     ...(heldIncident ? { heldIncident } : {}) });
 }
 /** @param {string | undefined} [transfer] */
@@ -155,20 +158,33 @@ export function loadRoutineContext(env, transfer = undefined) {
   }
   return observed('context.validate', () => routineContext(env, event, resolved));
 }
-function runIdentity(value, run, sha, consumer) {
+function runIdentity(value, run, sha, consumer, expectedWorkflow = workflow) {
   const data = object(value);
   const prefix = consumer ? 'consumer' : 'producer';
   check(`${prefix}.run-id`, exactId(data.id, run), { actualId: Number.isSafeInteger(data.id) ? String(data.id) : '', expectedId: run });
   check(`${prefix}.attempt`, data.run_attempt === 1, { actual: data.run_attempt, expected: 1 });
   check(`${prefix}.revision`, data.head_sha === sha, { actualRevision: data.head_sha, expectedRevision: sha });
   check(`${prefix}.branch`, data.head_branch === 'main');
-  check(`${prefix}.workflow`, [workflow, `${workflow}@main`, `${workflow}@refs/heads/main`].includes(data.path));
+  check(`${prefix}.workflow`, [expectedWorkflow, `${expectedWorkflow}@main`, `${expectedWorkflow}@refs/heads/main`].includes(data.path));
   check(`${prefix}.repository`, object(data.repository).full_name === repository && object(data.head_repository).full_name === repository);
   check(`${prefix}.repository-id`, Number.isSafeInteger(data.repository.id) && data.repository.id > 0 && data.head_repository.id === data.repository.id);
   check(`${prefix}.event`, consumer ? data.event === 'workflow_dispatch' : ['push', 'workflow_dispatch'].includes(data.event));
   check(`${prefix}.status`, data.status === (consumer ? 'in_progress' : 'completed'));
   check(`${prefix}.conclusion`, data.conclusion === (consumer ? null : 'success'));
   return data;
+}
+// Registry lookup is repository-scoped; callers cannot supply a trusted numeric ID.
+async function workflowIdentity(read, path) {
+  check('workflow.allowed-path', [workflow, ciWorkflow, deployWorkflow].includes(path));
+  const registered = object(await read(`/actions/workflows/${basename(path)}`));
+  check('workflow.registry', registered.path === path && registered.state === 'active'
+    && Number.isSafeInteger(registered.id) && registered.id > 0
+    && (path !== workflow || registered.id === 404086547));
+  return { path, id: registered.id };
+}
+function bindWorkflow(run, identity) {
+  check('workflow.run-binding', run.workflow_id === identity.id
+    && run.repository.id === 1430691691 && run.head_repository.id === 1430691691);
 }
 export const heldClaimStep = 'Claim held Etsy incident 45106877912 once';
 export const replacementClaimStep = 'Claim replacement Etsy candidate after 45539045779 once';
@@ -358,9 +374,10 @@ export async function resolveRoutine(context, read, download, now = Date.now()) 
   contextShape(context);
   check('resolve.unselected-main', context.authority === 'protected-main' && context.producerRun === null);
   const consumer = runIdentity(await read(`/actions/runs/${context.controller.run}`),
-    context.controller.run, context.controller.revision, true);
-  check('resolve.trusted-workflow', consumer.repository.id === 1430691691 && consumer.workflow_id === 404086547);
-  const listing = object(await read(`/actions/workflows/${consumer.workflow_id}/runs?event=push&branch=main&head_sha=${context.controller.revision}&status=success&per_page=100`));
+    context.controller.run, context.controller.revision, true, deployWorkflow);
+  bindWorkflow(consumer, await workflowIdentity(read, deployWorkflow));
+  const producerWorkflow = await workflowIdentity(read, ciWorkflow);
+  const listing = object(await read(`/actions/workflows/${producerWorkflow.id}/runs?event=push&branch=main&head_sha=${context.controller.revision}&status=success&per_page=100`));
   check('resolve.complete-runs', Array.isArray(listing.workflow_runs) && listing.total_count === listing.workflow_runs.length
     && listing.workflow_runs.length < 100 && new Set(listing.workflow_runs.map(run => run.id)).size === listing.workflow_runs.length);
   const eligible = [];
@@ -368,8 +385,8 @@ export async function resolveRoutine(context, read, download, now = Date.now()) 
     // Ignore unsuccessful/non-push evidence; never fall back to a different SHA.
     if (run.event !== 'push' || run.status !== 'completed' || run.conclusion !== 'success' || run.run_attempt !== 1) continue;
     check('resolve.run-id', Number.isSafeInteger(run.id) && run.id > 0);
-    runIdentity(run, String(run.id), context.controller.revision, false);
-    check('resolve.run-workflow', run.workflow_id === consumer.workflow_id && run.repository.id === consumer.repository.id);
+    runIdentity(run, String(run.id), context.controller.revision, false, ciWorkflow);
+    bindWorkflow(run, producerWorkflow);
     const artifacts = object(await read(`/actions/runs/${run.id}/artifacts?per_page=100`));
     check('resolve.complete-artifacts', Array.isArray(artifacts.artifacts) && artifacts.total_count === artifacts.artifacts.length
       && artifacts.artifacts.length < 100 && new Set(artifacts.artifacts.map(item => item.id)).size === artifacts.artifacts.length);
@@ -405,12 +422,18 @@ export async function selectRoutine(context, read, now = Date.now()) {
   check('selection.main-revision', main.sha === context.controller.revision);
   check('selection.main-tree', revision.test(object(object(main.commit).tree).sha ?? ''));
   const tree = main.commit.tree.sha;
-  const consumer = runIdentity(await read(`/actions/runs/${context.controller.run}`), context.controller.run, context.controller.revision, true);
-  const producer = runIdentity(await read(`/actions/runs/${context.producerRun}`), context.producerRun, context.controller.revision, false);
-  if (context.authority === 'protected-main') {
-    check('selection.push-only', producer.event === 'push' && producer.workflow_id === 404086547 && producer.repository.id === 1430691691
-      && consumer.workflow_id === producer.workflow_id && consumer.repository.id === producer.repository.id);
-  }
+  const automatic = context.authority === 'protected-main';
+  const consumer = runIdentity(await read(`/actions/runs/${context.controller.run}`), context.controller.run,
+    context.controller.revision, true, automatic ? deployWorkflow : workflow);
+  const producerData = object(await read(`/actions/runs/${context.producerRun}`));
+  // Explicit maintenance retains historical producers; routine main never falls back.
+  const producerPath = automatic || [ciWorkflow, `${ciWorkflow}@main`, `${ciWorkflow}@refs/heads/main`].includes(producerData.path)
+    ? ciWorkflow : workflow;
+  const producer = runIdentity(producerData, context.producerRun, context.controller.revision, false, producerPath);
+  const workflows = { controller: await workflowIdentity(read, automatic ? deployWorkflow : workflow),
+    producer: await workflowIdentity(read, producerPath) };
+  bindWorkflow(consumer, workflows.controller); bindWorkflow(producer, workflows.producer);
+  if (producerPath === ciWorkflow) check('selection.push-only', producer.event === 'push');
   const jobs = object(await read(`/actions/runs/${context.producerRun}/jobs?filter=all&per_page=100`));
   check('selection.jobs-complete', Array.isArray(jobs.jobs) && jobs.total_count === jobs.jobs.length && jobs.jobs.length <= 100);
   const checks = jobs.jobs.filter(job => job.name === 'BE required checks');
@@ -430,15 +453,28 @@ export async function selectRoutine(context, read, now = Date.now()) {
     && timestamp(artifact.created_at) >= timestamp(checks[0].started_at) && timestamp(artifact.created_at) <= timestamp(checks[0].completed_at));
   check('selection.artifact-producer', exactId(artifactRun.id, context.producerRun) && artifactRun.head_sha === context.controller.revision && artifactRun.head_branch === 'main');
   check('selection.artifact-repository', artifactRun.repository_id === producer.repository.id && artifactRun.head_repository_id === producer.head_repository.id);
-  return validateRoutineSelection({ version: 1, context, controllerTree: tree,
+  return validateRoutineSelection({ version: 2, context, controllerTree: tree, workflows,
     producer: { revision: producer.head_sha, tree, run: context.producerRun }, checksJobId: String(checks[0].id),
     artifact: { id: context.artifactId, zipDigest: artifact.digest.slice(7), expiresAt: artifact.expires_at }, selectedAt: new Date(now).toISOString() }, context, now);
 }
 export function validateRoutineSelection(value, context, now = Date.now()) {
   contextShape(context);
-  const selection = object(value, ['version', 'context', 'controllerTree', 'producer', 'checksJobId', 'artifact', 'selectedAt']);
+  // Version 1 is immutable historical proof data, never a current execution handoff.
+  const historical = value?.version === 1 && context.authority !== 'protected-main';
+  const selection = object(value, ['version', 'context', 'controllerTree', 'producer', 'checksJobId', 'artifact', 'selectedAt',
+    ...(historical ? [] : ['workflows'])]);
+  if (!historical) {
+    object(selection.workflows, ['controller', 'producer']);
+    for (const [kind, identity] of Object.entries(selection.workflows)) {
+      object(identity, ['path', 'id']);
+      check('selection.workflow-identity', Number.isSafeInteger(identity.id) && identity.id > 0
+        && (kind === 'controller' ? identity.path === (context.authority === 'protected-main' ? deployWorkflow : workflow)
+          : identity.path === ciWorkflow || (context.authority !== 'protected-main' && identity.path === workflow))
+        && (identity.path !== workflow || identity.id === 404086547));
+    }
+  }
   object(selection.producer, ['revision', 'tree', 'run']); object(selection.artifact, ['id', 'zipDigest', 'expiresAt']);
-  check('selection.version', selection.version === 1);
+  check('selection.version', historical || selection.version === 2);
   check('selection.context-binding', canonical(selection.context) === canonical(context));
   check('selection.controller-tree', revision.test(selection.controllerTree ?? ''));
   check('selection.producer-binding', selection.producer.revision === context.controller.revision
@@ -460,6 +496,7 @@ export function readRoutineSelection(directory, digest, context) {
   check('selection.file-digest', hex.test(digest ?? '') && hash(bytes) === digest);
   const selection = observed('selection.json-parse', () => JSON.parse(bytes.toString('utf8')));
   check('selection.canonical-json', canonical(selection) + '\n' === bytes.toString('utf8'));
+  check('selection.current-handoff', selection.version === 2);
   return validateRoutineSelection(selection, context);
 }
 export function readRoutineRequest(directory, digest) {

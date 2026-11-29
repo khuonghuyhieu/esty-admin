@@ -36,49 +36,50 @@ Actual final compiler0; broad selection215/246 passed with31 failures, then corr
 
 ## Current BE manual release guide
 
-**2026-11-20 — source/local validated and independently reviewed; production execution remains HELD.** This is the single current BE routine-release route. The older BE automation, activation, setup and remaining-actions sections below are retained historical records, not alternative current instructions or renewed permission. FE sections and their acceptance boundaries are unchanged. [Actual implementation, review, tests and limits](specs/001-connectivity-foundation/plan.md#source-local-completion-and-independent-review).
+**BE Actions UX split — source/local verification; publication and hosted confirmation pending.** This is the current BE operator route after the separately authorized workflow rollout. Earlier activation/automation sections are dated records, not alternative entrypoints. Existing T303 releases remain accepted history; the new workflows have not run on GitHub. [Design, graphs and evidence](specs/001-connectivity-foundation/plan.md#be-actions-ux-split--approved-sourcelocal-design).
 
-**Normal flow, only after the separate operational gates below:** code → update only genuinely changed ENV → select an already-checked producer artifact through **Actions → BE delivery → Run workflow → main** → apply migrations only when explicitly selected and new → test the same deployment ID. The existing entry is [`.github/workflows/be-delivery.yml`](.github/workflows/be-delivery.yml); do not compose another launcher or replay initial activation.
+**Normal unchanged-schema flow:** code → update only genuinely changed ENV → successful main-push **BE CI** → **Actions → BE Deploy → Run workflow → main** → approve the pinned candidate in `be-production` → inspect same-ID final-domain acceptance. [`be-deploy.yml`](.github/workflows/be-deploy.yml) has **zero custom inputs**: no mode, run/artifact IDs, activation ID or incident selector. It resolves the exact dispatch commit; it does not build, run SQL or fall back to another commit.
 
-### Readiness before the first manual release
+### Workflow rollout prerequisite
 
-`BE_DELIVERY_ENABLED` remains **false**. Actual GitHub configuration readiness, publication of the reviewed controller/source, a new checked clean-published Linux bundle, its real retained Actions artifact ID, and release-specific approval are still pending. The guide describes validated expected use after those gates, not an already operational workflow or cloud PASS.
+Publish [`be-ci.yml`](.github/workflows/be-ci.yml) and the removal of PR/push triggers from [`be-delivery.yml`](.github/workflows/be-delivery.yml) together. Only BE CI emits the direct **BE required checks** job. Preserve the existing strict protected-main requirement and GitHub Actions app **15368**; do not create a second matching check or change branch protection for this split. Confirm the actual check name/graph on the PR and first main push, then wait for that new producer's successful immutable artifact before dispatching BE Deploy. New workflow IDs are discovered through repository-scoped registry metadata; no numeric ID is assumed before publication. Local YAML checks do not prove hosted registration, UI, approval or concurrency.
 
 The owner reports BE runtime ENV additions and `APP_ACTIVATION_CONFIG_DIGEST` complete. Values and actual runtime equality were not independently verified. Reuse the existing validated configuration; no secret entry in chat, credential reread/rekey, all-map overwrite or repeated setup questionnaire. Change only inputs genuinely required by a later approved release.
 
-Retained995 is immutable evidence for older controller/source bytes, **not presumed compatible** with this changed packaged operator. A later authorized producer must build/check a **new clean published Linux artifact** and retain its actual ID. Never relabel/reseal995 or rebuild during release consumption.
+Old artifacts and retained995 remain immutable historical evidence, not a fallback for the new routine workflow. New CI must build/check the exact published revision; the protected job consumes those unchanged bytes. Do not repeat setup or change existing enable flags merely to roll out this source change.
 
 ### Select the checked release
 
-1. Under the publication/artifact grants, obtain a successful trusted prior **BE required checks** producer run and its immutable `be-tested-<run_id>-<run_attempt>` artifact containing `be-release.tar.gz` and `be-release-approval.json`. PR/push events perform checks only; they cannot deploy, even with the enablement variable set. A manual release consumes the selected prior run; it does not build a replacement.
-2. After the independently approved settings and release gate are ready, use **Run workflow** on `main`, first attempt only:
+1. Wait for successful **BE CI** on the exact current `main` SHA, with its immutable `be-tested-<run_id>-1` artifact. PR CI validates source but cannot be a release producer. A failed, missing, expired, ambiguous or wrong-source artifact is a refusal, not permission to copy another ID.
+2. Run **BE Deploy** on `main`, first attempt only. The resolver has no production environment or provider/SQL secrets. Its summary pins commit, producer/check, artifact, archive digest, target and request before approval.
+3. Approve that exact candidate through the existing protected `be-production` environment. The direct `production` job rechecks current main, both registered workflows/runs, the frozen selection, source/tree/operator and artifact bytes. Branch drift requires a new separately authorized dispatch; it never silently replaces the candidate.
+4. Require exact full runtime configuration, uploaded bytes and protected readiness before promoting the same deployment ID. Only final `api.lovora.us` alias/TLS/HTTP acceptance is deployment success. Routine delivery has no migration/history-runner step or SQL credentials.
+5. For an explicitly approved migration, recovery or historical activation, use **BE maintenance**, retaining path `be-delivery.yml` / historical workflow ID **404086547**:
 
-| Actual dispatch input | Selection |
+| Maintenance input | Selection |
 | --- | --- |
-| `mode` | `current-schema-only` for unchanged schema: migration/history runner calls are zero. `versioned-migration` only for an approved compatible transition with an unchanged prefix and genuinely new suffix. `etsy-strict-cutover` for the separately approved initial Etsy strict3→4 cutover. |
-| `release_run_id` | The actual successful trusted producer run selected above, not the consuming dispatch run. |
-| `release_artifact_id` | Its actual immutable retained Actions artifact ID; never infer it from a filename, source hash or995. |
-| `activation_artifact_id` | Leave empty for all three routine modes. The separate `activation` mode is historical, not this routine route. |
+| `mode` | `versioned-migration`, `etsy-strict-cutover`, or isolated historical `activation`; never routine unchanged-schema delivery |
+| `release_run_id`, `release_artifact_id` | Independently approved successful producer and exact immutable artifact for migration/recovery |
+| `held_incident` | Empty for ordinary maintenance; only the existing specifically approved incident selector for recovery |
+| `activation_artifact_id` | Existing exact retained activation artifact, only in activation mode |
 
-3. The workflow authenticates producer and consumer identities, verifies the independent approval before archive extraction, and checks exact source/tree/schema/application/operator/controller closure. It serializes production in `be-production` without canceling an in-flight mutation. No user-written shell wrapper or extra secret prompt is part of this path.
-4. For unchanged schema, require exact full runtime configuration, protected readiness and artifact identity before promotion. For compatible migrations, execute only the approved suffix. For the first strict3→4 release, approve a maintenance/readiness-interruption window and roll-forward recovery first: hold strict4 with exact pending503, apply only migration4, require that same held ID ready200, then promote and check `api.lovora.us`. Old strict3 may become pending503 after SQL; this is **not zero downtime or a healthy old-strict3 rollback**.
-5. Inspect the bounded result, retained receipts and completion context below. Only final same-ID artifact/config/schema/domain/TLS proof establishes release acceptance. Separate real-user/Etsy acceptance still follows under its own grant.
+Maintenance keeps its original direct production/activation job identities, isolated SQL/provider steps and common noncanceling `esty-admin-be-production` concurrency group. Initial strict3→4 and its recovery contracts are unchanged: approve the exact packet/window, preserve durable history and uncertainty fences, and never infer a healthy old-schema rollback. No routine input is moved into a hidden per-release variable.
 
 ### Approved settings and identity sources
 
-These are names and provenance, not a request to read or re-enter values. T207 must verify actual configuration readiness separately; settings changes/enablement require their own grant.
+These are names and provenance, not a request to read or re-enter values. Reuse existing approved repository/production policy; no flag or settings changes are authorized by this guide.
 
 | Existing setting | Independently approved source |
 | --- | --- |
-| `BE_RELEASE_CONTROLLER_SHA` | Exact reviewed and subsequently published controller commit on `main`, matching the consuming run. Current dirty local source is not that publication. |
-| `BE_RELEASE_APPROVAL_SHA256` | Independently approved SHA-256 of the canonical checked producer's `be-release-approval.json`; it binds producer/source/tree, archive, artifact, operator and schema. Do not trust an unapproved downloaded sidecar to approve itself. |
+| `BE_RELEASE_CONTROLLER_SHA` | Maintenance only: exact independently approved published controller commit matching the consuming run |
+| `BE_RELEASE_APPROVAL_SHA256` | Maintenance only: independent canonical checked-producer approval digest. Routine uses the trusted push artifact for provenance and protected candidate review for release authority, not a self-approved sidecar. |
 | `BE_DELIVERY_SCHEMA_SHA256` | Approved target migration-manifest digest from the same checked bundle/release decision, matching the approval and expected history. |
 | `BE_DELIVERY_CONFIG_SHA256` | Independently approved expected full runtime digest from the existing validated configuration/release approval. It must match runtime attestation, including Etsy inputs; metadata presence or copying an observed response is not approval. Owner-reported `APP_ACTIVATION_CONFIG_DIGEST` completion is not independent runtime verification. |
 | `BE_RELEASE_TARGET` | Existing approved Supabase target identity, bound to the release request. |
 | `BE_MIGRATION_PACKET_JSON`, `BE_MIGRATION_PACKET_SHA256` | Separately approved transition packet and its digest for migration modes: exact before/target/new suffix, artifact/config/predecessor and required maintenance/roll-forward approval. Not a new migration or bootstrap setup route. |
-| `BE_DELIVERY_ENABLED`, environment `be-production` | Existing manual gate and protected production environment; leave the gate false until explicitly authorized readiness/enablement. |
+| `BE_DELIVERY_ENABLED`, `BE_ROUTINE_MAIN_ENABLED`, environment `be-production` | Existing gates and reviewer restrictions. Routine requires both flags true; this split neither changes nor re-verifies hosted settings. |
 
-The workflow derives `BE_DELIVERY_MODE` from `mode` and binds selection/request receipts internally. Existing secret names are `VERCEL_TOKEN`, `BE_PREVIEW_ACCESS_KEY`, `VERCEL_AUTOMATION_BYPASS_SECRET`, and, only for isolated migration/history workers, `BE_MIGRATION_INPUTS`; `GITHUB_TOKEN` is workflow-provided. SQL workers receive no provider authority; unchanged-schema delivery receives no SQL authority. This inventory does not assert those settings are configured or authorize reading their values.
+Routine mode is fixed in code; only maintenance derives `BE_DELIVERY_MODE` from its form. Existing provider secret names are `VERCEL_TOKEN`, `BE_PREVIEW_ACCESS_KEY`, `VERCEL_AUTOMATION_BYPASS_SECRET`; only maintenance SQL/history workers receive `BE_MIGRATION_INPUTS`. `GITHUB_TOKEN` is workflow-provided. SQL workers receive no provider authority, and routine receives no SQL authority.
 
 ### Read the result; never infer permission to retry
 
@@ -94,7 +95,21 @@ Retain `be-delivery-receipts-<run_id>-<run_attempt>` with its archive/inventory 
 
 ### Separate remaining operational grants
 
-The authoritative pending tasks remain [feature001 T207–T212](specs/001-connectivity-foundation/tasks.md#separate-operational-tasks--not-part-of-sourcelocal-completion): T207 read-only GitHub configuration/name readiness and separately approved setting changes; T208 reviewed publication; T209 new checked Linux artifact/transfer and real retained ID; T210 exact release/maintenance approval; T211 actual once-only release and same-ID final-domain proof; T212 real-user/Etsy acceptance with FE ownership coordination. No gate is executed by this guide.
+Feature001 [T308](specs/001-connectivity-foundation/tasks.md#be-actions-ux-split--sourcelocal-tasks) owns separately authorized publication/hosted confirmation of the new graph, exact required context/app, workflow registration, input-free UI, first new CI producer and protected production behavior. T302 remains open for actual no-eligible-artifact dispatch evidence; fixture tests on a hosted runner do not close it. T303's two accepted old-workflow releases remain historical acceptance, not new-workflow proof. Actual release and real-user/Etsy acceptance still need their own authority.
+
+### Local workflow regression commands
+
+Use the existing Node **24.22.1** binary and installed dependencies; no install or provider credentials. Keep test HOME/TMPDIR private and separate from real operator/auth files:
+
+```sh
+node node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
+CHECK_ROOT="$(mktemp -d)"
+mkdir -m 700 "$CHECK_ROOT/home" "$CHECK_ROOT/tmp"
+env -i PATH="$PATH" HOME="$CHECK_ROOT/home" TMPDIR="$CHECK_ROOT/tmp" COPYFILE_DISABLE=1 \
+  node --test apps/api/build/tests/ci.test.js apps/api/build/tests/release.test.js apps/api/build/tests/artifact.test.js
+```
+
+The three suites cover cross-workflow ingress, immutable transfers, maintenance history and existing provider/delivery contracts. Conditional genuine-evidence tests require separately authorized public fixtures and may skip locally; a skip is not hosted proof. The feature plan records the actual YAML/Bash validation, emitted synthetic journey, exact binary/commands and unavailable `actionlint`.
 
 Historical activation675/f162, role provisioning, bootstrap and older launchers remain intact but are never routine entry points. Existing keys, ledgers, tools, artifacts and historical failures are preserved. No new Linux/Actions/provider/cloud/FE acceptance is claimed by source/local tests or review.
 

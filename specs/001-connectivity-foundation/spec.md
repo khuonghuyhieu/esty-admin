@@ -1,5 +1,14 @@
 # Feature specification: Connectivity foundation
 
+## BE Actions UX split
+
+The owner approved source/local separation of CI, input-free routine deployment and historical maintenance. This supersedes the earlier single-workflow presentation requirements only; [design and rollout](plan.md#be-actions-ux-split--approved-sourcelocal-design) preserve release safety and dated acceptance.
+
+- **FR-072:** PR/main-push BE CI exposes only relevant checks/package/results, with exactly one direct `BE required checks` job. Preserve the protected-main context and GitHub Actions app15368; no skipped release/recovery jobs in that graph.
+- **FR-073:** `BE Deploy` on main accepts zero custom inputs. Resolve the exact dispatch revision to independently authenticated successful push CI and one immutable tested artifact before protected approval; revalidate the same candidate before journal/create/promotion/final-domain checks. Routine delivery has no SQL capability.
+- **FR-074:** Keep operator selectors only in maintenance/activation workflows. Preserve be-delivery's historical identity, direct production job, shared serialization, credential isolation, journal and immutable historical source/proof bindings. New producer/controller IDs must be bound through exact repository/path/ref and remote workflow/run provenance rather than invented constants or caller assertions.
+- **SC-040:** Local workflow/executable, negative provenance/tamper, maintenance and synthetic same-artifact/domain checks precede independent review. Actual GitHub graphs, required context, zero-input UI, new producer rollout and protected hosted refusal remain separately authorized confirmations. T302 remains open; T303 historical acceptance remains intact.
+
 ## Exact held Etsy continuation — production-job-only contract
 
 Root authorized one source/local increment from86ac609e6d47d819448f02376a87e463ad693b6c for incident45106877912, not a general recovery interface or a runtime release. Root reports BE45120657569 and FE45120721146 successful. The adapter repair's compiler0/92 passing tests/emitted smoke0 and scoped t1dw review are prior evidence, not verification of this increment. [Concrete continuation contract and trust boundary](plan.md#exact-held-etsy-continuation--concrete-contract-before-code).

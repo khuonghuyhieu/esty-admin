@@ -1,5 +1,15 @@
 # Tasks: Connectivity foundation
 
+## BE Actions UX split — source/local tasks
+
+[Approved design](plan.md#be-actions-ux-split--approved-sourcelocal-design). Previous maximum T303; preserve T302 open evidence and T303 historical acceptance. Sequential sole-writer scope, no extra workers or operational permissions.
+
+- [x] T304 [US9] Snapshot existing worktree evidence and map workflows/runtime/history consumers; record before/after forms, graphs, identity contract and rollout in `plan.md` before code.
+- [x] T305 [US9] Split `.github/workflows/be-ci.yml`, `be-deploy.yml` and existing `be-delivery.yml`; preserve the sole direct required check and maintenance identity, shared runtime and production controls in `apps/api/scripts/`.
+- [x] T306 [US9] Extended existing `apps/api/tests/ci.test.ts` and fixtures for input-free dispatch, cross-workflow provenance, missing/tampered artifacts, protected gating and historical maintenance regressions. Compiler0, focused225/225, full1,192 passed/0 failed/4 existing skips, YAML/69 Bash blocks/48 predicate cases and synthetic same-artifact/domain smoke passed. Initial failures and limits remain in the plan.
+- [x] T307 [US9] Recorded actual source/local evidence, failures, exact paths/commands and hosted limitations in `plan.md`; aligned scoped BE commands in `README.md` and status in `PROJECT_STATE.md`; froze READY_FOR_REVIEW / STOP WRITES for coordinator-owned independent review.
+- [ ] T308 [US9] Under separate publication/operational authorization, confirm actual sole `BE required checks` context/app15368, PR/push graphs, new workflow registry identities, input-free BE Deploy UI, first new producer artifact, protected production gate and hosted refusal. Do not close T302 or reinterpret T303 from local proof.
+
 ## Routine BE release from a checked revision
 
 [Requirements](spec.md#routine-be-release-from-a-checked-revision) · [Implementation plan](plan.md#routine-be-release-from-a-checked-revision). FR-069–071 and SC-038–039 extend US9 for `current-schema-only`.

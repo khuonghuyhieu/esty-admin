@@ -534,7 +534,7 @@ export class ReleaseDiagnostics {
 export function deliveryContext(env: NodeJS.ProcessEnv, tree: string): RunIdentity {
   if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_REPOSITORY !== repository || env.GITHUB_REF !== 'refs/heads/main'
     || env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_RUN_ATTEMPT !== '1'
-    || env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/be-delivery.yml@refs/heads/main`
+    || env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/${env.BE_DELIVERY_MODE === 'current-schema-only' ? 'be-deploy' : 'be-delivery'}.yml@refs/heads/main`
     || env.BE_DELIVERY_ENABLED !== 'true' || env.BE_DELIVERY_ENVIRONMENT !== 'be-production'
     || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '') || !/^[a-f0-9]{40}$/.test(tree)
     || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '')) throw new Error('Production workflow context is not authorized.');

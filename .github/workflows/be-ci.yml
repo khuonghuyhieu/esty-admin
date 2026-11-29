@@ -1,0 +1,127 @@
+name: BE CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: BE required checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      archive_hash: ${{ steps.verify.outputs.archive_hash }}
+      artifact_hash: ${{ steps.verify.outputs.artifact_hash }}
+      source_tree: ${{ steps.verify.outputs.source_tree }}
+      approval_hash: ${{ steps.verify.outputs.approval_hash }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    services:
+      postgres:
+        image: postgres:17.11@sha256:0b81cec82228160abfa753aeaad0609b709eb26eeb950f2e404ad2326e1cc370
+        env:
+          POSTGRES_USER: foundation_local
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: foundation_local
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U foundation_local -d foundation_local"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - name: Check out exact event source without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set pinned Node without shared dependency cache
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - name: Install unchanged-lock API dependencies on this disposable runner
+        id: install
+        run: node apps/api/scripts/checks-diagnostics.ts public-command "$RUNNER_TEMP/be-setup-diagnostics/install" install npm ci --workspace=@esty-admin/api --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+      - name: Verify generated contract
+        id: codegen
+        run: node apps/api/scripts/checks-diagnostics.ts public-command "$RUNNER_TEMP/be-setup-diagnostics/codegen" codegen npm run codegen:check --workspace=@esty-admin/api
+      - name: Compile exact API source
+        id: compile
+        run: node apps/api/scripts/checks-diagnostics.ts public-command "$RUNNER_TEMP/be-setup-diagnostics/compile" compile npm run build --workspace=@esty-admin/api
+      - name: Build native artifact and require functional plus actual HTTP-to-test-DB checks
+        id: verify
+        run: node apps/api/build/scripts/ci.js "$GITHUB_WORKSPACE" "$RUNNER_TEMP/be-transfer" "$RUNNER_TEMP/be-checks-diagnostics"
+      - name: Retain one immutable mode-preserving tested bundle
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: be-tested-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/be-transfer/be-release.tar.gz
+            ${{ runner.temp }}/be-transfer/be-release-approval.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: false
+      - name: Summarize checks including not-run dependencies
+        if: always()
+        continue-on-error: true
+        env:
+          CHECKS_JOB_STATUS: ${{ job.status }}
+          INSTALL: ${{ steps.install.outcome }}
+          CODEGEN: ${{ steps.codegen.outcome }}
+          COMPILE: ${{ steps.compile.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+          UPLOAD: ${{ steps.upload.outcome }}
+        run: >-
+          node apps/api/scripts/checks-diagnostics.ts summary "$RUNNER_TEMP/be-release-diagnostics" checks
+          "install=${INSTALL:-unknown}" "codegen=${CODEGEN:-unknown}" "compile=${COMPILE:-unknown}"
+          "native-functional-integration-package=${VERIFY:-unknown}" "tested-artifact-upload=${UPLOAD:-unknown}"
+      - name: Retain bounded setup diagnostics even before compilation
+        id: setup_diagnostics_upload
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: be-setup-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/be-setup-diagnostics/*/*-stage.json
+            ${{ runner.temp }}/be-setup-diagnostics/*/failed-stage.json
+            ${{ runner.temp }}/be-setup-diagnostics/*/*-stdout.log
+            ${{ runner.temp }}/be-setup-diagnostics/*/*-stderr.log
+            ${{ runner.temp }}/be-release-diagnostics/*-events.jsonl
+            ${{ runner.temp }}/be-release-diagnostics/*-limits.json
+            ${{ runner.temp }}/be-release-diagnostics/*-failure.json
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: false
+      - name: Retain bounded public required-checks diagnostics even after failure
+        id: checks_diagnostics_upload
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: be-checks-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/be-checks-diagnostics/*-stage.json
+            ${{ runner.temp }}/be-checks-diagnostics/failed-stage.json
+            ${{ runner.temp }}/be-checks-diagnostics/*-stdout.log
+            ${{ runner.temp }}/be-checks-diagnostics/*-stderr.log
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: false
+      - name: Report diagnostic upload failures without replacing checks failure
+        if: always()
+        env:
+          SETUP_UPLOAD: ${{ steps.setup_diagnostics_upload.outcome }}
+          CHECKS_UPLOAD: ${{ steps.checks_diagnostics_upload.outcome }}
+        run: |
+          for result in "$SETUP_UPLOAD" "$CHECKS_UPLOAD"; do
+            if [[ "$result" != success ]]; then
+              printf '%s\n' '::warning::BE diagnostic upload unavailable; inspect original failing step and retained runner logs. No release approval is implied.'
+              printf '%s\n' 'BE diagnostic upload failed or did not run; logs may be unavailable.' >> "$GITHUB_STEP_SUMMARY" || true
+            fi
+          done

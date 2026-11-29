@@ -168,9 +168,13 @@ export function routineMetadataFixture(approvalDigest = 'd'.repeat(64), schemaDi
     BE_DELIVERY_MODE: 'current-schema-only', BE_RELEASE_CONTROLLER_SHA: revision, BE_RELEASE_APPROVAL_SHA256: approvalDigest,
     BE_DELIVERY_SCHEMA_SHA256: schemaDigest, BE_DELIVERY_CONFIG_SHA256: configDigest, BE_RELEASE_TARGET: 'supabase:abcdefghijklmnopqrst' };
   const event = { inputs: { mode: 'current-schema-only', release_run_id: '122', release_artifact_id: '456' } };
-  const run = { run_attempt: 1, head_sha: revision, head_branch: 'main', path: '.github/workflows/be-delivery.yml',
-    repository: { id: 42, full_name: repository }, head_repository: { id: 42, full_name: repository } };
+  const run = { run_attempt: 1, head_sha: revision, head_branch: 'main', path: '.github/workflows/be-delivery.yml', workflow_id: 404086547,
+    repository: { id: 1430691691, full_name: repository }, head_repository: { id: 1430691691, full_name: repository } };
   const records: Record<string, any> = {
+    '/actions/workflows/be-delivery.yml': { id: 404086547, path: '.github/workflows/be-delivery.yml', state: 'active' },
+    // Synthetic registry IDs only; real IDs are unknown until publication.
+    '/actions/workflows/be-ci.yml': { id: 901, path: '.github/workflows/be-ci.yml', state: 'active' },
+    '/actions/workflows/be-deploy.yml': { id: 902, path: '.github/workflows/be-deploy.yml', state: 'active' },
     '/commits/main': { sha: revision, commit: { tree: { sha: tree } } },
     '/actions/runs/123': { ...run, id: 123, event: 'workflow_dispatch', status: 'in_progress', conclusion: null },
     '/actions/runs/122': { ...run, id: 122, event: 'push', status: 'completed', conclusion: 'success' },
@@ -179,7 +183,7 @@ export function routineMetadataFixture(approvalDigest = 'd'.repeat(64), schemaDi
       started_at: new Date(now - 60000).toISOString(), completed_at: new Date(now - 10000).toISOString() }] },
     '/actions/artifacts/456': { id: 456, name: 'be-tested-122-1', expired: false, digest: `sha256:${'f'.repeat(64)}`, size_in_bytes: 1000,
       created_at: new Date(now - 30000).toISOString(), expires_at: new Date(now + 86400000).toISOString(),
-      workflow_run: { id: 122, head_sha: revision, head_branch: 'main', repository_id: 42, head_repository_id: 42 } },
+      workflow_run: { id: 122, head_sha: revision, head_branch: 'main', repository_id: 1430691691, head_repository_id: 1430691691 } },
   };
   let reads = 0;
   const read = async (path: string) => { reads++; assertFixturePath(path, records); return structuredClone(records[path]); };
@@ -234,19 +238,18 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
 
 export async function dispatchMainFixture() {
   const f = await routineIngressFixture(runtimeConfigDigest(routineRuntime));
-  Object.assign(f.env, { BE_ROUTINE_SELECTION: 'dispatch-main', BE_ROUTINE_MAIN_ENABLED: 'true', GITHUB_JOB: 'production' });
+  Object.assign(f.env, { BE_ROUTINE_SELECTION: 'dispatch-main', BE_ROUTINE_MAIN_ENABLED: 'true', GITHUB_JOB: 'production',
+    GITHUB_WORKFLOW_REF: 'khuonghuyhieu/esty-admin/.github/workflows/be-deploy.yml@refs/heads/main' });
   delete f.env.BE_RELEASE_CONTROLLER_SHA; delete f.env.BE_RELEASE_APPROVAL_SHA256;
-  f.event.inputs.release_run_id = ''; f.event.inputs.release_artifact_id = '';
-  await writeFile(f.env.GITHUB_EVENT_PATH!, JSON.stringify(f.event), { mode: 0o600 });
-  for (const id of ['122', '123']) Object.assign(f.records[`/actions/runs/${id}`], {
-    workflow_id: 404086547, repository: { id: 1430691691, full_name: 'khuonghuyhieu/esty-admin' },
-    head_repository: { id: 1430691691, full_name: 'khuonghuyhieu/esty-admin' },
-  });
+  const event = { inputs: {} };
+  await writeFile(f.env.GITHUB_EVENT_PATH!, JSON.stringify(event), { mode: 0o600 });
+  Object.assign(f.records['/actions/runs/122'], { path: '.github/workflows/be-ci.yml', workflow_id: 901 });
+  Object.assign(f.records['/actions/runs/123'], { path: '.github/workflows/be-deploy.yml', workflow_id: 902 });
   const zip = receiptZip([['be-release.tar.gz', f.archive], ['be-release-approval.json', Buffer.from(canonical(f.approval) + '\n')]]);
   const artifact = f.records['/actions/artifacts/456'];
   Object.assign(artifact, { digest: `sha256:${sha256(zip)}`, size_in_bytes: zip.length });
   Object.assign(artifact.workflow_run, { repository_id: 1430691691, head_repository_id: 1430691691 });
-  const runsPath = `/actions/workflows/404086547/runs?event=push&branch=main&head_sha=${f.env.GITHUB_SHA}&status=success&per_page=100`;
+  const runsPath = `/actions/workflows/901/runs?event=push&branch=main&head_sha=${f.env.GITHUB_SHA}&status=success&per_page=100`;
   const artifactsPath = '/actions/runs/122/artifacts?per_page=100';
   f.records[runsPath] = { total_count: 1, workflow_runs: [f.records['/actions/runs/122']] };
   f.records[artifactsPath] = { total_count: 1, artifacts: [artifact] };
@@ -255,12 +258,12 @@ export async function dispatchMainFixture() {
     if (id !== 456 || zip.length > maximum) throw new Error('Unexpected synthetic artifact download.');
     downloads++; return zip;
   };
-  const unresolved = routineContext(f.env, f.event);
+  const unresolved = routineContext(f.env, event);
   const resolved = await resolveRoutine(unresolved, f.read, download, f.now);
   const selectionBytes = canonical(resolved.selection) + '\n';
   await writeFile(join(f.transfer, 'selection.json'), selectionBytes, { mode: 0o600 });
   f.env.BE_RELEASE_SELECTION_SHA256 = sha256(selectionBytes);
-  return { ...f, context: resolved.selection.context, selection: resolved.selection, unresolved,
+  return { ...f, event, context: resolved.selection.context, selection: resolved.selection, unresolved,
     zip, download, downloads: () => downloads, runsPath, artifactsPath };
 }
 
