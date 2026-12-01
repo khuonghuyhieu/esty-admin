@@ -29,6 +29,14 @@ import { stoppedEtsyContinuation, stoppedReadinessContinuation, committedEtsyCon
 import { validateReleaseResult } from './ci-delivery.js';
 import { currentAppMetadata } from './activation-configuration.js';
 
+// Immutable historical cutover evidence; later application migrations do not extend this approval.
+export const etsyReleaseManifest = Object.freeze([
+  Object.freeze({ name: '1792972800000-foundation', sha256: 'c3374f370c42d8543bde5771d4cddd91990e643e8969fcaf4bf1c5ffe3e4e851' }),
+  Object.freeze({ name: '1792972800001-app-foundation', sha256: '4416736cb809720359dd0d650a3d530e6c3836be683f7c1700a8da8138df9608' }),
+  Object.freeze({ name: '1792972800002-app-session-check', sha256: '49316100a5c98a852ef28ccb99d6e2a4306da9d5baf9631d4643a26d9d1c82f2' }),
+  Object.freeze({ name: '1794890229976-etsy-connectivity', sha256: '45ab221e19b11735809d23d77d6acb86f7c3a983bf2f40c9905ff9a1b5de4688' }),
+]);
+
 export const etsyReleasePhases = ['history', 'held-create', 'pre-sql-check', 'sql-apply', 'post-sql-check', 'promote-only', 'final-domain-ack'] as const;
 export type EtsyReleasePhase = typeof etsyReleasePhases[number];
 export interface EtsyReleasePacket {
@@ -339,10 +347,10 @@ export function verifyCommittedEtsyContinuation(zip: Buffer, diagnostics?: Relea
   heldRequire(sha256(canonical(report)) === pin.reportDigest && report.result === 'success'
     && report.database_outcome === 'committed' && report.reporting === 'written'
     && report.source_revision === etsyReadinessReplacement.revision && report.target === 'supabase:eotmpaliqcxxcotrcols'
-    && report.manifest_digest === manifestDigest(migrationManifest)
-    && equal(report.before, migrationManifest.slice(0, 3).map(entry => entry.name))
-    && equal(report.after, migrationManifest.map(entry => entry.name))
-    && equal(report.attempted, [{ ...migrationManifest[3], outcome: 'applied_committed' }])
+    && report.manifest_digest === manifestDigest(etsyReleaseManifest)
+    && equal(report.before, etsyReleaseManifest.slice(0, 3).map(entry => entry.name))
+    && equal(report.after, etsyReleaseManifest.map(entry => entry.name))
+    && equal(report.attempted, [{ ...etsyReleaseManifest[3], outcome: 'applied_committed' }])
     && bytes(`${base}/migration-report.json`).equals(bytes(`${base}/migration-reports/${report.run_id}.json`)),
   'committed-exact-written-transition');
   const safeReport = { result: report.result, database_outcome: report.database_outcome, before: report.before,
@@ -512,7 +520,7 @@ export function verifyCompletedEtsyRecovery(zip: Buffer) {
     if (index === 6) terminalPrior = prior;
     prior = sha256(bytes(name));
   }
-  heldRequire(prior === pin.outcomeHead && request.schema.targetDigest === manifestDigest(migrationManifest),
+  heldRequire(prior === pin.outcomeHead && request.schema.targetDigest === manifestDigest(etsyReleaseManifest),
     'recovery-final-head-schema');
   return { request, execution, descriptions, predecessor: { id, revision: app.revision, tree: app.tree,
     artifactDigest: app.artifactDigest, sourceDigest: app.sourceDigest, configDigest: request.configDigest } };
@@ -539,9 +547,9 @@ export function validateEtsyReleasePacket(value: unknown, digest: string, now = 
       || data.browserOrigin !== 'https://app.lovora.us' || !revision.test(String(data.revision)) || !revision.test(String(data.tree))
       || !['sourceDigest', 'artifactDigest', 'runtimeDigest', 'configBundleDigest', 'migrationInputDigest', 'driverDigest', 'nodeDigest', 'cliDigest', 'cliOwnFilesDigest', 'metadataDigest'].every(key => typeof data[key] === 'string' && hex.test(data[key] as string))
       || !/^(?:local|supabase:[a-z]{20})$/.test(String(data.target))
-      // This historical packet authorizes exactly the four-entry Etsy cutover, not later feature migrations.
-      || !equal(migrationManifest.length, 4) || data.previousDigest !== manifestDigest(migrationManifest.slice(0, 3))
-      || data.targetDigest !== manifestDigest(migrationManifest)) stop();
+      // Packet parsing is also used for read-only history; execution separately binds the actual operator and artifact.
+      || data.previousDigest !== manifestDigest(etsyReleaseManifest.slice(0, 3))
+      || data.targetDigest !== manifestDigest(etsyReleaseManifest)) stop();
     if (!Array.isArray(data.runtimeKeys) || !equal(data.runtimeKeys, [...new Set(data.runtimeKeys)].sort())
       || data.runtimeKeys.some(key => typeof key !== 'string' || ![...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].includes(key))
       || ![...etsyRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].every(key => (data.runtimeKeys as unknown[]).includes(key))) stop();
@@ -696,7 +704,7 @@ export async function runEtsyReleasePhase(input: {
       const observed = await bounded(op.currentMain(), signal);
       predicate('current-main-binding', observed.revision === identity.revision && observed.tree === identity.tree);
     };
-    const before = migrationManifest.slice(0, 3).map(entry => entry.name), after = migrationManifest.map(entry => entry.name);
+    const before = etsyReleaseManifest.slice(0, 3).map(entry => entry.name), after = etsyReleaseManifest.map(entry => entry.name);
     if (phase === 'history') {
       // SQL-only read credentials; no provider token is needed for this phase.
       await main();
@@ -718,7 +726,7 @@ export async function runEtsyReleasePhase(input: {
       predicate('sql-confirmed-commit', report.result === 'success' && report.database_outcome === 'committed' && report.reporting !== 'failed');
       predicate('sql-report-binding', report.source_revision === packet.revision && report.target === packet.target && report.manifest_digest === packet.targetDigest);
       predicate('sql-exact-transition', equal(report.before, before) && equal(report.after, after)
-        && equal(report.attempted, [{ ...migrationManifest[3], outcome: 'applied_committed' }]));
+        && equal(report.attempted, [{ ...etsyReleaseManifest[3], outcome: 'applied_committed' }]));
       predicate('sql-postflight-history', equal(await bounded(op.history(), signal), after));
     } else {
       await main();
@@ -854,7 +862,7 @@ export function verifyEtsyArtifact(packet: EtsyReleasePacket, root: string): Ver
   const artifact = verifyArtifact(root, packet.artifactDigest, { revision: packet.revision, migrationDigest: packet.targetDigest,
     repository: `https://github.com/${repository}`, release: true });
   if (artifact.manifest.source.tree !== packet.tree || artifact.manifest.source.digest !== packet.sourceDigest
-    || !equal(artifact.manifest.migrations, migrationManifest)) stop();
+    || !equal(artifact.manifest.migrations, etsyReleaseManifest)) stop();
   return artifact;
 }
 async function currentEtsyMain(signal: AbortSignal, transport: typeof fetch = fetch,
@@ -1070,6 +1078,7 @@ export async function isolatedEtsyCli(packet: EtsyReleasePacket, packetDigest: s
   }
 }
 function verifyExecuting(packet: EtsyReleasePacket, artifact: VerifiedArtifact): void {
+  if (!equal(migrationManifest, etsyReleaseManifest)) stop();
   // One fixed owner/host ledger for this target, independent of source, run or artifact.
   // The owner must provision it on retained storage; alternate roots cannot reopen CREATE.
   if (packet.ledgerRoot !== join(fs.realpathSync(userInfo().homedir), '.local/state/lovora-etsy-setup')) stop();
