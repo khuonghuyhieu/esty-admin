@@ -2,11 +2,21 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { EtsyConfig } from '../config/config.js';
 import { EtsyFailure } from './credentials.js';
 
+export const ETSY_READ_SCOPE = 'shops_r listings_r transactions_r';
+type EtsyScope = 'shops_r' | typeof ETSY_READ_SCOPE;
+
+function matchesScope(value: unknown, expected: EtsyScope): boolean {
+  if (typeof value !== 'string') return false;
+  const scopes = value.split(' '), required = expected.split(' ');
+  return scopes.length === required.length && new Set(scopes).size === scopes.length
+    && required.every(scope => scopes.includes(scope));
+}
+
 export interface EtsyTokens {
   accessToken: string;
   refreshToken: string;
   tokenType: 'Bearer';
-  scope: 'shops_r';
+  scope: EtsyScope;
   expiresAt: number;
 }
 export interface EtsyMetadata {
@@ -22,6 +32,11 @@ export interface EtsyShopLookup {
   page: { offset: number; limit: 20; providerCount: string; complete: boolean; hasMore: boolean; nextOffset: number | null; truncated: boolean };
   ownershipVerified: false;
   observedAt: string;
+}
+export interface EtsyReadCheck {
+  outcome: 'success' | 'provider_denied' | 'rate_limited' | 'unconfirmed' | 'not_attempted';
+  providerStatus: number | null;
+  retryAfterSeconds?: number;
 }
 export type EtsyFetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -77,7 +92,7 @@ export class EtsyProvider {
     const state = randomBytes(32).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     const query = new URLSearchParams({ response_type: 'code', client_id: this.config.clientId,
-      redirect_uri: this.config.callbackUrl, scope: 'shops_r', state,
+      redirect_uri: this.config.callbackUrl, scope: ETSY_READ_SCOPE, state,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' });
     return { state, verifier, url: `https://www.etsy.com/oauth/connect?${query}` };
   }
@@ -85,15 +100,17 @@ export class EtsyProvider {
   async exchange(code: string, verifier: string, signal: AbortSignal): Promise<EtsyTokens> {
     if (!/^[\x21-\x7e]{1,2048}$/.test(code) || !/^[A-Za-z0-9_-]{43}$/.test(verifier)) throw new EtsyFailure('invalid_request');
     return this.token({ grant_type: 'authorization_code', client_id: this.config.clientId,
-      redirect_uri: this.config.callbackUrl, code, code_verifier: verifier }, signal);
+      redirect_uri: this.config.callbackUrl, code, code_verifier: verifier }, ETSY_READ_SCOPE, signal);
   }
 
-  async refresh(refreshToken: string, signal: AbortSignal): Promise<EtsyTokens> {
-    if (!/^[\x21-\x7e]{1,8192}$/.test(refreshToken)) throw new EtsyFailure('configuration_unavailable');
-    return this.token({ grant_type: 'refresh_token', client_id: this.config.clientId, refresh_token: refreshToken }, signal);
+  async refresh(refreshToken: string, scope: EtsyTokens['scope'], signal: AbortSignal): Promise<EtsyTokens> {
+    if (!/^[\x21-\x7e]{1,8192}$/.test(refreshToken) || (scope !== 'shops_r' && scope !== ETSY_READ_SCOPE)) {
+      throw new EtsyFailure('configuration_unavailable');
+    }
+    return this.token({ grant_type: 'refresh_token', client_id: this.config.clientId, refresh_token: refreshToken }, scope, signal);
   }
 
-  private async token(fields: Record<string, string>, signal: AbortSignal): Promise<EtsyTokens> {
+  private async token(fields: Record<string, string>, scope: EtsyScope, signal: AbortSignal): Promise<EtsyTokens> {
     const requestedAt = Date.now();
     const received = await this.request('/v3/public/oauth/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
@@ -102,13 +119,13 @@ export class EtsyProvider {
     if (typeof received.access_token !== 'string' || !/^[1-9]\d{0,18}\.[\x21-\x7e]+$/.test(received.access_token)
       || received.access_token.length > 8192 || typeof received.refresh_token !== 'string'
       || !/^[\x21-\x7e]{1,8192}$/.test(received.refresh_token)
-      || received.token_type !== 'Bearer' || received.scope !== 'shops_r'
+      || received.token_type !== 'Bearer' || !matchesScope(received.scope, scope)
       || !Number.isInteger(received.expires_in) || Number(received.expires_in) < 1 || Number(received.expires_in) > 3600) {
       throw new EtsyFailure('outcome_unknown');
     }
     etsyId(received.access_token.split('.')[0]);
     return { accessToken: received.access_token, refreshToken: received.refresh_token, tokenType: 'Bearer',
-      scope: 'shops_r', expiresAt: requestedAt + Number(received.expires_in) * 1000 };
+      scope, expiresAt: requestedAt + Number(received.expires_in) * 1000 };
   }
 
   async metadata(tokens: EtsyTokens, expectedShopId: string, expectedUserId: string | null, signal: AbortSignal): Promise<EtsyMetadata> {
@@ -129,7 +146,30 @@ export class EtsyProvider {
     }
   }
 
-  private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false): Promise<Record<string, unknown>> {
+  async verifyRead(tokens: EtsyTokens, shopId: string, operation: 'listings' | 'receipts', signal: AbortSignal): Promise<EtsyReadCheck> {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    const boundShop = etsyId(shopId);
+    let providerStatus: number | null = null;
+    try {
+      const result = await this.request(`/v3/application/shops/${boundShop}/${operation}?limit=1`,
+        { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal, false,
+        status => { providerStatus = status; });
+      const count = result.count;
+      if (providerStatus !== 200 || !Number.isSafeInteger(count) || Number(count) < 0
+        || !Array.isArray(result.results) || result.results.length > 1 || result.results.length > Number(count)
+        || result.results.some(row => !row || typeof row !== 'object' || Array.isArray(row))
+        || (Number(count) > 0 && result.results.length === 0)) throw new Error();
+      return { outcome: 'success', providerStatus };
+    } catch (error) {
+      if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
+        return { outcome: 'rate_limited', providerStatus, retryAfterSeconds: error.retryAfterSeconds };
+      }
+      return { outcome: providerStatus === 401 || providerStatus === 403 ? 'provider_denied' : 'unconfirmed', providerStatus };
+    }
+  }
+
+  private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false,
+    observedStatus?: (status: number) => void): Promise<Record<string, unknown>> {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
     try {
       signal.throwIfAborted();
@@ -137,6 +177,7 @@ export class EtsyProvider {
       headers.set('x-api-key', `${this.config.clientId}:${this.config.sharedSecret}`);
       headers.set('Accept', 'application/json');
       const response = await this.transport(`https://api.etsy.com${path}`, { ...init, headers, redirect: 'error', signal });
+      observedStatus?.(response.status);
       if (!response.ok) {
         await response.body?.cancel();
         if (response.status === 429) {

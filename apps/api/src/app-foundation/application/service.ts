@@ -20,6 +20,12 @@ interface InvitationRow {
   revision: number; request_fingerprint: string; expires_at: Date; accepted_by_user_id: string | null;
   expired: boolean;
 }
+interface ProvisioningRow {
+  id: string; workspace_id: string; actor_user_id: string; idempotency_key: string;
+  email: string; initial_display_name: string; role_code: Role; expected_auth_user_id: string;
+  auth_user_id: string | null; state: 'unknown' | 'confirmed' | 'complete' | 'rejected';
+  rejection_code: 'invalid_request' | 'account_conflict' | 'configuration_unavailable' | null;
+}
 interface AuditChange {
   action: components['schemas']['AppAuditEvent']['action']; targetId: string; outcome?: 'accepted' | DeliveryOutcome;
   beforeRevision?: number; afterRevision?: number; beforeRole?: Role; afterRole?: Role;
@@ -176,6 +182,102 @@ export class AppService {
         afterRevision: updated.rows[0].revision, beforeRole: target.role_code, afterRole: role, beforeStatus: target.status, afterStatus: status });
       return { member: memberView({ ...target, role_code: role, status, revision: updated.rows[0].revision }) };
     });
+  }
+
+  async createAccount(identity: VerifiedIdentity, body: unknown, requestId: string, signal: AbortSignal) {
+    const input = record(body, ['email', 'password', 'displayName', 'role', 'idempotencyKey']);
+    const address = email(input.email), name = displayName(input.displayName), key = uuid(input.idempotencyKey);
+    if (input.role !== 'owner' && input.role !== 'member') throw new AppError('invalid_request');
+    if (typeof input.password !== 'string' || !input.password.isWellFormed()
+      || input.password.length < 1 || input.password.length > 4096) throw new AppError('invalid_request');
+    const reserved = await this.database.transaction(signal, async client => {
+      await this.admit(client, identity, 'team.account.create', true);
+      const prior = (await client.query<ProvisioningRow>(`SELECT * FROM app_private.account_provisioning
+        WHERE workspace_id=$1 AND idempotency_key=$2`, [this.config.workspaceId, key])).rows[0];
+      if (prior) {
+        if (prior.actor_user_id !== identity.userId || prior.email !== address
+          || prior.initial_display_name !== name || prior.role_code !== input.role) throw new AppError('account_conflict');
+        return { attempt: prior, create: false };
+      }
+      if (!this.auth.provisioningEnabled) throw new AppError('configuration_unavailable');
+      const claimed = await client.query(`SELECT id FROM app_private.account_provisioning
+        WHERE workspace_id=$1 AND email=$2 AND state <> 'rejected'`, [this.config.workspaceId, address]);
+      if (claimed.rowCount) throw new AppError('account_conflict');
+      const attempt = (await client.query<ProvisioningRow>(`INSERT INTO app_private.account_provisioning
+        (id,workspace_id,actor_user_id,idempotency_key,email,initial_display_name,role_code,expected_auth_user_id,state)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'unknown') RETURNING *`,
+      [randomUUID(), this.config.workspaceId, identity.userId, key, address, name, input.role, randomUUID()])).rows[0]!;
+      // Durable unknown precedes the effect. A crash before sending is fenced too.
+      return { attempt, create: true };
+    });
+    if (!reserved.create) return this.reconcileAccount(identity, { idempotencyKey: key }, requestId, signal);
+    const outcome = await this.auth.createAccount({ email: address, password: input.password,
+      userId: reserved.attempt.expected_auth_user_id, correlation: reserved.attempt.id }, signal);
+    if (outcome.outcome === 'unknown') return { idempotencyKey: key, outcome: 'unknown' as const, member: null };
+    try {
+      // Preserve confirmed effect evidence even if the initiating Owner was demoted
+      // during Auth. Only finalization may grant app admission, after a fresh check.
+      await this.database.transaction(signal, async client => {
+        await this.workspace(client, true);
+        await client.query(`UPDATE app_private.account_provisioning SET state=$1,auth_user_id=$2,
+          rejection_code=$3,updated_at=now() WHERE id=$4 AND state='unknown'`,
+        [outcome.outcome === 'confirmed' ? 'confirmed' : 'rejected',
+          outcome.outcome === 'confirmed' ? outcome.userId : null,
+          outcome.outcome === 'rejected' ? outcome.code : null, reserved.attempt.id]);
+      });
+    } catch {
+      // A lost binding acknowledgement is not permission to create again.
+      return { idempotencyKey: key, outcome: 'unknown' as const, member: null };
+    }
+    if (outcome.outcome === 'rejected') throw new AppError(outcome.code);
+    return this.reconcileAccount(identity, { idempotencyKey: key }, requestId, signal);
+  }
+
+  async reconcileAccount(identity: VerifiedIdentity, body: unknown, requestId: string,
+    signal: AbortSignal): Promise<components['schemas']['AppAccountResult']> {
+    const key = uuid(record(body, ['idempotencyKey']).idempotencyKey);
+    const readAttempt = async (client: PoolClient) => {
+      const attempt = (await client.query<ProvisioningRow>(`SELECT * FROM app_private.account_provisioning
+        WHERE workspace_id=$1 AND idempotency_key=$2`, [this.config.workspaceId, key])).rows[0];
+      if (!attempt) throw new AppError('not_found');
+      if (attempt.actor_user_id !== identity.userId) throw new AppError('forbidden');
+      if (attempt.state === 'rejected') throw new AppError(attempt.rejection_code!);
+      return attempt;
+    };
+    try {
+      return await this.database.transaction(signal, async client => {
+        await this.admit(client, identity, 'team.account.create', true);
+        const attempt = await readAttempt(client);
+        if (attempt.state === 'unknown') return { idempotencyKey: key, outcome: 'unknown', member: null };
+        if (attempt.state === 'confirmed') {
+          // Plain INSERT, never upsert: existing identities/profiles cannot be adopted.
+          await client.query('INSERT INTO app_private.profiles (user_id,display_name) VALUES ($1,$2)',
+            [attempt.auth_user_id, attempt.initial_display_name]);
+          await client.query(`INSERT INTO app_private.memberships (workspace_id,user_id,role_code,status)
+            VALUES ($1,$2,$3,'active')`, [this.config.workspaceId, attempt.auth_user_id, attempt.role_code]);
+          await this.audit(client, identity.userId, requestId, { action: 'account.create',
+            targetId: attempt.auth_user_id!, afterRole: attempt.role_code, afterStatus: 'active', afterRevision: 1 });
+          await client.query(`UPDATE app_private.account_provisioning SET state='complete',updated_at=now()
+            WHERE id=$1 AND state='confirmed'`, [attempt.id]);
+        }
+        const member = await this.member(client, attempt.auth_user_id!);
+        if (!member) throw new AppError('dependency_unavailable');
+        return { idempotencyKey: key, outcome: 'complete', member: memberView(member) };
+      });
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== 'dependency_unavailable') throw error;
+      // Resolve a lost COMMIT acknowledgement by durable readback, not a second write.
+      return this.database.transaction(signal, async client => {
+        await this.admit(client, identity, 'team.account.create');
+        const attempt = await readAttempt(client);
+        if (attempt.state === 'complete') {
+          const member = await this.member(client, attempt.auth_user_id!);
+          if (!member) throw new AppError('dependency_unavailable');
+          return { idempotencyKey: key, outcome: 'complete', member: memberView(member) };
+        }
+        return { idempotencyKey: key, outcome: attempt.state === 'confirmed' ? 'incomplete' : 'unknown', member: null };
+      });
+    }
   }
 
   auditPage(identity: VerifiedIdentity, query: unknown, signal: AbortSignal) {

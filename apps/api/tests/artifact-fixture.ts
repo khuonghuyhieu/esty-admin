@@ -13,7 +13,7 @@ import { crc32, gzipSync, gunzipSync } from 'node:zlib';
 import { routineContext, selectRoutine, resolveRoutine } from '../scripts/routine-retained.mjs';
 import { activationRuntimeKeys, runtimeConfigDigest } from '../src/config/activation-config.js';
 import { manifestDigest } from '../scripts/migrations.js';
-import { heldEtsyIncident, verifyHeldEtsyReceipts, etsyReplacement, etsyReadinessReplacement, continuationApplication } from '../scripts/etsy-release.js';
+import { etsyReleaseManifest, heldEtsyIncident, verifyHeldEtsyReceipts, etsyReplacement, etsyReadinessReplacement, continuationApplication } from '../scripts/etsy-release.js';
 import { stoppedEtsyContinuation, stoppedReadinessContinuation, committedEtsyContinuation } from '../scripts/activation-preflight-disposition.mjs';
 import type { EtsyReleasePacket, EtsyContinuationApproval } from '../scripts/etsy-release.js';
 import type { ReleaseRequest } from '../scripts/ci-delivery.js';
@@ -200,7 +200,7 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   await mkdir(bundle); await mkdir(transfer, { mode: 0o700 });
   const build = structuredClone(base.artifact.manifest.build);
   if (strict) {
-    for (const entry of migrationManifest) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
+    for (const entry of etsyReleaseManifest) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
       join(base.operator, `apps/api/migrations/${entry.name}.mjs`));
     await cp(new URL('../scripts/etsy-release.js', import.meta.url), join(base.operator, 'apps/api/build/scripts/etsy-release.js'));
     const cliRoot = join(base.root, 'tools/vercel');
@@ -212,7 +212,7 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   const files = sourceFiles(sourceRoot);
   const artifact = await assembleArtifact({ raw: base.raw, operator: base.operator, destination: join(bundle, 'artifact'),
     config: base.config, source: { ...base.artifact.manifest.source, repository: 'https://github.com/khuonghuyhieu/esty-admin',
-      files, digest: sha256(canonical(files)) }, migrations: strict ? [...migrationManifest] : base.artifact.manifest.migrations, build });
+      files, digest: sha256(canonical(files)) }, migrations: strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations, build });
   await cp(join(artifact.root, 'operator'), join(bundle, 'runner'), { recursive: true });
   const runner = inventory(join(bundle, 'runner'));
   await writeFile(join(bundle, 'receipt.json'), JSON.stringify({ version: 1, revision: artifact.manifest.source.revision,
@@ -278,7 +278,7 @@ export async function strictReleaseFixture(configDigest = runtimeConfigDigest(ro
   const packet: EtsyReleasePacket = { version: 1, runId: randomUUID(), ledgerRoot: join(f.root, 'unused-owner-home-ledger'),
     revision: f.artifact.manifest.source.revision, tree: f.artifact.manifest.source.tree, sourceDigest: f.artifact.manifest.source.digest,
     artifactDigest: f.artifact.digest, runtimeDigest: configDigest, configBundleDigest: 'f'.repeat(64), migrationInputDigest,
-    previousDigest: manifestDigest(migrationManifest.slice(0, 3)), targetDigest: manifestDigest(migrationManifest), target,
+    previousDigest: manifestDigest(etsyReleaseManifest.slice(0, 3)), targetDigest: manifestDigest(etsyReleaseManifest), target,
     driverDigest: f.artifact.manifest.files.find(file => file.path === 'operator/apps/api/build/scripts/etsy-release.js')!.sha256,
     nodeDigest: f.artifact.manifest.build.nodeSha256, cliDigest: sha256(await readFile(join(f.root, 'tools/vercel/dist/vc.js'))),
     cliOwnFilesDigest: f.artifact.manifest.build.tools.find(tool => tool.name === 'vercel')!.filesDigest,
@@ -357,8 +357,8 @@ export function historicalProviderFixture(artifact: VerifiedArtifact, fault = ''
     target: retainedActivation.target, controller: { revision: 'c'.repeat(40), tree: 'd'.repeat(40), run: '120' },
     producer: { revision: 'c'.repeat(40), tree: 'd'.repeat(40), run: '119' }, artifactId: '118', artifactDigest: '9'.repeat(64),
     sourceDigest: '8'.repeat(64), archiveDigest: '7'.repeat(64), operatorDigest: '6'.repeat(64), configDigest: h.schema.configDigest,
-    historicalHandoffDigest, schema: { before: [...migrationManifest].slice(0, 3), beforeDigest: manifestDigest(migrationManifest.slice(0, 3)),
-      target: [...migrationManifest], targetDigest: manifestDigest(migrationManifest) },
+    historicalHandoffDigest, schema: { before: etsyReleaseManifest.slice(0, 3), beforeDigest: manifestDigest(etsyReleaseManifest.slice(0, 3)),
+      target: [...etsyReleaseManifest], targetDigest: manifestDigest(etsyReleaseManifest) },
     migration: { packetDigest: '5'.repeat(64), predecessor: { id: predecessor.id, revision: predecessor.revision,
       artifactDigest: predecessor.artifactDigest, configDigest: predecessor.configDigest },
     compatibilityApproval: null, maintenanceApproval: '4'.repeat(64), recoveryApproval: '3'.repeat(64) } };

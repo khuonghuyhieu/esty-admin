@@ -1,61 +1,47 @@
-# Feature Specification: Team, Invitations and Membership
+# Feature Specification: Team Account Administration
 
-**Feature**: `007-team-invitations` · **Status**: READY_FOR_OWNER_PLAN_REVIEW — planning only.
-**Purpose**: An Owner invites a real colleague, that colleague accepts through verified Auth, and authorized team changes persist with current role/status enforcement. One complete user journey, not separate FE/BE completion.
+**Feature**: `007-team-invitations` · **Status**: Account-creation scope approved by owner on 2026-11-30. Documentation only. Implementation and acceptance are pending.
 
-## Authority and baseline
+## Scope and historical baseline
 
-This is one of the owner's four separate deliverables, not a reopened005 joint implementation. Keep005 source/history/docs unchanged. Reuse one workspace, fixed Owner/Member, invite-only admission and current membership. No dynamic roles, public bootstrap, Auth-account deletion, impersonation, new password store or business module. No source/tests/build/servers/AuthDB/dependencies/Git/cloud/reviewer/shared-doc actions are authorized by planning.
+An active Owner opens **Team → Create account**, provisions a colleague, and manages current team roles. This replaces email invitations and recipient acceptance for feature 007. The original invitation spec, plan, task IDs T001–T016, and checklist are preserved in Git revision `97000fac531308f0a4a13e0eee932260dc868650`. Existing evidence for those behaviors remains historical.
 
-## User Scenarios & Testing
+Keep the single workspace, current Owner/Member policy, existing accounts and admission checks from [005](../005-app-foundation/spec.md), and email/password sign-in and session boundaries from [006](../006-login-session/contracts/session-bff.md). The supersession applies to how this feature provisions new team accounts. Existing roles, accounts, credentials, invitation records and other feature scopes retain their current behavior. Detailed Member business permissions and recovery for identifiers without mailboxes are separate owner decisions. [Feature 009](../009-password-recovery/spec.md) remains a separate scope.
 
-### US1 — Invite and admit a colleague (P1)
+## User scenarios and acceptance
 
-**Value / independent acceptance**: An Owner creates an offer in `/settings/team`; a real locally captured email leads the matching user through explicit confirmation to one persisted membership and admitted app access.
+### US1 — Create an account for a colleague (P1)
 
-1. New Auth identity uses an invitation challenge, establishes its password through Auth and explicitly accepts the app offer.
-2. Existing verified Auth identity uses the existing-user magic-link path without password reset/account duplication; app acceptance is still explicit.
-3. Delivery confirmed means provider acknowledgement, not email receipt or app admission. Pending/failed/unknown states remain visible; unknown delivery never auto-resends.
-4. GET/scanner visits do not verify the challenge or create membership. Wrong identity/email, expired/revoked offer, stale issuer authority, replay and simultaneous acceptance cannot create unauthorized/duplicate membership or audit effects.
+An active Owner can create an Owner or Member account from Team. The form requires an email-format login identifier accepted by Supabase Auth, an initial password, a required Display name and a role. The identifier can lack a mailbox. In a separate browser context, the colleague signs in through the current login screen with the same identifier and password and sees the supplied display name in the app and the access granted by the assigned role. The account holder can later change their own name in [008 Settings](../008-account-workspace-settings/spec.md).
 
-### US2 — Manage current team roles and status (P1)
+1. Create one Owner and one Member. Each has one Auth identity, a profile with the validated display name, and one active workspace membership with the selected role. The creating Owner's session remains active and unchanged.
+2. Invalid identifiers, rejected passwords, invalid display names and invalid roles receive safe errors. An identifier already belonging to an Auth account or membership receives a conflict. Existing passwords, display names, roles and statuses are preserved.
+3. Duplicate and concurrent submissions, replay after a lost response, and retry across partial failure produce at most one Auth identity, membership and successful creation audit event for the account. Reusing the same operation key with a different validated display name is a conflict. Replaying a completed attempt never overwrites the account holder's later profile edits.
+4. When Auth succeeds but membership is incomplete, a safe pending outcome tells the Owner that provisioning is incomplete. Login may authenticate the identity, but protected app access requires active membership. Reconciliation can finish the same provisioning attempt after verifying identity and authorization. Unknown Auth outcomes must be resolved before any new create for that identifier. The UI never claims success until both sides are confirmed.
 
-**Value / independent acceptance**: Owner changes a colleague's role or active/disabled state; a separate session observes current authorization on its next request.
+### US2 — Change an existing account's role (P1)
 
-1. Active Members can read the bounded roster but cannot invite, list offers or mutate roles/status. Owner has the existing fixed management capabilities.
-2. Role/status edits use current revisions; conflicts require reload/review, not blind overwrite.
-3. Simultaneous last-owner demotions/disables cannot remove the last active Owner. Disabled membership is never silently reactivated by an invitation.
-4. Foreign/unknown member/offer IDs do not reveal other records. Removal is membership disable, never deletion of the Auth user.
+An active Owner can read the current roster and change an existing account between Owner and Member. The new role persists across reload and is enforced on the affected person's next protected request.
 
-### States and failure cases
-
-Roster: loading, empty, ready, unavailable, denied. Offer status: pending/accepted/revoked/expired; delivery independently pending/confirmed/failed/unknown. Mutation: submitting, confirmed, stale revision, last-owner conflict, denied, outcome uncertain. Callback: captured challenge, awaiting explicit confirmation, verified scoped identity, acceptance pending, accepted, invalid/expired/replayed/mismatched. No sample row replaces an API error.
+1. Active Members retain their existing roster read access. They cannot create accounts or change roles, including by calling the API directly. A disabled or otherwise unadmitted actor cannot manage accounts.
+2. Revision conflicts require reloading the affected row. A demotion or other existing membership mutation cannot remove the last active Owner, including under concurrent requests.
+3. Role updates leave the target's sign-in credentials and membership status intact. A disabled account is never silently reactivated. Existing disable/reactivate policy remains in force, with no new status-management UI in this scope.
 
 ## Requirements
 
-- **FR-001**: Show real paginated roster fields and fixed Owner/Member policy, using current capabilities; no mock email or invented role definition.
-- **FR-002**: Owner may create, revoke and explicitly reinvite through existing revision/idempotency semantics; do not conflate provider acknowledgement, receipt and admission.
-- **FR-003**: Both new and existing Auth users complete a typed, server-only email challenge and explicit matching-offer acceptance; do not use recovery as invitation.
-- **FR-004**: Invalid/expired/revoked/foreign/replayed offers, wrong email, stale issuer and disabled-member acceptance grant no additional access; concurrent acceptance creates one membership/audit.
-- **FR-005**: Owner role/status updates persist with current authority and revision checks; last active Owner survives races. Member writes and Auth-user deletion are unavailable.
-- **FR-006**: Apply006's BFF/CSRF/cookie/cache/generation rules; the exact invitation-accept operation is the only admission exception, not a general bypass for unadmitted users.
-- **FR-007**: Retain bounded/error/unknown outcomes with explicit safe recovery; operator reconciliation is a separately approved operator process, never a new public button/endpoint.
-- **FR-008**: Meaningful functional tests and real browser→email/Auth→BFF→Nest→DB tests cover both user journeys before feature completion.
+- **FR-009**: Render the real bounded roster in `/settings/team`. Offer Create account and role changes only to currently authorized Owners. Preserve Member read access, accessible keyboard operation, and loading, denied, error and conflict states.
+- **FR-010**: Require four user inputs for a new account: an email-format login identifier supported by Supabase Auth, an initial password accepted by the configured Auth policy, Display name, and Owner or Member. Validate Display name using the existing profile rules: trim surrounding whitespace, require 1–100 Unicode code points, and reject control characters and malformed Unicode. Store the validated value on the new profile during provisioning. Use the identifier directly for normal sign-in. This flow requires no mailbox, email delivery, invitation link, recipient acceptance or separate username mapping.
+- **FR-011**: Require active Owner authority for create and role changes at the backend. Reuse current workspace membership and capability checks for admission and preserve existing accounts; duplicates cannot adopt, reset, promote or reactivate an existing account.
+- **FR-012**: Make provisioning retry-safe. Distinguish definite rejection, partial completion, unknown outcome and success. Admission requires a confirmed Auth identity and a committed active membership. Reconcile the same attempt using trusted identity evidence, current authority and an auditable durable record bound to the validated name along with the other non-secret inputs. Never reapply the initial name after successful provisioning. Do not recreate or delete a user based on an uncertain outcome.
+- **FR-013**: Enforce current revision and the last-active-Owner guard for role and existing status mutations, including races. Enforce the new role on subsequent protected requests.
+- **FR-014**: Use the existing 006 BFF/session boundary. Keep the password transient and send it only through the protected create path to Auth. Never echo it in a response or persist it in logs, traces, audit, browser storage, application storage or retry records. Use sanitized outcomes and audit details.
+- **FR-015**: Verify both stories using focused functional checks and a real local browser → BFF → Nest → Supabase Auth/PostgreSQL journey before implementation acceptance. Preserve existing account sign-in and current membership enforcement.
 
-### Routes and API reused or missing
+## Success criteria
 
-Existing `/settings/team` becomes real roster/offer management. Existing BE redirect `/auth/invitation?invitation=<uuid>` is a callback Route Handler; its clean UI destination is NEW `/auth/invitation/accept` to avoid a Next route/page collision. Reuse GET team, PATCH team/{memberId}, GET/POST invitations and POST invitations/{id}/revoke|reinvite|accept from the sole [OpenAPI](../001-connectivity-foundation/contracts/openapi.json). No new Nest operation/migration is identified. Missing: exact FE BFF allowlist/UI wiring, typed server callback and explicit acceptance, new-user Auth password establishment, correct invitation/magic-link email templates and browser integration. Default provider token fragments are incompatible with the selected server-only006 boundary and are not silently accepted.
+- **SC-004**: An Owner creates one account of each role and each signs in through 006 with the supplied display name visible on first entry, the correct current access and one persisted membership.
+- **SC-005**: An Owner changes an existing account's role. Member and unadmitted mutations fail, stale revisions cause no overwrite, and concurrent mutations preserve at least one active Owner.
+- **SC-006**: Duplicate, replay, partial failure and unknown-result tests prove at most one account, membership and success audit, and no app access while provisioning is incomplete. A changed-name replay conflicts and a completed replay preserves a later self-edited name.
+- **SC-007**: Browser and functional evidence verifies accessible Team behavior, existing-account sign-in, and password exclusion from responses, logs and audit.
 
-### Entities and file ownership
-
-Reuse005 memberships/offers/audit and Auth users/sessions. FE owns existing `apps/web/src/features/workspace-foundation/team-screen.tsx` and new team/callback handlers; BE owns existing application/invitation adapter acceptance and confirmed gaps only under a new grant; integration owns the shared browser fixture/suite with serialized edits. Detailed paths/dependencies are in [plan.md](plan.md).
-
-## Success Criteria
-
-- **SC-001**: An Owner invites one new and one existing synthetic Auth user; each reaches verified email→explicit acceptance→real admitted app access with one persisted membership.
-- **SC-002**: A role/status change is observable after reload and on another user's next request; all specified privilege, offer, revision, replay and last-owner failures leave forbidden state unchanged.
-- **SC-003**: Functional and real E2E evidence distinguish delivery/admission/unknown outcomes, expose no credentials, and preserve accessible desktop/mobile team interaction.
-
-## Dependencies and completion boundary
-
-Requires integrated [006 session/caller](../006-login-session/plan.md), accepted005 BE and separately authorized email-template/callback/fixture setup. Actual production sender remains a manual gate; local capture is not SMTP/cloud acceptance.008/009 are not prerequisites. Link [001 migration delivery](../001-connectivity-foundation/plan.md#future-versioned-production-migration-integration--plan-only) for production adoption; do not copy or bypass it. The whole Owner→recipient→current-membership journey is required, not an Owner screen backed only by mocks.
+See the [implementation plan](plan.md) for technical design and the [tasks](tasks.md) for future execution. Hosted acceptance and implementation require separate authorization.

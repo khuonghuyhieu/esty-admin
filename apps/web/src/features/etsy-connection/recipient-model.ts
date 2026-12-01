@@ -8,7 +8,7 @@ export function validConsentUrl(value: unknown, clientId: string, callbackUrl: s
     return url.href === value && url.origin === "https://www.etsy.com" && url.pathname === "/oauth/connect" && !url.hash && !url.username && !url.password
       && [...url.searchParams.keys()].sort().join(",") === consentKeys
       && url.searchParams.get("client_id") === clientId && url.searchParams.get("redirect_uri") === callbackUrl
-      && url.searchParams.get("scope") === "shops_r" && url.searchParams.get("response_type") === "code"
+      && url.searchParams.get("scope")?.split(" ").sort().join(" ") === "listings_r shops_r transactions_r" && url.searchParams.get("response_type") === "code"
       && url.searchParams.get("code_challenge_method") === "S256"
       && invitationSecret.test(url.searchParams.get("state") ?? "") && invitationSecret.test(url.searchParams.get("code_challenge") ?? "");
   } catch { return false; }

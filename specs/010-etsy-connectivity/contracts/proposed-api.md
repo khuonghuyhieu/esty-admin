@@ -1,5 +1,25 @@
 # Proposed Etsy Integration Contracts
 
+## T047 Owner-only read verification
+
+`POST /v1/app/integrations/etsy/verify-read-access` (`verifyEtsyReadAccess`) accepts exactly `{expectedRevision}` (integer0–2147483646), no query parameters or caller-selected identity, shop, URL, token, scope or limit. Existing technical bearer and current app session/active Owner membership apply. It is a backend operation, not a new BFF route or UI action. The canonical001 schema and generated BE/FE consumers carry the additive contract.
+
+Resolve the saved workspace connection and decrypt only its active credential. Missing/stale connection returns409 `connection_changed`; inactive/mismatched binding or any stored scope other than the exact normalized three-scope policy returns409 `reconnect_required` before any provider request, including refresh. Legacy `shops_r` remains usable by existing Sync. Pending refresh returns409 `connection_busy` or `outcome_unknown`; expired submitted consent cannot use the old grant. Corrupt ciphertext/configuration, internal session failure and dependency failures retain existing safe error envelopes.
+
+Reuse durable refresh/version fencing when expiry requires it. Before each read and before returning, recheck current session/Owner, connection identity/state/revision/epoch, shop/account binding, active version, expiry and pending work. Refuse obsolete results rather than return a partial success for a disconnected/replaced/demoted session. Only these fixed authenticated GETs are submitted, at most once each: `getListingsByShop` → `/v3/application/shops/{boundShop}/listings?limit=1`; `getShopReceipts` → `/v3/application/shops/{boundShop}/receipts?limit=1`. No getMe/shop metadata sync, pagination, alternate grant or hidden retry is added.
+
+HTTP200 is a completed verification report, **not aggregate read success**. Return exactly `connectionId`, `shopId`, `revision`, `observedAt`, `listings`, `receipts`. Each operation has `outcome` and nullable `providerStatus`, plus bounded `retryAfterSeconds` only for throttling:
+
+- `success`: confirmed200 and valid bounded count/results envelope, including count0/results[].
+- `provider_denied`: confirmed401/403; does not claim which permission failed or erase the existing shop credential.
+- `rate_limited`: confirmed429, bounded retry1–86400 seconds (existing default60); persist only the existing app cooldown.
+- `unconfirmed`: transport/timeout/body/schema failure or another HTTP status. Preserve a received HTTP status even if the body fails; null means no status was received.
+- `not_attempted`: receipts only when the preceding listing call returned429; status null, never a fabricated receipt denial/success.
+
+Other first-call failures still allow the independent second read after a current-grant recheck. Existing cooldown refuses a subsequent invocation with429 and zero provider calls. Both reads use fixed HTTPS origin, no redirects,1500ms body-inclusive deadlines,64KiB response limit and the existing8-second whole-operation cancellation. No raw payload, business records, credential, buyer field or provider error text is returned, persisted or logged. Verification does not update metadata observation timestamps, change schema/configuration or invalidate grants merely because a listing/receipt read was denied. Provider bodies are consumed transiently for envelope validation and discarded.
+
+This contract is source/local T047 scope. T048 release and T049/T025 real consent/read evidence remain separately authorized; independent review is coordinator-owned.
+
 ## Accepted recipient bridge contract — separate scoped review
 
 **FROZEN BE_RECIPIENT_BRIDGE_SOURCE_LOCAL_REVIEW_ACCEPTED; STOP WRITES.** t151 accepted existing t175's actual final: **no confirmed actionable findings in this frozen bridge scope**. The reviewer ran no checks and did not reassess earlier features. No canonical/runtime/type bytes changed during this five-document closeout; earlier contract/freeze paragraphs below retain their historical capture-time status.
@@ -133,7 +153,7 @@ OAuth code/state occur only where the provider protocol requires them, never in 
 
 ## 3. Fixed upstream operations
 
-Consent navigation only: `https://www.etsy.com/oauth/connect` with `response_type=code`, existing public `client_id`, exact registered `redirect_uri`, `scope=shops_r`, random state, request-specific challenge and `code_challenge_method=S256`. Shared secret and verifier never go to that URL.
+Consent navigation only: `https://www.etsy.com/oauth/connect` with `response_type=code`, existing public `client_id`, exact registered `redirect_uri`, the space-delimited scope set `shops_r listings_r transactions_r`, random state, request-specific challenge and `code_challenge_method=S256`. Shared secret and verifier never go to that URL. New token grants must return that exact set. Refresh must match the stored credential's scope set, including the legacy `shops_r` grant.
 
 Every server v3 request uses `x-api-key: KEYSTRING:SHARED_SECRET`. Metadata additionally uses `Authorization: Bearer <complete provider access_token>`. Do not strip the user prefix or attach these credentials to a caller-selected URL/redirect.
 
@@ -167,6 +187,8 @@ App errors retain the existing `{code,requestId}` shape with future canonical al
 All app results are private/no-store. Before returning metadata, recheck current Owner admission, active connection state, link epoch and credential version; a concurrent disconnect/reconnect/demotion discards the in-flight result. A provider rejection is classified, not translated into cached/sample success.
 
 ## 5. Refresh, reconnect, disconnect and reconciliation
+
+For same-shop reauthorization an Owner may create an invitation while the saved connection is active. A pending invitation can coexist with the active connection. Cancelling the invitation fences its candidate without disconnecting the saved connection. Promote a new credential only after the exact scope set and bound Etsy user/shop have been verified. Preserve the distinction between the saved connection and any uncertainty about the provider grant.
 
 Use the exact durable transitions in [data-model](../data-model.md). A refresh winner records submission before POST and commits a confirmed complete token pair under attempt/epoch/version/deadline CAS. Other callers return busy/retry guidance without submitting. Returned rotation is persisted atomically even if refresh-token bytes stay unchanged. Never infer provider reuse grace or extend refresh lifetime from a sample.
 

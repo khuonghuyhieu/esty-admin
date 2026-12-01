@@ -49,7 +49,7 @@ export class OwnedFixtureLifecycle {
       assert.equal((await lstat(fixture)).uid, process.getuid!());
       root = join(dirname(fixture), 'reports');
     }
-    if (profile.name === '011') {
+    if (profile.name === '011' || profile.name === '007' || profile.name === '008') {
       const fixture = process.env.F005_FIXTURE_DIRECTORY;
       assert.ok(fixture && fixture.startsWith(join(await realpath(tmpdir()), profile.prefix))
         && await realpath(fixture) === fixture);
@@ -134,6 +134,7 @@ export class OwnedFixtureLifecycle {
       await transaction.query("BEGIN; SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '1000ms'");
       await transaction.query('DELETE FROM app_private.audit_events WHERE workspace_id=$1', [workspaceId]);
       await transaction.query('DELETE FROM app_private.invitations WHERE workspace_id=$1', [workspaceId]);
+      if (fixtureProfile().name === '007') await transaction.query('DELETE FROM app_private.account_provisioning WHERE workspace_id=$1', [workspaceId]);
       await transaction.query('DELETE FROM app_private.memberships WHERE workspace_id=$1', [workspaceId]);
       await transaction.query('DELETE FROM app_private.workspaces WHERE id=$1', [workspaceId]);
       await transaction.query('DELETE FROM app_private.profiles WHERE user_id=ANY($1::uuid[])', [[...this.identities.keys()]]);
@@ -270,6 +271,7 @@ export async function createSessionSupport(directory: string, expectedNonce: str
     API_RUNTIME: 'local', DATABASE_URL: `postgresql://app_runtime:synthetic_f005_runtime_only@127.0.0.1:${profile.databasePort}/${state.database}`,
     APP_FOUNDATION_ENABLED: 'true', APP_WORKSPACE_ID: workspaceId, APP_AUTH_URL: authOrigin,
     APP_AUTH_API_KEY: 'synthetic-api-key', APP_EMAIL_ENABLED: 'true', APP_AUTH_ADMIN_KEY: env.F005_AUTH_ADMIN_KEY!,
+    ...(profile.name === '007' ? { APP_ACCOUNT_PROVISIONING_KEY: env.F005_AUTH_ADMIN_KEY! } : {}),
     PREVIEW_ACCESS_KEY: technicalKey, BROWSER_ORIGIN: webOrigin,
   };
   const etsyConfig: EtsyConfig | undefined = profile.name === '011' ? {
@@ -363,6 +365,17 @@ export async function createSessionSupport(directory: string, expectedNonce: str
   async function control(input: FixtureControl) {
     assert.equal(input.nonce, expectedNonce, 'Wrong fixture nonce.');
     assert.ok(!closed, 'Fixture is closed.');
+    if (profile.name === '007' && input.operation === 'team-address') {
+      assert.equal(typeof input.label, 'string');
+      const email = lifecycle!.address(input.label as string);
+      await lifecycle!.intent(email);
+      return { email };
+    }
+    if (profile.name === '007' && input.operation === 'team-register') {
+      assert.equal(typeof input.email, 'string');
+      await lifecycle!.registerInvitation(input.email as string);
+      return { registered: true };
+    }
     if (etsy && typeof input.operation === 'string' && input.operation.startsWith('etsy-')) return etsy.control(input);
     const fields: Record<string, string[]> = {
       status: [], 'set-member': ['target', 'role', 'status'], 'register-session': ['accessToken'],
@@ -464,6 +477,19 @@ export async function createSessionSupport(directory: string, expectedNonce: str
     stage = 'browser membership seed';
     const owner = await login('owner');
     for (const label of ['member', 'disabled'] as const) {
+      if (profile.name === '007') {
+        const client = await admin.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query('INSERT INTO app_private.profiles(user_id,display_name) VALUES($1,$2)',
+            [identities[label].userId, `Synthetic006 ${label}`]);
+          await client.query(`INSERT INTO app_private.memberships(workspace_id,user_id,role_code,status)
+            VALUES($1,$2,'member','active')`, [workspaceId, identities[label].userId]);
+          await client.query('COMMIT');
+        } catch (error) { await client.query('ROLLBACK'); throw error; }
+        finally { client.release(); }
+        continue;
+      }
       const offer = await api<SessionInvitation>('/invitations', owner,
         { email: identities[label].email, idempotencyKey: randomUUID() });
       assert.equal(offer.status, 200);

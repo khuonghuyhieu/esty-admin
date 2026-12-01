@@ -24,6 +24,7 @@ export interface AppFoundationConfig {
   apiKey: string;
   emailEnabled: boolean;
   adminKey?: string;
+  provisioningKey?: string;
   invitationRedirect: string;
   retentionPolicyId?: string;
 }
@@ -220,6 +221,11 @@ function appFoundationConfig(env: NodeJS.ProcessEnv, hosted: boolean, browserOri
   } else if (adminKey !== undefined) {
     throw new ConfigurationError('APP_AUTH_ADMIN_KEY', 'omit unused admin credentials while email delivery is disabled.');
   }
+  const provisioningKey = env.APP_ACCOUNT_PROVISIONING_KEY;
+  if (provisioningKey !== undefined && (!provisioningKey || provisioningKey.length > 8192
+    || /[\s\u0000-\u001f\u007f]/u.test(provisioningKey))) {
+    throw new ConfigurationError('APP_ACCOUNT_PROVISIONING_KEY', 'use a separately provisioned server-only account administration key.');
+  }
   const retentionPolicyId = env.APP_RETENTION_POLICY_ID;
   if ((hosted && retentionPolicyId === undefined)
     || (retentionPolicyId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(retentionPolicyId))) {
@@ -230,6 +236,7 @@ function appFoundationConfig(env: NodeJS.ProcessEnv, hosted: boolean, browserOri
     workspaceId: env.APP_WORKSPACE_ID!.toLowerCase(), authUrl: base,
     jwksUrl: `${base}/.well-known/jwks.json`, audience: 'authenticated', apiKey,
     emailEnabled: emailEnabled === 'true', ...(adminKey === undefined ? {} : { adminKey }),
+    ...(provisioningKey === undefined ? {} : { provisioningKey }),
     invitationRedirect: `${browserOrigin}/auth/invitation`,
     ...(retentionPolicyId === undefined ? {} : { retentionPolicyId }),
   };
@@ -301,6 +308,7 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
   let activationConfigDigest: string | undefined;
   if (env.APP_ACTIVATION_CONFIG_DIGEST !== undefined) {
     if ((!hosted && !appFoundation && schemaMode !== 'activation-bridge') || env.APP_AUTH_ADMIN_KEY !== undefined
+      || env.APP_ACCOUNT_PROVISIONING_KEY !== undefined
       || !/^[a-f0-9]{64}$/.test(env.APP_ACTIVATION_CONFIG_DIGEST)
       || runtimeConfigDigest(env) !== env.APP_ACTIVATION_CONFIG_DIGEST) {
       throw new ConfigurationError('APP_ACTIVATION_CONFIG_DIGEST', 'bind the exact protected runtime inputs without privileged Auth authority.');
@@ -366,7 +374,7 @@ export function parseAppOperatorConfig(env: NodeJS.ProcessEnv) {
       || !(hosted ? ['https:'] : ['http:', 'https:']).includes(origin.protocol)) throw new Error();
   } catch { throw new ConfigurationError('BROWSER_ORIGIN', 'use an exact approved origin.'); }
   const appFoundation = appFoundationConfig({ ...env, APP_FOUNDATION_ENABLED: 'true', APP_EMAIL_ENABLED: 'false',
-    APP_AUTH_ADMIN_KEY: undefined }, hosted, browserOrigin)!;
+    APP_AUTH_ADMIN_KEY: undefined, APP_ACCOUNT_PROVISIONING_KEY: undefined }, hosted, browserOrigin)!;
   return { database, appFoundation, key, approvalId: env.APP_OPERATOR_APPROVAL_ID! };
 }
 

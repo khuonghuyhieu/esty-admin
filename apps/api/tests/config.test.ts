@@ -269,6 +269,21 @@ test('app opt-in requires independent technical protection, fixed Auth origin an
   assert.equal(parseConfig(valid).appFoundation, undefined);
 });
 
+test('account provisioning credentials are separate from email and historical activation authority', () => {
+  const config = parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_KEY: 'synthetic007-provisioning' }).appFoundation!;
+  assert.equal(config.provisioningKey, 'synthetic007-provisioning');
+  assert.equal(config.emailEnabled, false);
+  assert.equal(config.adminKey, undefined);
+  assert.equal(parseConfig(appLocal).appFoundation?.provisioningKey, undefined);
+  for (const key of ['', 'private-invalid key', 'private-invalid\nkey', 'x'.repeat(8193)]) {
+    assert.throws(() => parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_KEY: key }), error => {
+      assert.ok(error instanceof ConfigurationError);
+      assert.doesNotMatch(error.message, /private-invalid/);
+      return true;
+    });
+  }
+});
+
 test('hosted app activation binds reviewed project, verified Session TLS and explicit retention policy', () => {
   const appHosted = { ...hosted, APP_FOUNDATION_ENABLED: 'true', APP_WORKSPACE_ID: appLocal.APP_WORKSPACE_ID,
     SUPABASE_DATABASE_USER: 'app_runtime.eotmpaliqcxxcotrcols',
@@ -335,6 +350,13 @@ test('owned fixture profiles reject cross-lane ports and normal-session timeboxi
     { F005_WEB_PORT: '3000' }, { F001_AUTH_TIMEBOX: 'true' }, { APP_SESSION_E2E_PROFILE: '006' }]) {
     assert.throws(() => fixtureProfile({ ...owned011, ...changes }));
   }
+  const owned007 = { APP_SESSION_E2E_PROFILE: '007', F007_RUN_NONCE: 'c'.repeat(32),
+    F005_DB_PORT: '52001', F005_AUTH_PORT: '52002', F005_MAIL_PORT: '52003', F005_API_PORT: '52004', F005_WEB_PORT: '52005' };
+  assert.notEqual(fixtureProfile(owned007).project, fixtureProfile({ ...owned007, F007_RUN_NONCE: 'd'.repeat(32) }).project);
+  for (const changes of [{ F007_RUN_NONCE: undefined }, { F005_AUTH_PORT: '55441' },
+    { F005_WEB_PORT: '55644' }, { F005_WEB_PORT: owned007.F005_DB_PORT }, { F001_AUTH_TIMEBOX: 'true' }]) {
+    assert.throws(() => fixtureProfile({ ...owned007, ...changes }));
+  }
 });
 
 test('runtime attestation rejects changed private configuration and unprotected disclosure', () => {
@@ -347,6 +369,7 @@ test('runtime attestation rejects changed private configuration and unprotected 
     { DATABASE_URL: valid.DATABASE_URL.replace('secret%40value', 'changed-secret-canary') },
     { PREVIEW_ACCESS_KEY: 'b'.repeat(64) }, { BROWSER_ORIGIN: 'http://127.0.0.1:55544' },
     { APP_AUTH_API_KEY: 'unexpected-public-key' }, { APP_AUTH_ADMIN_KEY: 'private-admin-canary' },
+    { APP_ACCOUNT_PROVISIONING_KEY: 'private-admin-canary' },
     { APP_ACTIVATION_CONFIG_DIGEST: 'not-a-digest' },
   ]) assert.throws(() => parseConfig({ ...bound, ...changes }), error => {
     assert.ok(error instanceof ConfigurationError);

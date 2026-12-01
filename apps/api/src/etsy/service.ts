@@ -8,8 +8,8 @@ import { permits } from '../app-foundation/application/policy.js';
 import { pageLimit, record, uuid } from '../app-foundation/application/validation.js';
 import { EtsyCredentials, EtsyFailure } from './credentials.js';
 import type { Envelope } from './credentials.js';
-import { etsyId, EtsyProvider } from './provider.js';
-import type { EtsyMetadata, EtsyTokens } from './provider.js';
+import { etsyId, EtsyProvider, ETSY_READ_SCOPE } from './provider.js';
+import type { EtsyMetadata, EtsyReadCheck, EtsyTokens } from './provider.js';
 
 interface Connection {
   id: string; workspace_id: string; app_ref: string; intended_shop_id: string; etsy_user_id: string | null; shop_id: string | null;
@@ -34,7 +34,7 @@ export class EtsyService {
     private readonly database: AppDatabase, private readonly provider: EtsyProvider) {
     this.crypto = new EtsyCredentials(config);
     this.fingerprint = createHash('sha256').update(JSON.stringify([config.clientId, config.callbackUrl, config.returnOrigin,
-      config.invitationOrigin, 'shops_r'])).digest('hex');
+      config.invitationOrigin, ETSY_READ_SCOPE])).digest('hex');
   }
 
   private async owner(client: PoolClient, actor: string, identity?: VerifiedIdentity): Promise<number> {
@@ -67,7 +67,8 @@ export class EtsyService {
         attemptPhase = attempt.state;
         if (attempt.uncertain) { state = 'reconnect_required'; outcome = 'outcome_unknown'; attemptPhase = 'exchange_unknown'; }
         else if (attempt.expired && ['pending', 'verification_pending'].includes(attempt.state)) {
-          state = 'reconnect_required'; outcome = 'expired'; attemptPhase = 'expired';
+          if (row.active_version === null) { state = 'reconnect_required'; outcome = 'expired'; }
+          attemptPhase = 'expired';
         }
       }
       const refresh = (await client.query<{ state: string; expired: boolean }>(`SELECT state,deadline<=clock_timestamp() AS expired
@@ -157,12 +158,21 @@ export class EtsyService {
   }
 
   private async retire(client: PoolClient, state: 'cancelled' | 'expired'): Promise<void> {
-    const predicate = state === 'expired' ? ' AND expires_at<=clock_timestamp()' : '';
+    const predicate = state === 'expired' ? ` AND (expires_at<=clock_timestamp() OR id IN
+      (SELECT invitation_id FROM app_private.etsy_authorization_attempts WHERE workspace_id=$1
+        AND expires_at<=clock_timestamp() AND state IN ('pending','exchanging','verification_pending')))` : '';
+    await client.query(`UPDATE app_private.etsy_connections SET state='reconnect_required',last_outcome='outcome_unknown'
+      WHERE workspace_id=$1 AND active_version IS NOT NULL AND EXISTS
+      (SELECT 1 FROM app_private.etsy_authorization_attempts a JOIN app_private.etsy_connection_invitations i ON i.id=a.invitation_id
+        WHERE a.workspace_id=$1 AND a.state='exchanging'
+        ${state === 'expired' ? 'AND (a.expires_at<=clock_timestamp() OR i.expires_at<=clock_timestamp())' : ''})`, [this.workspaceId]);
     await client.query(`UPDATE app_private.etsy_connection_invitations SET state=$2,token_hash=NULL
       WHERE workspace_id=$1 AND state IN ('pending','in_progress')${predicate}`, [this.workspaceId, state]);
     await client.query(`UPDATE app_private.etsy_authorization_attempts SET state=$2,verifier=NULL,state_hash=NULL
       WHERE workspace_id=$1 AND state IN ('pending','exchanging','verification_pending') AND invitation_id IN
       (SELECT id FROM app_private.etsy_connection_invitations WHERE workspace_id=$1 AND state=$2)`, [this.workspaceId, state]);
+    await client.query(`DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1 AND state='candidate' AND version IN
+      (SELECT candidate_version FROM app_private.etsy_authorization_attempts WHERE workspace_id=$1 AND state=$2)`, [this.workspaceId, state]);
   }
 
   async createInvitation(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
@@ -185,9 +195,19 @@ export class EtsyService {
           connection = (await client.query<Connection>(`INSERT INTO app_private.etsy_connections(id,workspace_id,app_ref,intended_shop_id,state)
             VALUES($1,$2,$3,$4,'unconnected') RETURNING *`, [randomUUID(), this.workspaceId, this.config.clientId, shop])).rows[0]!;
         }
+        // Do not fence a submitted refresh and then reuse its possibly consumed token.
+        const refresh = connection.active_version === null ? undefined : (await client.query<{ expired: boolean }>(`SELECT
+          deadline<=clock_timestamp() OR state IN ('unknown','rejected') AS expired FROM app_private.etsy_refresh_attempts
+          WHERE workspace_id=$1 AND credential_version=$2 AND state<>'committed'`,
+        [this.workspaceId, connection.active_version])).rows[0];
+        if (refresh && !refresh.expired) throw new EtsyFailure('connection_busy');
+        if (refresh) await client.query(`UPDATE app_private.etsy_connections SET state='refresh_unknown',
+          last_outcome='outcome_unknown' WHERE workspace_id=$1`, [this.workspaceId]);
         const epoch = connection.link_epoch + 1, revision = connection.revision + 1;
-        await client.query("UPDATE app_private.etsy_connections SET link_epoch=$2,revision=$3,state='verification_pending',active_version=NULL,last_outcome=NULL WHERE workspace_id=$1", [this.workspaceId, epoch, revision]);
-        await client.query('DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1', [this.workspaceId]);
+        await client.query(`UPDATE app_private.etsy_connections SET link_epoch=$2,revision=$3,
+          state=CASE WHEN active_version IS NULL THEN 'verification_pending' ELSE state END,
+          last_outcome=CASE WHEN active_version IS NULL THEN NULL ELSE last_outcome END WHERE workspace_id=$1`, [this.workspaceId, epoch, revision]);
+        await client.query("DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1 AND state='candidate'", [this.workspaceId]);
         const offer = (await client.query<{ expires_at: Date }>(`INSERT INTO app_private.etsy_connection_invitations
           (id,workspace_id,connection_id,creator_user_id,creator_revision,app_ref,config_fingerprint,expected_shop_id,expected_user_id,purpose,epoch,token_hash,state,expires_at)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending',clock_timestamp()+make_interval(secs=>$13)) RETURNING expires_at`,
@@ -226,10 +246,17 @@ export class EtsyService {
         if (!['pending', 'in_progress'].includes(offer.state) || offer.epoch !== connection.link_epoch) throw new EtsyFailure('connection_changed');
       }
       await this.retire(client, 'cancelled');
-      await client.query('DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1', [this.workspaceId]);
-      await client.query("UPDATE app_private.etsy_refresh_attempts SET state='unknown' WHERE workspace_id=$1 AND state IN ('reserved','submitted')", [this.workspaceId]);
-      await client.query(`UPDATE app_private.etsy_connections SET state=$2,link_epoch=link_epoch+1,revision=revision+1,active_version=NULL,last_outcome=$3 WHERE workspace_id=$1`,
-        [this.workspaceId, kind === 'disconnect' ? 'disconnected' : 'reconnect_required', kind === 'disconnect' ? 'local_disconnected' : 'cancelled']);
+      if (kind === 'disconnect') {
+        await client.query('DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1', [this.workspaceId]);
+        await client.query("UPDATE app_private.etsy_refresh_attempts SET state='unknown' WHERE workspace_id=$1 AND state IN ('reserved','submitted')", [this.workspaceId]);
+        await client.query(`UPDATE app_private.etsy_connections SET state='disconnected',link_epoch=link_epoch+1,
+          revision=revision+1,active_version=NULL,last_outcome='local_disconnected' WHERE workspace_id=$1`, [this.workspaceId]);
+      } else {
+        // Attempt state fences cancellation; leave the active epoch usable by an in-flight refresh.
+        await client.query(`UPDATE app_private.etsy_connections SET revision=revision+1,
+          state=CASE WHEN active_version IS NULL THEN 'reconnect_required' ELSE state END,
+          last_outcome=CASE WHEN active_version IS NULL THEN 'cancelled' ELSE last_outcome END WHERE workspace_id=$1`, [this.workspaceId]);
+      }
       const result = { revision: expected + 1, localDisconnected: kind === 'disconnect', providerRevocation: 'not_confirmed' };
       await this.saveReceipt(client, identity.userId, id, kind, fingerprint, result);
       await this.audit(client, identity.userId, kind === 'disconnect' ? 'etsy.disconnect' : 'etsy.invitation.cancel', invitationId ?? connection.id, id);
@@ -279,8 +306,7 @@ export class EtsyService {
     await this.database.transaction(signal, async client => {
       await this.owner(client, actor);
       const current = await this.connection(client);
-      if (!current || current.link_epoch !== connection.link_epoch
-        || (connection.active_version !== null && current.active_version !== connection.active_version)) return;
+      if (!current || current.link_epoch !== connection.link_epoch || current.active_version !== connection.active_version) return;
       if (error instanceof EtsyFailure && error.retryAfterSeconds !== undefined) {
         await client.query(`INSERT INTO app_private.etsy_cooldowns(app_ref,retry_not_before) VALUES($1,clock_timestamp()+make_interval(secs=>$2))
           ON CONFLICT(app_ref) DO UPDATE SET retry_not_before=greatest(etsy_cooldowns.retry_not_before,excluded.retry_not_before)`, [this.config.clientId, error.retryAfterSeconds]);
@@ -288,12 +314,15 @@ export class EtsyService {
       if (mutation || code === 'reconnect_required') {
         await client.query("UPDATE app_private.etsy_connections SET state=$2,active_version=NULL,last_outcome=$3,revision=revision+1 WHERE workspace_id=$1",
           [this.workspaceId, mutation ? 'refresh_unknown' : 'reconnect_required', code]);
-        await client.query('DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1', [this.workspaceId]);
+        await client.query(`DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1
+          ${connection.active_version === null ? '' : "AND state='active'"}`, [this.workspaceId]);
         await client.query("UPDATE app_private.etsy_refresh_attempts SET state='unknown' WHERE workspace_id=$1 AND state IN ('reserved','submitted')", [this.workspaceId]);
-        await client.query("UPDATE app_private.etsy_authorization_attempts SET state=$2,verifier=NULL,state_hash=NULL WHERE workspace_id=$1 AND state IN ('exchanging','verification_pending')",
-          [this.workspaceId, mutation ? 'exchange_unknown' : 'failed']);
-        await client.query("UPDATE app_private.etsy_connection_invitations SET state=$2,token_hash=NULL WHERE workspace_id=$1 AND state='in_progress'",
-          [this.workspaceId, mutation ? 'outcome_unknown' : 'failed']);
+        if (connection.active_version === null) {
+          await client.query("UPDATE app_private.etsy_authorization_attempts SET state=$2,verifier=NULL,state_hash=NULL WHERE workspace_id=$1 AND state IN ('exchanging','verification_pending')",
+            [this.workspaceId, mutation ? 'exchange_unknown' : 'failed']);
+          await client.query("UPDATE app_private.etsy_connection_invitations SET state=$2,token_hash=NULL WHERE workspace_id=$1 AND state='in_progress'",
+            [this.workspaceId, mutation ? 'outcome_unknown' : 'failed']);
+        }
       }
     }).catch(() => { /* Durable submitted states remain nonusable if the database is unavailable. */ });
   }
@@ -313,7 +342,9 @@ export class EtsyService {
       if (!changed.rowCount) throw new AppError('invalid_request');
       if (code === null) {
         await client.query("UPDATE app_private.etsy_connection_invitations SET state='declined',token_hash=NULL WHERE workspace_id=$1 AND id=$2", [this.workspaceId, attempt.invitation_id]);
-        await client.query("UPDATE app_private.etsy_connections SET state='reconnect_required',revision=revision+1,last_outcome='declined' WHERE workspace_id=$1", [this.workspaceId]);
+        await client.query(`UPDATE app_private.etsy_connections SET revision=revision+1,
+          state=CASE WHEN active_version IS NULL THEN 'reconnect_required' ELSE state END,
+          last_outcome=CASE WHEN active_version IS NULL THEN 'declined' ELSE last_outcome END WHERE workspace_id=$1`, [this.workspaceId]);
         await this.audit(client, bound.invitation.creator_user_id, 'etsy.callback', attempt.id, attempt.id, 'failed');
       }
       return { ...bound, attempt };
@@ -325,11 +356,12 @@ export class EtsyService {
       if (!attempt.verifier) throw new EtsyFailure('configuration_unavailable');
       const verifier = this.crypto.open(attempt.verifier, `${this.workspaceId}/${attempt.id}/verifier`);
       const tokens = await this.provider.exchange(code, verifier, signal);
-      const version = connection.next_version;
-      const envelope = this.crypto.seal(JSON.stringify(tokens), `${this.workspaceId}/${connection.id}/${version}/credential`);
+      let version = 0;
       try {
         await this.database.transaction(signal, async client => {
-          await this.bound(client, invitation.id);
+          const { connection: current } = await this.bound(client, invitation.id);
+          version = current.next_version;
+          const envelope = this.crypto.seal(JSON.stringify(tokens), `${this.workspaceId}/${connection.id}/${version}/credential`);
           const eligible = (await client.query<Attempt>(`SELECT *,deadline>clock_timestamp() AS deadline_valid,expires_at<=clock_timestamp() AS expired
             FROM app_private.etsy_authorization_attempts WHERE workspace_id=$1 AND id=$2`, [this.workspaceId, attempt.id])).rows[0];
           if (!eligible || eligible.state !== 'exchanging' || !eligible.deadline_valid || eligible.expired) throw new EtsyFailure('connection_changed');
@@ -348,9 +380,37 @@ export class EtsyService {
       candidatePersisted = true;
       await this.verifyCandidate(invitation.id, attempt.id, connection, version, tokens, signal);
     } catch (error) {
-      await this.failure(connection, invitation.creator_user_id, error, !candidatePersisted, signal);
+      if (connection.active_version !== null) await this.candidateFailure(connection, attempt.id, error,
+        !candidatePersisted || !(error instanceof EtsyFailure) || !['reconnect_required', 'connection_changed'].includes(error.code), signal);
+      else await this.failure(connection, invitation.creator_user_id, error, !candidatePersisted, signal);
       throw error;
     }
+  }
+
+  private async candidateFailure(connection: Connection, attemptId: string, error: unknown, uncertain: boolean, signal: AbortSignal): Promise<void> {
+    await this.database.transaction(signal, async client => {
+      // Lock in the same workspace → connection order, even if the creator has lost authority.
+      await client.query('SELECT id FROM app_private.workspaces WHERE id=$1 FOR UPDATE', [this.workspaceId]);
+      const current = await this.connection(client);
+      const attempt = (await client.query<Attempt>('SELECT * FROM app_private.etsy_authorization_attempts WHERE workspace_id=$1 AND id=$2',
+        [this.workspaceId, attemptId])).rows[0];
+      if (!current || current.link_epoch !== connection.link_epoch || !attempt
+        || !['exchanging', 'verification_pending'].includes(attempt.state)) return;
+      await client.query("DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1 AND state='candidate' AND version=$2",
+        [this.workspaceId, attempt.candidate_version]);
+      await client.query(`UPDATE app_private.etsy_authorization_attempts SET state=$3,verifier=NULL,state_hash=NULL
+        WHERE workspace_id=$1 AND id=$2`, [this.workspaceId, attemptId, uncertain ? 'exchange_unknown' : 'failed']);
+      await client.query(`UPDATE app_private.etsy_connection_invitations SET state=$3,token_hash=NULL
+        WHERE workspace_id=$1 AND id=$2`, [this.workspaceId, attempt.invitation_id, uncertain ? 'outcome_unknown' : 'failed']);
+      // Keep the old credential, but an uncertain exchange is not proof it still works upstream.
+      await client.query(`UPDATE app_private.etsy_connections SET revision=revision+1,
+        state=CASE WHEN $2 THEN 'reconnect_required' ELSE state END,
+        last_outcome=CASE WHEN $2 THEN 'outcome_unknown' ELSE last_outcome END WHERE workspace_id=$1`, [this.workspaceId, uncertain]);
+      if (error instanceof EtsyFailure && error.retryAfterSeconds !== undefined) {
+        await client.query(`INSERT INTO app_private.etsy_cooldowns(app_ref,retry_not_before) VALUES($1,clock_timestamp()+make_interval(secs=>$2))
+          ON CONFLICT(app_ref) DO UPDATE SET retry_not_before=greatest(etsy_cooldowns.retry_not_before,excluded.retry_not_before)`, [this.config.clientId, error.retryAfterSeconds]);
+      }
+    }).catch(() => { /* A durable exchange deadline still discloses uncertainty; never replay it. */ });
   }
 
   private async verifyCandidate(invitationId: string, attemptId: string, connection: Connection, version: number, tokens: EtsyTokens, signal: AbortSignal, identity?: VerifiedIdentity) {
@@ -406,6 +466,8 @@ export class EtsyService {
         if (!candidate || candidate.expired || candidate.epoch !== connection.link_epoch) throw new EtsyFailure('reconnect_required');
         await this.bound(client, candidate.invitation_id);
       } else if (connection.state !== 'active' || connection.active_version === null) throw new EtsyFailure('reconnect_required');
+      if ((await client.query(`SELECT id FROM app_private.etsy_authorization_attempts WHERE workspace_id=$1 AND epoch=$2
+        AND state='exchanging' AND deadline<=clock_timestamp()`, [this.workspaceId, connection.link_epoch])).rowCount) throw new EtsyFailure('outcome_unknown');
       const version = candidate?.candidate_version ?? connection.active_version;
       const credential = (await client.query<Credential>("SELECT version,envelope,expires_at,refresh_expires_at FROM app_private.etsy_credentials WHERE workspace_id=$1 AND connection_id=$2 AND version=$3 AND state=$4",
         [this.workspaceId, connection.id, version, candidate ? 'candidate' : 'active'])).rows[0];
@@ -447,6 +509,66 @@ export class EtsyService {
     }
   }
 
+  async verifyReadAccess(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
+    const input = record(body, ['expectedRevision']), expected = this.expected(input.expectedRevision);
+    let { connection, credential } = await this.database.transaction(signal, async client => {
+      await this.owner(client, identity.userId, identity);
+      const connection = await this.connection(client);
+      if (!connection || connection.revision !== expected) throw new EtsyFailure('connection_changed');
+      if (connection.state !== 'active' || connection.active_version === null || !connection.etsy_user_id
+        || connection.shop_id !== connection.intended_shop_id) throw new EtsyFailure('reconnect_required');
+      await this.cooldown(client);
+      if ((await client.query(`SELECT id FROM app_private.etsy_authorization_attempts WHERE workspace_id=$1 AND epoch=$2
+        AND state='exchanging' AND deadline<=clock_timestamp()`, [this.workspaceId, connection.link_epoch])).rowCount) throw new EtsyFailure('outcome_unknown');
+      const credential = (await client.query<Credential>(`SELECT version,envelope,expires_at,refresh_expires_at
+        FROM app_private.etsy_credentials WHERE workspace_id=$1 AND connection_id=$2 AND version=$3 AND state='active'`,
+      [this.workspaceId, connection.id, connection.active_version])).rows[0];
+      if (!credential) throw new EtsyFailure('reconnect_required');
+      const pending = (await client.query<{ expired: boolean; state: string }>(`SELECT state,deadline<=clock_timestamp() AS expired
+        FROM app_private.etsy_refresh_attempts WHERE workspace_id=$1 AND connection_id=$2 AND credential_version=$3 AND state<>'committed'`,
+      [this.workspaceId, connection.id, credential.version])).rows[0];
+      if (pending) throw new EtsyFailure(pending.expired || pending.state === 'unknown' ? 'outcome_unknown' : 'connection_busy');
+      return { connection, credential };
+    });
+    let tokens: EtsyTokens;
+    try { tokens = JSON.parse(this.crypto.open(credential.envelope, `${this.workspaceId}/${connection.id}/${credential.version}/credential`)) as EtsyTokens; }
+    catch { throw new EtsyFailure('configuration_unavailable'); }
+    // Legacy grants remain valid for Sync, but cannot perform either new read (or refresh here).
+    if (tokens.scope !== ETSY_READ_SCOPE || tokens.accessToken.split('.')[0] !== connection.etsy_user_id) throw new EtsyFailure('reconnect_required');
+    if (credential.expires_at.getTime() <= Date.now() + 30000) {
+      const refreshed = await this.refresh(identity, connection, credential, tokens, signal);
+      tokens = refreshed.tokens; connection = refreshed.connection; credential = refreshed.credential;
+    }
+    const currentGrant = async (client: PoolClient) => {
+      await this.owner(client, identity.userId, identity);
+      const current = await this.connection(client);
+      if (!current || current.id !== connection.id || current.state !== 'active' || current.revision !== connection.revision
+        || current.link_epoch !== connection.link_epoch || current.active_version !== credential.version
+        || current.shop_id !== connection.shop_id || current.intended_shop_id !== connection.intended_shop_id
+        || current.etsy_user_id !== connection.etsy_user_id || tokens.expiresAt <= Date.now()) throw new EtsyFailure('connection_changed');
+      if ((await client.query(`SELECT id FROM app_private.etsy_authorization_attempts WHERE workspace_id=$1 AND epoch=$2
+        AND state='exchanging' AND deadline<=clock_timestamp()`, [this.workspaceId, connection.link_epoch])).rowCount) throw new EtsyFailure('outcome_unknown');
+      if ((await client.query(`SELECT id FROM app_private.etsy_refresh_attempts WHERE workspace_id=$1
+        AND credential_version=$2 AND state<>'committed'`, [this.workspaceId, credential.version])).rowCount) throw new EtsyFailure('connection_busy');
+    };
+    await this.database.transaction(signal, currentGrant);
+    const listings = await this.provider.verifyRead(tokens, connection.intended_shop_id, 'listings', signal);
+    await this.database.transaction(signal, currentGrant);
+    // Respect the app-wide cooldown rather than issue another operation after a confirmed 429.
+    const receipts: EtsyReadCheck = listings.outcome === 'rate_limited'
+      ? { outcome: 'not_attempted' as const, providerStatus: null }
+      : await this.provider.verifyRead(tokens, connection.intended_shop_id, 'receipts', signal);
+    return this.database.transaction(signal, async client => {
+      await currentGrant(client);
+      const retry = listings.retryAfterSeconds ?? receipts.retryAfterSeconds;
+      if (retry !== undefined) await client.query(`INSERT INTO app_private.etsy_cooldowns(app_ref,retry_not_before)
+        VALUES($1,clock_timestamp()+make_interval(secs=>$2)) ON CONFLICT(app_ref)
+        DO UPDATE SET retry_not_before=greatest(etsy_cooldowns.retry_not_before,excluded.retry_not_before)`, [this.config.clientId, retry]);
+      return { connectionId: connection.id, shopId: connection.intended_shop_id, revision: connection.revision,
+        observedAt: new Date().toISOString(), listings, receipts };
+    });
+  }
+
   private async refresh(identity: VerifiedIdentity, connection: Connection, credential: Credential, tokens: EtsyTokens, signal: AbortSignal) {
     const attemptId = randomUUID();
     await this.database.transaction(signal, async client => {
@@ -460,20 +582,21 @@ export class EtsyService {
       if (!inserted.rowCount) throw new EtsyFailure('connection_busy');
     });
     try {
-      const refreshed = await this.provider.refresh(tokens.refreshToken, signal);
+      const refreshed = await this.provider.refresh(tokens.refreshToken, tokens.scope, signal);
       if (refreshed.accessToken.split('.')[0] !== connection.etsy_user_id) throw new EtsyFailure('reconnect_required');
-      const version = connection.next_version;
-      const envelope = this.crypto.seal(JSON.stringify(refreshed), `${this.workspaceId}/${connection.id}/${version}/credential`);
+      let version = 0, envelope: Envelope;
       try {
         await this.database.transaction(signal, async client => {
           await this.owner(client, identity.userId, identity);
           const current = await this.connection(client);
           const attempt = await client.query("SELECT id FROM app_private.etsy_refresh_attempts WHERE workspace_id=$1 AND id=$2 AND state='submitted' AND deadline>clock_timestamp()", [this.workspaceId, attemptId]);
           if (!current || current.state !== 'active' || current.link_epoch !== connection.link_epoch || current.active_version !== credential.version || !attempt.rowCount) throw new EtsyFailure('connection_changed');
+          version = current.next_version;
+          envelope = this.crypto.seal(JSON.stringify(refreshed), `${this.workspaceId}/${connection.id}/${version}/credential`);
           await client.query(`INSERT INTO app_private.etsy_credentials(workspace_id,connection_id,version,state,envelope,expires_at,refresh_expires_at)
             VALUES($1,$2,$3,'active',$4,$5,$6)`, [this.workspaceId, connection.id, version, envelope, new Date(refreshed.expiresAt), credential.refresh_expires_at]);
           await client.query('UPDATE app_private.etsy_connections SET active_version=$2,next_version=$3,revision=revision+1 WHERE workspace_id=$1', [this.workspaceId, version, version + 1]);
-          await client.query('DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1 AND version<>$2', [this.workspaceId, version]);
+          await client.query("DELETE FROM app_private.etsy_credentials WHERE workspace_id=$1 AND state='active' AND version<>$2", [this.workspaceId, version]);
           await client.query("UPDATE app_private.etsy_refresh_attempts SET state='committed',result_version=$3 WHERE workspace_id=$1 AND id=$2", [this.workspaceId, attemptId, version]);
           await this.audit(client, identity.userId, 'etsy.refresh', connection.id, attemptId);
         });
@@ -487,7 +610,7 @@ export class EtsyService {
         if (!committed) throw error;
       }
       return { tokens: refreshed, connection: { ...connection, active_version: version, revision: connection.revision + 1, next_version: version + 1 },
-        credential: { ...credential, version, envelope, expires_at: new Date(refreshed.expiresAt) } };
+        credential: { ...credential, version, envelope: envelope!, expires_at: new Date(refreshed.expiresAt) } };
     } catch (error) {
       await this.failure(connection, identity.userId, error, true, signal);
       throw error;

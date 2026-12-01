@@ -331,7 +331,7 @@ const config = parseEtsyConfig({ ETSY_ENABLED: 'true', APP_FOUNDATION_ENABLED: '
   ETSY_INVITATION_TTL_SECONDS: '600', ETSY_RETENTION_SECONDS: '900', ETSY_TOKEN_ACTIVE_KEY_ID: 'test',
   ETSY_TOKEN_KEYRING: JSON.stringify({ test: randomBytes(32).toString('base64url') }) })!;
 const signal = (): AbortSignal => AbortSignal.timeout(8000);
-const tokenResponse = { access_token: '9223372036854775807.synthetic', refresh_token: 'synthetic-refresh', token_type: 'Bearer', expires_in: 3600, scope: 'shops_r' };
+const tokenResponse = { access_token: '9223372036854775807.synthetic', refresh_token: 'synthetic-refresh', token_type: 'Bearer', expires_in: 3600, scope: 'shops_r listings_r transactions_r' };
 
 test('callback envelope requires the exact decoded Etsy issuer and rejects ambiguous or secret-reflecting inputs', () => {
   const stateValue = 'a'.repeat(43), issuer = 'https%3A%2F%2Fopenapi.etsy.com';
@@ -380,7 +380,7 @@ test('selected protocol sends exact form/header boundaries and preserves full in
   const auth = provider.authorization();
   const url = new URL(auth.url);
   assert.equal(url.origin, 'https://www.etsy.com');
-  assert.equal(url.searchParams.get('scope'), 'shops_r');
+  assert.equal(url.searchParams.get('scope'), 'shops_r listings_r transactions_r');
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(url.searchParams.has('code_verifier'), false);
   const tokens = await provider.exchange('synthetic-code', auth.verifier, signal());
@@ -397,8 +397,28 @@ test('selected protocol sends exact form/header boundaries and preserves full in
     assert.equal(new Headers(request.init.headers).get('x-api-key'), `${config.clientId}:${config.sharedSecret}`);
   }
   assert.equal(new Headers(requests[1]!.init.headers).get('authorization'), `Bearer ${tokens.accessToken}`);
-  await provider.refresh(tokens.refreshToken, signal());
+  await provider.refresh(tokens.refreshToken, tokens.scope, signal());
   assert.equal(new URLSearchParams(requests[3]!.init.body as string).get('grant_type'), 'refresh_token');
+});
+
+test('new consent requires the exact unordered read set while refresh preserves the stored grant', async () => {
+  for (const scope of ['shops_r listings_r transactions_r', 'transactions_r shops_r listings_r']) {
+    const provider = new EtsyProvider(config, async () => Response.json({ ...tokenResponse, scope }));
+    const tokens = await provider.exchange('code', 'a'.repeat(43), signal());
+    assert.equal(tokens.scope, 'shops_r listings_r transactions_r');
+    await assert.rejects(provider.refresh('legacy-refresh', 'shops_r', signal()), { code: 'outcome_unknown' });
+  }
+  const legacy = new EtsyProvider(config, async (_url, init) => {
+    assert.equal(new URLSearchParams(init.body as string).has('scope'), false, 'Refresh must never request elevation.');
+    return Response.json({ ...tokenResponse, scope: 'shops_r' });
+  });
+  assert.equal((await legacy.refresh('legacy-refresh', 'shops_r', signal())).scope, 'shops_r');
+  await assert.rejects(legacy.exchange('code', 'a'.repeat(43), signal()), { code: 'outcome_unknown' });
+  await assert.rejects(legacy.refresh('refresh', 'shops_r listings_r transactions_r', signal()), { code: 'outcome_unknown' });
+  for (const scope of ['', 'shops_r', 'shops_r listings_r', 'shops_r listings_r transactions_r email_r', 'shops_r shops_r transactions_r']) {
+    const provider = new EtsyProvider(config, async () => Response.json({ ...tokenResponse, scope }));
+    await assert.rejects(provider.exchange('code', 'a'.repeat(43), signal()), { code: 'outcome_unknown' });
+  }
 });
 
 test('malformed tokens, identities, scopes and oversized responses cannot authorize a connection', async () => {
@@ -434,6 +454,48 @@ test('rate limits and body cancellation are bounded and never retried', async ()
   assert.equal(cancelled, true);
 });
 
+test('read verification distinguishes empty access, denial, throttling and unconfirmed bounded responses without payloads', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic-refresh', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  for (const operation of ['listings', 'receipts'] as const) {
+    for (const scenario of [
+      { status: 200, body: '{"count":0,"results":[]}', outcome: 'success' },
+      { status: 200, body: '{"count":1,"results":[{"buyer_email":"private@example.invalid","receipt_id":123}]}', outcome: 'success' },
+      { status: 401, body: '7.synthetic', outcome: 'provider_denied' },
+      { status: 403, body: 'synthetic-refresh', outcome: 'provider_denied' },
+      { status: 429, body: 'private', outcome: 'rate_limited' },
+      { status: 503, body: 'private', outcome: 'unconfirmed' },
+      { status: 200, body: '{"count":1,"results":[]}', outcome: 'unconfirmed' },
+      { status: 200, body: '{"count":0,"results":[{}]}', outcome: 'unconfirmed' },
+      { status: 200, body: '{"count":2,"results":[{},{}]}', outcome: 'unconfirmed' },
+      { status: 200, body: '{"count":1,"results":[null]}', outcome: 'unconfirmed' },
+      { status: 200, body: '{', outcome: 'unconfirmed' },
+      { status: 200, body: 'x'.repeat(65537), outcome: 'unconfirmed' },
+    ]) {
+      let calls = 0;
+      const provider = new EtsyProvider(config, async (url, init) => {
+        calls++;
+        assert.equal(url, `https://api.etsy.com/v3/application/shops/8/${operation}?limit=1`);
+        assert.equal(init.method, 'GET'); assert.equal(init.redirect, 'error');
+        assert.equal(new Headers(init.headers).get('authorization'), 'Bearer 7.synthetic');
+        return new Response(scenario.body, { status: scenario.status, headers: { 'retry-after': '9999999999' } });
+      });
+      assert.deepEqual(await provider.verifyRead(tokens, '8', operation, signal()),
+        { outcome: scenario.outcome, providerStatus: scenario.status, ...(scenario.status === 429 ? { retryAfterSeconds: 86400 } : {}) });
+      assert.equal(calls, 1);
+    }
+    const unavailable = new EtsyProvider(config, async () => { throw new Error('synthetic-refresh'); });
+    assert.deepEqual(await unavailable.verifyRead(tokens, '8', operation, signal()), { outcome: 'unconfirmed', providerStatus: null });
+    let cancelled = false;
+    const pending = new EtsyProvider(config, async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{"count":')); },
+      cancel() { cancelled = true; },
+    })));
+    assert.deepEqual(await pending.verifyRead(tokens, '8', operation, AbortSignal.timeout(30)), { outcome: 'unconfirmed', providerStatus: 200 });
+    assert.equal(cancelled, true);
+  }
+});
+
 test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback and lifecycle boundaries',
   { skip: !process.env.ETSY_TEST_FIXTURE_DIRECTORY, timeout: 120000 }, async t => {
   const fixture = await etsyFixture(t, config);
@@ -467,7 +529,8 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
     const result = await api('/invitations', 'owner', { expectedShopId: '8', expectedRevision: status.revision, idempotencyKey: randomUUID() });
     assert.equal(result.status, 200);
     assert.ok(typeof result.body.shareUrl === 'string');
-    return { ...result.body, secret: new URL(result.body.shareUrl).hash.slice(1) };
+    assert.equal(typeof result.body.invitationId, 'string');
+    return { ...result.body, invitationId: result.body.invitationId as string, secret: new URL(result.body.shareUrl).hash.slice(1) };
   }
   async function start() {
     const offer = await invite();
@@ -644,7 +707,7 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
     state.handler = async (_request, response, body) => {
       if (body.get('grant_type') !== 'refresh_token') return false;
       entered.resolve(); await release.promise;
-      response.end(JSON.stringify({ access_token: '7.rotated', refresh_token: 'rotated-refresh', token_type: 'Bearer', expires_in: 3600, scope: 'shops_r' }));
+      response.end(JSON.stringify({ access_token: '7.rotated', refresh_token: 'rotated-refresh', token_type: 'Bearer', expires_in: 3600, scope: 'shops_r listings_r transactions_r' }));
       return true;
     };
     const revision = (await current()).revision, before = state.refreshCalls;
@@ -855,6 +918,407 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
     } finally { await admin.query('ROLLBACK'); }
   });
 
+  async function activeCredential() {
+    return (await admin.query("SELECT version,envelope,expires_at,refresh_expires_at FROM app_private.etsy_credentials WHERE state='active'")).rows[0];
+  }
+
+  await t.test('legacy grant remains readable and refresh cannot elevate it; prior-policy invitations cannot start', async () => {
+    await connect();
+    const connection = (await admin.query('SELECT * FROM app_private.etsy_connections')).rows[0];
+    const saved = await activeCredential(), cipher = new EtsyCredentials(config);
+    const aad = `${fixture.workspace}/${connection.id}/${saved.version}/credential`;
+    const tokens = JSON.parse(cipher.open(saved.envelope, aad));
+    const envelope = cipher.seal(JSON.stringify({ ...tokens, scope: 'shops_r' }), aad);
+    await admin.query('UPDATE app_private.etsy_credentials SET envelope=$1', [envelope]);
+    assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 200);
+    await admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second'");
+    state.handler = (_request, response, body) => {
+      if (body.get('grant_type') !== 'refresh_token') return false;
+      assert.equal(body.has('scope'), false);
+      response.end(JSON.stringify({ ...tokenResponse, access_token: '7.legacy', scope: 'shops_r' })); return true;
+    };
+    assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 200);
+    state.handler = undefined;
+    const refreshed = await activeCredential();
+    assert.equal(JSON.parse(cipher.open(refreshed.envelope, `${fixture.workspace}/${connection.id}/${refreshed.version}/credential`)).scope, 'shops_r');
+    const offer = await invite(), before = state.tokenCalls;
+    await admin.query('UPDATE app_private.etsy_connection_invitations SET config_fingerprint=$1 WHERE id=$2',
+      [createHash('sha256').update(JSON.stringify([config.clientId, config.callbackUrl, config.returnOrigin, config.invitationOrigin, 'shops_r'])).digest('hex'), offer.invitationId]);
+    assert.equal((await fixture.start(offer.secret)).status, 400);
+    assert.equal(state.tokenCalls, before);
+    assert.deepEqual(await activeCredential(), refreshed);
+    await disconnect();
+  });
+
+  await t.test('active same-shop decline, cancel, expiry and wrong account/shop discard only the replacement', async () => {
+    await connect();
+    for (const fault of ['decline', 'cancel', 'expiry', 'wrong_user', 'wrong_shop', 'candidate_cancel', 'candidate_expiry']) {
+      const saved = await activeCredential(), oldStatus = await current(), before = state.tokenCalls;
+      const offer = await start();
+      assert.equal((await current()).state, 'active');
+      assert.deepEqual(await activeCredential(), saved);
+      assert.equal((await current()).verifiedAt, oldStatus.verifiedAt);
+      if (fault === 'decline') {
+        await service.callback(offer.oauthState, null, signal());
+      } else if (fault === 'cancel') {
+        assert.equal((await api(`/invitations/${offer.invitationId}/cancel`, 'owner', { expectedRevision: (await current()).revision, idempotencyKey: randomUUID() })).status, 200);
+      } else if (fault === 'expiry') {
+        await admin.query("UPDATE app_private.etsy_authorization_attempts SET created_at=created_at-interval '301 seconds',expires_at=expires_at-interval '301 seconds' WHERE state='pending'");
+        assert.equal((await fixture.callback(offer.oauthState)).status, 400);
+        assert.equal((await current()).attemptPhase, 'expired');
+      } else {
+        const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+        state.handler = async (request, response) => {
+          if (!request.url?.endsWith('/users/me')) return false;
+          if (fault.startsWith('candidate_')) { entered.resolve(); await release.promise; return false; }
+          response.end(JSON.stringify({ user_id: fault === 'wrong_user' ? 9 : 7, shop_id: fault === 'wrong_shop' ? 9 : 8 }));
+          return true;
+        };
+        const callback = fixture.callback(offer.oauthState);
+        if (fault.startsWith('candidate_')) {
+          await Promise.race([entered.promise, callback.then(() => { throw new Error('Candidate did not reach verification.'); })]);
+          assert.equal((await admin.query("SELECT count(*)::int AS n FROM app_private.etsy_credentials WHERE state='candidate'")).rows[0].n, 1);
+          if (fault === 'candidate_cancel') {
+            assert.equal((await api(`/invitations/${offer.invitationId}/cancel`, 'owner', { expectedRevision: (await current()).revision, idempotencyKey: randomUUID() })).status, 200);
+          } else {
+            await admin.query("UPDATE app_private.etsy_authorization_attempts SET created_at=created_at-interval '301 seconds',expires_at=expires_at-interval '301 seconds' WHERE state='verification_pending'");
+          }
+          release.resolve();
+        }
+        await callback;
+        state.handler = undefined;
+      }
+      assert.equal((await current()).state, 'active', fault);
+      assert.deepEqual(await activeCredential(), saved, fault);
+      assert.equal((await admin.query("SELECT count(*)::int AS n FROM app_private.etsy_credentials WHERE state='candidate'")).rows[0].n, 0, fault);
+      assert.equal((await fixture.callback(offer.oauthState)).status, 400);
+      assert.equal(state.tokenCalls - before, ['decline', 'cancel', 'expiry'].includes(fault) ? 0 : 1);
+      assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 200);
+    }
+    await disconnect();
+  });
+
+  await t.test('reauthorization missing/extra scopes and unknown exchanges retain the old token without claiming active access', async () => {
+    for (const scope of [undefined, 'shops_r', 'shops_r listings_r transactions_r email_r']) {
+      await connect();
+      const saved = await activeCredential(), offer = await start();
+      state.handler = (request, response) => {
+        if (!request.url?.endsWith('/oauth/token')) return false;
+        response.end(JSON.stringify({ ...tokenResponse, access_token: '7.candidate', scope })); return true;
+      };
+      assert.equal((await fixture.callback(offer.oauthState)).status, 303);
+      state.handler = undefined;
+      assert.deepEqual(await activeCredential(), saved);
+      assert.equal((await current()).state, 'reconnect_required');
+      assert.equal((await current()).outcome, 'outcome_unknown');
+      const before = state.tokenCalls;
+      assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 409);
+      assert.equal((await fixture.callback(offer.oauthState)).status, 400);
+      assert.equal(state.tokenCalls, before);
+      await disconnect();
+    }
+  });
+
+  await t.test('refresh and replacement allocate distinct versions and only a fenced winner remains usable', async () => {
+    for (const winner of ['refresh_first', 'callback_first', 'cancel', 'disconnect']) {
+      await connect();
+      const offer = await start(), candidateEntered = Promise.withResolvers<void>(), candidateRelease = Promise.withResolvers<void>();
+      const refreshEntered = Promise.withResolvers<void>(), refreshRelease = Promise.withResolvers<void>();
+      const refreshObserved = Promise.withResolvers<void>();
+      let metadataCalls = 0;
+      state.handler = async (request, _response, body) => {
+        if (request.url?.endsWith('/users/me')) {
+          if (++metadataCalls === 2) refreshObserved.resolve();
+          candidateEntered.resolve(); await candidateRelease.promise;
+        }
+        if (body.get('grant_type') === 'refresh_token') { refreshEntered.resolve(); await refreshRelease.promise; }
+        return false;
+      };
+      const callback = fixture.callback(offer.oauthState);
+      await Promise.race([candidateEntered.promise, callback.then(() => { throw new Error('Candidate did not reach verification.'); })]);
+      await admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second' WHERE state='active'");
+      const read = api('/read', 'owner', { expectedRevision: (await current()).revision });
+      await Promise.race([refreshEntered.promise, read.then(() => { throw new Error('Refresh did not submit.'); })]);
+      if (winner === 'cancel') {
+        assert.equal((await api(`/invitations/${offer.invitationId}/cancel`, 'owner', { expectedRevision: (await current()).revision, idempotencyKey: randomUUID() })).status, 200);
+      } else if (winner === 'disconnect') await disconnect();
+      if (winner === 'refresh_first' || winner === 'cancel') {
+        refreshRelease.resolve();
+        await Promise.race([refreshObserved.promise, read.then(() => { throw new Error('Refresh did not commit before metadata.'); })]);
+        assert.equal((await admin.query("SELECT count(*)::int AS n FROM app_private.etsy_refresh_attempts WHERE state='committed' AND epoch=(SELECT link_epoch FROM app_private.etsy_connections)")).rows[0].n, 1);
+        assert.equal((await admin.query("SELECT count(*)::int AS n FROM app_private.etsy_credentials WHERE state='candidate'")).rows[0].n, winner === 'cancel' ? 0 : 1);
+        candidateRelease.resolve();
+      } else {
+        candidateRelease.resolve();
+        await callback;
+        refreshRelease.resolve();
+      }
+      await callback;
+      const readResult = await read;
+      if (winner === 'cancel') assert.equal(readResult.status, 200);
+      if (winner === 'callback_first' || winner === 'disconnect') assert.equal(readResult.status, 409);
+      state.handler = undefined;
+      const saved = await current();
+      assert.equal(saved.state, winner === 'disconnect' ? 'disconnected' : 'active');
+      assert.equal((await admin.query('SELECT count(*)::int AS n FROM app_private.etsy_credentials')).rows[0].n, winner === 'disconnect' ? 0 : 1);
+      assert.equal((await fixture.callback(offer.oauthState)).status, 400);
+      if (winner !== 'disconnect') assert.equal((await api('/read', 'owner', { expectedRevision: saved.revision })).status, 200);
+      await disconnect();
+    }
+  });
+
+  await t.test('submitted refresh blocks new invitation; cancelled in-flight exchange discloses uncertainty and cannot resurrect', async () => {
+    await connect();
+    await admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second'");
+    let entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    state.handler = async (_request, _response, body) => {
+      if (body.get('grant_type') === 'refresh_token') { entered.resolve(); await release.promise; } return false;
+    };
+    const read = api('/read', 'owner', { expectedRevision: (await current()).revision });
+    await Promise.race([entered.promise, read.then(() => { throw new Error('Refresh did not submit.'); })]);
+    assert.equal((await api('/invitations', 'owner', { expectedShopId: '8', expectedRevision: (await current()).revision, idempotencyKey: randomUUID() })).status, 409);
+    release.resolve(); assert.equal((await read).status, 200);
+    state.handler = undefined;
+    const saved = await activeCredential(), offer = await start();
+    entered = Promise.withResolvers<void>(); release = Promise.withResolvers<void>();
+    state.handler = async request => { if (request.url?.endsWith('/oauth/token')) { entered.resolve(); await release.promise; } return false; };
+    const callback = fixture.callback(offer.oauthState);
+    await Promise.race([entered.promise, callback.then(() => { throw new Error('Exchange did not submit.'); })]);
+    assert.equal((await api(`/invitations/${offer.invitationId}/cancel`, 'owner', { expectedRevision: (await current()).revision, idempotencyKey: randomUUID() })).status, 200);
+    release.resolve(); assert.equal((await callback).status, 400);
+    state.handler = undefined;
+    assert.deepEqual(await activeCredential(), saved);
+    assert.equal((await current()).state, 'reconnect_required');
+    assert.equal((await current()).outcome, 'outcome_unknown');
+    await disconnect();
+  });
+
+  await t.test('expired refresh and unverifiable replacement recover only through fresh consent without erasing the saved token', async () => {
+    await connect();
+    const saved = await activeCredential(), connection = (await admin.query('SELECT * FROM app_private.etsy_connections')).rows[0];
+    await admin.query(`INSERT INTO app_private.etsy_refresh_attempts(id,workspace_id,connection_id,epoch,credential_version,state,deadline)
+      VALUES($1,$2,$3,$4,$5,'submitted',clock_timestamp()-interval '1 second')`,
+    [randomUUID(), fixture.workspace, connection.id, connection.link_epoch, saved.version]);
+    const recovery = await start();
+    assert.deepEqual(await activeCredential(), saved);
+    assert.equal((await current()).state, 'refresh_unknown');
+    assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 409);
+    assert.equal((await fixture.callback(recovery.oauthState)).status, 303);
+    assert.equal((await current()).state, 'active');
+    const recovered = await activeCredential(), uncertain = await start();
+    state.handler = (request, response) => {
+      if (!request.url?.endsWith('/users/me')) return false;
+      response.statusCode = 503; response.end('{}'); return true;
+    };
+    assert.equal((await fixture.callback(uncertain.oauthState)).status, 303);
+    state.handler = undefined;
+    assert.equal((await current()).state, 'reconnect_required');
+    assert.equal((await current()).outcome, 'outcome_unknown');
+    assert.deepEqual(await activeCredential(), recovered);
+    assert.equal((await admin.query("SELECT count(*)::int AS n FROM app_private.etsy_credentials WHERE state='candidate'")).rows[0].n, 0);
+    await disconnect();
+  });
+
+  await t.test('old-grant rejection during replacement verification cannot delete or cancel the new candidate', async () => {
+    for (const operation of ['read', 'refresh']) {
+      await connect();
+      const offer = await start(), entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+      let observations = 0;
+      state.handler = async (request, response, body) => {
+        if (request.url?.endsWith('/users/me') && ++observations === 1) { entered.resolve(); await release.promise; return false; }
+        if (request.url?.endsWith('/users/me') || body.get('grant_type') === 'refresh_token') {
+          response.statusCode = 401; response.end('{}'); return true;
+        }
+        return false;
+      };
+      const callback = fixture.callback(offer.oauthState);
+      await Promise.race([entered.promise, callback.then(() => { throw new Error('Candidate did not reach verification.'); })]);
+      if (operation === 'refresh') await admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second' WHERE state='active'");
+      assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 409);
+      assert.equal((await admin.query("SELECT count(*)::int AS n FROM app_private.etsy_credentials WHERE state='candidate'")).rows[0].n, 1);
+      assert.equal((await current()).state, operation === 'refresh' ? 'refresh_unknown' : 'reconnect_required');
+      release.resolve();
+      assert.equal((await callback).status, 303);
+      state.handler = undefined;
+      assert.equal((await current()).state, 'active');
+      assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 200);
+      await disconnect();
+    }
+  });
+
+
+  await t.test('read access requires exact current Owner input and preserves zero-provider legacy grants', async () => {
+    const before = calls.length;
+    assert.equal((await api('/verify-read-access', 'owner', { expectedRevision: (await current()).revision })).status, 409);
+    await admin.query("UPDATE app_private.memberships SET role_code='member',revision=revision+1 WHERE user_id=$1", [fixture.member]);
+    for (const actor of ['member', 'foreign'] as const) {
+      assert.equal((await api('/verify-read-access', actor, { expectedRevision: 0 })).status, 403);
+    }
+    await admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE user_id=$1", [fixture.member]);
+    for (const body of [{}, { expectedRevision: -1 }, { expectedRevision: 2147483647 },
+      { expectedRevision: 0, shopId: '9' }, { expectedRevision: 0, url: 'https://evil.invalid' },
+      { expectedRevision: 0, accessToken: '7.synthetic' }]) {
+      assert.equal((await api('/verify-read-access', 'owner', body)).status, 400);
+    }
+    assert.equal((await api('/verify-read-access?shopId=9', 'owner', { expectedRevision: 0 })).status, 400);
+    const denied = await fetch(fixture.origin + '/v1/app/integrations/etsy/verify-read-access', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Access-Token': fixture.tokens.owner }, body: '{"expectedRevision":0}' });
+    assert.equal(denied.status, 401);
+    const sessionDenied = await fetch(fixture.origin + '/v1/app/integrations/etsy/verify-read-access', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fixture.technical}` }, body: '{"expectedRevision":0}' });
+    assert.equal(sessionDenied.status, 401);
+    assert.equal(calls.length, before);
+    await connect();
+    const row = (await admin.query('SELECT id,active_version FROM app_private.etsy_connections')).rows[0];
+    const saved = await activeCredential(), crypto = new EtsyCredentials(config);
+    const binding = `${fixture.workspace}/${row.id}/${row.active_version}/credential`;
+    const tokens = JSON.parse(crypto.open(saved.envelope, binding));
+    for (const scope of ['shops_r', 'shops_r listings_r', 'shops_r listings_r transactions_r extra']) {
+      await admin.query("UPDATE app_private.etsy_credentials SET envelope=$1,expires_at=clock_timestamp()-interval '1 second'",
+        [crypto.seal(JSON.stringify({ ...tokens, scope }), binding)]);
+      const before = calls.length;
+      const result = await api('/verify-read-access', 'owner', { expectedRevision: (await current()).revision });
+      assert.equal(result.status, 409); assert.equal(result.body.code, 'reconnect_required');
+      assert.equal(calls.length, before, 'Insufficient stored scope must not even submit refresh.');
+      assert.equal((await current()).state, 'active');
+      assert.equal((await activeCredential()).version, saved.version);
+    }
+    await admin.query('UPDATE app_private.etsy_credentials SET envelope=$1,expires_at=$2', [saved.envelope, saved.expires_at]);
+    assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 200);
+    await disconnect();
+  });
+
+  await t.test('read access returns independent fixed-shop outcomes and never stores or returns provider data', async () => {
+    await connect();
+    const revision = (await current()).revision;
+    const before = calls.length, saved = await activeCredential(), prior = await current();
+    const empty = await api('/verify-read-access', 'owner', { expectedRevision: revision });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.listings, { outcome: 'success', providerStatus: 200 });
+    assert.deepEqual(empty.body.receipts, { outcome: 'success', providerStatus: 200 });
+    assert.equal(empty.body.shopId, '8'); assert.equal(empty.body.revision, revision);
+    assert.deepEqual(Object.keys(empty.body).sort(), ['connectionId', 'listings', 'observedAt', 'receipts', 'revision', 'shopId']);
+    assert.deepEqual(calls.slice(before), ['/v3/application/shops/8/listings?limit=1', '/v3/application/shops/8/receipts?limit=1']);
+    assert.match(empty.headers.get('cache-control') ?? '', /no-store/);
+    for (const failed of ['listings', 'receipts']) {
+      for (const status of [401, 403, 503]) {
+        state.handler = (request, response) => {
+          if (!request.url?.includes('?limit=1')) return false;
+          if (request.url.includes(`/${failed}?`)) { response.statusCode = status; response.end('private-buyer-data'); }
+          else response.end('{"count":1,"results":[{"email":"private-buyer-data","address":"never persist"}]}');
+          return true;
+        };
+        const result = await api('/verify-read-access', 'owner', { expectedRevision: revision });
+        assert.equal(result.status, 200);
+        assert.deepEqual(result.body[failed], { outcome: status === 503 ? 'unconfirmed' : 'provider_denied', providerStatus: status });
+        assert.deepEqual(result.body[failed === 'listings' ? 'receipts' : 'listings'], { outcome: 'success', providerStatus: 200 });
+        assert.doesNotMatch(JSON.stringify(result.body), /private-buyer-data|never persist|synthetic|email|address/);
+      }
+    }
+    state.handler = undefined;
+    assert.deepEqual(await current(), prior, 'Verification does not masquerade as shop metadata Sync.');
+    assert.deepEqual(await activeCredential(), saved, 'A read permission denial does not erase the existing shop grant.');
+    const stored = await admin.query(`SELECT result::text AS value FROM app_private.etsy_operation_receipts
+      UNION ALL SELECT row_to_json(a)::text FROM app_private.audit_events a`);
+    assert.doesNotMatch(JSON.stringify(stored.rows), /private-buyer-data|never persist|synthetic-refresh|7\.synthetic/);
+    for (const failed of ['listings', 'receipts']) {
+      const before = calls.length;
+      state.handler = (request, response) => {
+        if (!request.url?.includes(`/${failed}?`)) return false;
+        response.statusCode = 429; response.setHeader('retry-after', '2'); response.end('private'); return true;
+      };
+      const result = await api('/verify-read-access', 'owner', { expectedRevision: revision });
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.body[failed], { outcome: 'rate_limited', providerStatus: 429, retryAfterSeconds: 2 });
+      assert.deepEqual(result.body[failed === 'listings' ? 'receipts' : 'listings'],
+        failed === 'listings' ? { outcome: 'not_attempted', providerStatus: null } : { outcome: 'success', providerStatus: 200 });
+      assert.equal(calls.length - before, failed === 'listings' ? 1 : 2);
+      const cooldownCalls = calls.length;
+      assert.equal((await api('/verify-read-access', 'owner', { expectedRevision: revision })).status, 429);
+      assert.equal(calls.length, cooldownCalls);
+      await admin.query('DELETE FROM app_private.etsy_cooldowns');
+    }
+    state.handler = undefined;
+    await disconnect();
+  });
+
+  await t.test('read access fences stale revision, mismatched binding, replacement, disconnect and current-session loss', async () => {
+    await connect();
+    const revision = (await current()).revision, before = calls.length;
+    assert.equal((await api('/verify-read-access', 'owner', { expectedRevision: Number(revision) - 1 })).body.code, 'connection_changed');
+    await assert.rejects(admin.query("UPDATE app_private.etsy_connections SET shop_id='9'"), { code: '23514' });
+    await admin.query("UPDATE app_private.etsy_connections SET etsy_user_id='9'");
+    assert.equal((await api('/verify-read-access', 'owner', { expectedRevision: revision })).body.code, 'reconnect_required');
+    await admin.query("UPDATE app_private.etsy_connections SET etsy_user_id='7'");
+    assert.equal(calls.length, before);
+    await disconnect();
+    for (const fault of ['revision', 'replacement', 'disconnect', 'demotion', 'session']) {
+      await connect();
+      const offer = fault === 'replacement' ? await start() : undefined;
+      const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+      state.handler = async request => {
+        if (request.url?.includes(fault === 'disconnect' ? '/listings?' : '/receipts?')) { entered.resolve(); await release.promise; }
+        return false;
+      };
+      const before = calls.length;
+      const pending = api('/verify-read-access', 'owner', { expectedRevision: (await current()).revision });
+      await Promise.race([entered.promise, pending.then(() => { throw new Error('Read did not reach fence boundary.'); })]);
+      if (fault === 'revision') await invite();
+      if (fault === 'replacement') assert.equal((await fixture.callback(offer!.oauthState)).status, 303);
+      if (fault === 'disconnect') await disconnect();
+      if (fault === 'demotion') await admin.query("UPDATE app_private.memberships SET role_code='member',revision=revision+1 WHERE user_id=$1", [fixture.owner]);
+      if (fault === 'session') await admin.query("UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1", [fixture.sessions.owner]);
+      release.resolve();
+      const result = await pending;
+      assert.equal(result.status, fault === 'demotion' ? 403 : fault === 'session' ? 401 : 409);
+      assert.equal(result.body.listings, undefined); assert.equal(result.body.receipts, undefined);
+      if (fault === 'disconnect') assert.deepEqual(calls.slice(before), ['/v3/application/shops/8/listings?limit=1']);
+      state.handler = undefined;
+      if (fault === 'demotion') await admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE user_id=$1", [fixture.owner]);
+      if (fault === 'session') await admin.query('UPDATE auth.sessions SET not_after=NULL WHERE id=$1', [fixture.sessions.owner]);
+      if (fault !== 'disconnect') await disconnect();
+    }
+  });
+
+  await t.test('read access reuses the fenced refresh, rejects competing workers and reconciles exact commit acknowledgement loss', async () => {
+    await connect();
+    const before = state.refreshCalls, revision = (await current()).revision;
+    await admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second'");
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    state.handler = async (_request, _response, body) => {
+      if (body.get('grant_type') === 'refresh_token') { entered.resolve(); await release.promise; }
+      return false;
+    };
+    const pending = api('/verify-read-access', 'owner', { expectedRevision: revision });
+    await Promise.race([entered.promise, pending.then(() => { throw new Error('Refresh did not submit.'); })]);
+    const competitor = await api('/verify-read-access', 'owner', { expectedRevision: revision }, fixture.secondOrigin);
+    assert.equal(competitor.status, 409); assert.equal(competitor.body.code, 'connection_busy');
+    loseAck = sql => sql.includes("SET state='committed',result_version");
+    release.resolve();
+    const result = await pending;
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.listings, { outcome: 'success', providerStatus: 200 });
+    assert.deepEqual(result.body.receipts, { outcome: 'success', providerStatus: 200 });
+    assert.equal(result.body.revision, Number(revision) + 1);
+    assert.equal(result.body.revision, (await current()).revision);
+    assert.equal(state.refreshCalls - before, 1);
+    assert.equal((await admin.query('SELECT count(*)::int AS n FROM app_private.etsy_credentials')).rows[0].n, 1);
+    state.handler = undefined;
+    await admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second'");
+    state.handler = (_request, response, body) => {
+      if (body.get('grant_type') !== 'refresh_token') return false;
+      response.destroy(); return true;
+    };
+    const beforeUnknown = calls.length, beforeRefresh = state.refreshCalls;
+    assert.notEqual((await api('/verify-read-access', 'owner', { expectedRevision: (await current()).revision })).status, 200);
+    const blocked = await api('/verify-read-access', 'owner', { expectedRevision: (await current()).revision });
+    assert.equal(blocked.status, 409);
+    assert.equal(state.refreshCalls - beforeRefresh, 1);
+    assert.deepEqual(calls.slice(beforeUnknown), ['/v3/public/oauth/token']);
+    assert.equal((await current()).state, 'refresh_unknown');
+    state.handler = undefined;
+    await disconnect();
+  });
 
   await t.test('runtime direct managed data access and foreign-workspace service admission are denied', async () => {
     const foreignService = new EtsyService(randomUUID(), config, db, new EtsyProvider(config));

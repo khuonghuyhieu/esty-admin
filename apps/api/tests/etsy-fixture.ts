@@ -70,7 +70,7 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
         assert.equal(createHash('sha256').update(body.get('code_verifier') ?? '').digest('base64url'), challenge);
       }
       return json({ access_token: '7.synthetic011', refresh_token: 'synthetic011-refresh',
-        token_type: 'Bearer', expires_in: 3600, scope: 'shops_r' });
+        token_type: 'Bearer', expires_in: 3600, scope: 'shops_r listings_r transactions_r' });
     }
     assert.equal(headers.get('authorization'), 'Bearer 7.synthetic011');
     if (url.pathname === '/v3/application/users/me') { provider.getMe++; return json({ user_id: 7, shop_id: 8 }); }
@@ -265,9 +265,11 @@ export async function etsyFixture(t: TestContext, etsyConfig: EtsyConfig) {
       } else if (request.url?.startsWith('/v3/application/shops?')) assert.equal(request.headers.authorization, undefined);
       else assert.match(request.headers.authorization ?? '', /^Bearer 7\./);
       if (state.handler && await state.handler(request, response, body)) return;
-      if (request.url === '/v3/public/oauth/token') response.end(JSON.stringify({ access_token: '7.synthetic', refresh_token: 'synthetic-refresh', token_type: 'Bearer', expires_in: 3600, scope: 'shops_r' }));
+      if (request.url === '/v3/public/oauth/token') response.end(JSON.stringify({ access_token: '7.synthetic', refresh_token: 'synthetic-refresh', token_type: 'Bearer', expires_in: 3600, scope: 'shops_r listings_r transactions_r' }));
       else if (request.url === '/v3/application/users/me') response.end('{"user_id":7,"shop_id":8}');
       else if (request.url === '/v3/application/shops/8') response.end('{"user_id":7,"shop_id":8,"shop_name":"Synthetic Shop","currency_code":"USD"}');
+      else if (request.url === '/v3/application/shops/8/listings?limit=1'
+        || request.url === '/v3/application/shops/8/receipts?limit=1') response.end('{"count":0,"results":[]}');
       else { response.statusCode = 404; response.end('{}'); }
     })().catch(() => { response.destroy(); });
   });

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { assertBrowserCredentialIsolation, browserTransition, clearBrowserSession, currentMe, enterPassword, fetchInterceptedRoute, fixtureControl, registerBrowserSession, sessionFixture, signIn } from "./app-session-fixture";
+import { assertBrowserCredentialIsolation, browserTransition, clearBrowserSession, currentMe, enterPassword, fetchInterceptedRoute, fixtureControl, registerBrowserSession, sessionFixture, signIn, readSettingsAudit } from "./app-session-fixture";
 
 declare global {
   interface Window {
@@ -38,6 +38,168 @@ test.afterEach(async ({ context, page }, info) => {
   if (!info.tags.includes("@csp-injection")) {
     expect(await page.evaluate(() => window.__sessionCspViolations)).toEqual([]);
   }
+});
+
+test("007 Owner creates both roles, preserves login and manages current access through the real stack", async ({ page, browser, baseURL }, info) => {
+  test.skip(sessionFixture().profile !== "007", "Requires the explicitly owned007 fixture");
+  test.setTimeout(120000);
+  const initialOwner = await currentMe(page);
+  const responses: string[] = [];
+  const password = "Synthetic-007-browser-password!";
+  await navigateFoundation(page, "Team");
+  const table = page.getByRole("table", { name: "Current team members", exact: true });
+  await expect(table.getByRole("rowheader", { name: initialOwner.profile.displayName, exact: true })).toBeVisible();
+  const created: { email: string; displayName: string; userId: string; role: "owner" | "member"; idempotencyKey: string }[] = [];
+  for (const role of ["owner", "member"] as const) {
+    const label = `web-${role}-${page.viewportSize()!.width}-${Date.now().toString().slice(-6)}`;
+    const address = await fixtureControl("team-address", { label });
+    const email = String(address.email), displayName = `Created ${role} ${page.viewportSize()!.width}`;
+    await page.getByRole("button", { name: "Create account", exact: true }).press("Enter");
+    const form = page.getByRole("form", { name: "Create account", exact: true });
+    await form.getByLabel("Login email", { exact: true }).fill(email);
+    await form.getByLabel("Initial password", { exact: true }).fill(password);
+    await form.getByLabel("Display name", { exact: true }).fill(`  ${displayName}  `);
+    await form.getByLabel("Role", { exact: true }).selectOption(role);
+    const result = page.waitForResponse(response => new URL(response.url()).pathname === "/api/app/team/accounts" && response.request().method() === "POST");
+    await form.getByRole("button", { name: "Create account and access", exact: true }).press("Enter");
+    const response = await result;
+    expect(response.status()).toBe(200);
+    const receipt = await response.json();
+    responses.push(JSON.stringify(receipt));
+    expect(receipt.outcome).toBe("complete");
+    expect(receipt.member.displayName).toBe(displayName);
+    await fixtureControl("team-register", { email });
+    created.push({ email, displayName, userId: receipt.member.userId, role, idempotencyKey: receipt.idempotencyKey });
+    await expect(form).toHaveCount(0);
+    await expect(table.getByRole("rowheader", { name: displayName, exact: true })).toBeVisible();
+    expect((await currentMe(page)).profile.userId).toBe(initialOwner.profile.userId);
+    const reconciled = page.waitForResponse(response => new URL(response.url()).pathname === "/api/app/team/accounts/reconcile" && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Check account status", exact: true }).click();
+    const reconciledBody = await (await reconciled).json();
+    expect(reconciledBody.outcome).toBe("complete");
+    responses.push(JSON.stringify(reconciledBody));
+    await expect(page.getByRole("status").filter({ hasText: displayName })).toBeVisible();
+    const replay = await page.evaluate(async ({ email, password, displayName, role, key }) => {
+      const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+      const response = await fetch("/api/app/team/accounts", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+        body: JSON.stringify({ email, password, displayName, role, idempotencyKey: key, generation: context.generation }) });
+      return { status: response.status, body: await response.json() };
+    }, { email, password, displayName, role, key: receipt.idempotencyKey });
+    expect(replay.status).toBe(200); expect(replay.body.member.userId).toBe(receipt.member.userId);
+    responses.push(JSON.stringify(replay.body));
+  }
+  await page.reload();
+  for (const account of created) await expect(table.getByRole("rowheader", { name: account.displayName, exact: true })).toBeVisible();
+  const targetContext = await browser.newContext({ baseURL, viewport: page.viewportSize(), colorScheme: "light" });
+  const targetPage = await targetContext.newPage();
+  try {
+    for (const account of created) {
+      await targetPage.goto("/login?returnTo=%2Fsettings%2Fteam");
+      await targetPage.getByLabel("Email", { exact: true }).fill(account.email);
+      await enterPassword(targetPage, password);
+      await targetPage.getByRole("button", { name: "Sign in", exact: true }).click();
+      await expect(targetPage).toHaveURL(/\/settings\/team$/);
+      await expect(targetPage.locator('header button[aria-haspopup="menu"]')).toContainText(account.displayName);
+      const me = await currentMe(targetPage);
+      expect(me.profile.displayName).toBe(account.displayName); expect(me.membership.role).toBe(account.role);
+      if (account.role === "member") {
+        await expect(targetPage.getByRole("button", { name: "Create account", exact: true })).toHaveCount(0);
+        await expect(targetPage.getByRole("button", { name: /Save role for/ })).toHaveCount(0);
+        const denial = await targetPage.evaluate(async ({ email, password }) => {
+          const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+          const response = await fetch("/api/app/team/accounts", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+            body: JSON.stringify({ email, password, displayName: "Denied", role: "owner", idempotencyKey: crypto.randomUUID(), generation: context.generation }) });
+          return { status: response.status, body: await response.json() };
+        }, { email: account.email, password });
+        expect(denial.status).toBe(403); expect(denial.body.code).toBe("forbidden");
+        responses.push(JSON.stringify(denial.body));
+        const row = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: account.displayName, exact: true }) });
+        await row.getByLabel(`Role for ${account.displayName}`, { exact: true }).selectOption("owner");
+        await row.getByRole("button", { name: `Save role for ${account.displayName}`, exact: true }).click();
+        await expect(row.getByRole("cell", { name: "Owner", exact: true })).toBeVisible();
+        await targetPage.reload();
+        await expect(targetPage.getByRole("button", { name: "Create account", exact: true })).toBeVisible();
+        expect((await currentMe(targetPage)).membership.role).toBe("owner");
+        await row.getByLabel(`Role for ${account.displayName}`, { exact: true }).selectOption("member");
+        await row.getByRole("button", { name: `Save role for ${account.displayName}`, exact: true }).click();
+        await expect(row.getByRole("cell", { name: "Member", exact: true })).toBeVisible();
+        await targetPage.reload();
+        await expect(targetPage.getByRole("button", { name: "Create account", exact: true })).toHaveCount(0);
+        expect((await currentMe(targetPage)).membership.role).toBe("member");
+      }
+      await navigateFoundation(targetPage, "Settings");
+      await expect(targetPage.getByLabel("Display name", { exact: true })).toHaveValue(account.displayName);
+      await expect(targetPage.getByLabel("Login email", { exact: true })).toHaveValue(account.email);
+      await expect(targetPage.getByLabel("Login email", { exact: true })).toHaveAttribute("readonly", "");
+      const editedName = `${account.displayName} self edited`;
+      await targetPage.getByLabel("Display name", { exact: true }).fill(editedName);
+      await targetPage.getByRole("button", { name: "Save profile", exact: true }).click();
+      await expect(targetPage.getByRole("form", { name: "Account settings" }).getByRole("status")).toHaveText("Saved and checked.");
+      const selfEdited = await currentMe(targetPage);
+      expect(selfEdited.profile.displayName).toBe(editedName);
+      expect(selfEdited.profile.revision).toBe(me.profile.revision + 1);
+      const completedReplay = await page.evaluate(async ({ account, password }) => {
+        const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+        const response = await fetch("/api/app/team/accounts", {
+          method: "POST", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+          body: JSON.stringify({ email: account.email, password, displayName: account.displayName, role: account.role,
+            idempotencyKey: account.idempotencyKey, generation: context.generation }),
+        });
+        return { status: response.status, body: await response.json() };
+      }, { account, password });
+      expect(completedReplay.status).toBe(200);
+      expect(completedReplay.body.outcome).toBe("complete");
+      expect(completedReplay.body.member.userId).toBe(account.userId);
+      expect(completedReplay.body.member.displayName).toBe(editedName);
+      responses.push(JSON.stringify(completedReplay.body));
+      await targetPage.reload();
+      await expect(targetPage.getByLabel("Display name", { exact: true })).toHaveValue(editedName);
+      await expect(targetPage.locator('header button[aria-haspopup="menu"]')).toContainText(editedName);
+      expect((await currentMe(targetPage)).profile).toEqual(selfEdited.profile);
+      account.displayName = editedName;
+      await clearBrowserSession(targetContext);
+    }
+    await signIn(targetPage, "member", "/settings/team");
+    expect((await currentMe(targetPage)).profile.userId).toBe(sessionFixture().identities.member.userId);
+  } finally { await clearBrowserSession(targetContext); await targetContext.close(); }
+  await page.reload();
+  for (const account of created) await expect(table.getByRole("rowheader", { name: account.displayName, exact: true })).toBeVisible();
+  const changed = created.find(account => account.role === "member")!;
+  const staleRow = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: changed.displayName, exact: true }) });
+  const externalChange = await page.evaluate(async userId => {
+    const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+    const roster = await (await fetch("/api/app/team", { cache: "no-store" })).json();
+    const revision = roster.items.find((member: { userId: string }) => member.userId === userId).revision;
+    return (await fetch(`/api/app/team/${userId}`, { method: "PATCH", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+      body: JSON.stringify({ role: "owner", revision, generation: context.generation }) })).status;
+  }, changed.userId);
+  expect(externalChange).toBe(200);
+  await staleRow.getByLabel(`Role for ${changed.displayName}`, { exact: true }).selectOption("owner");
+  const conflict = page.waitForResponse(response => new URL(response.url()).pathname === `/api/app/team/${changed.userId}` && response.request().method() === "PATCH");
+  await staleRow.getByRole("button", { name: `Save role for ${changed.displayName}`, exact: true }).click();
+  expect((await conflict).status()).toBe(409);
+  const conflictBody = await (await conflict).json();
+  expect(conflictBody.code).toBe("revision_conflict");
+  responses.push(JSON.stringify(conflictBody));
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await expect(staleRow.getByRole("cell", { name: "Owner", exact: true })).toBeVisible();
+  await staleRow.getByLabel(`Role for ${changed.displayName}`, { exact: true }).selectOption("member");
+  await staleRow.getByRole("button", { name: `Save role for ${changed.displayName}`, exact: true }).click();
+  await expect(staleRow.getByRole("cell", { name: "Member", exact: true })).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Search members by name", exact: true });
+  await search.fill(`  ${created[0]!.displayName.toUpperCase()}  `);
+  await expect(table.getByRole("rowheader")).toHaveText([created[0]!.displayName]);
+  await search.fill("");
+  await page.getByRole("button", { name: "Create account", exact: true }).press("Enter");
+  await expect(page.getByLabel("Initial password", { exact: true })).toHaveValue("");
+  await page.getByLabel("Login email", { exact: true }).focus();
+  await expect(page.getByLabel("Login email", { exact: true })).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("team-create-account.png"), fullPage: true });
+  responses.push(await page.evaluate(async () => (await fetch("/api/app/team", { cache: "no-store" })).text()));
+  expect(responses.every(body => !body.includes(password))).toBe(true);
+  await assertBrowserCredentialIsolation(page, responses);
+  expect(await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }).includes("Synthetic-007-browser-password!"))).toBe(false);
 });
 
 test("admitted application is complete, separate from public chrome, and nonindexable", async ({ page }) => {
@@ -143,7 +305,7 @@ test("cleanup sidebar exposes only useful routes and removes reference-only stor
   const navigation = page.getByRole("navigation", { name: "Application", exact: true }).filter({ visible: true });
   await expect(navigation.getByRole("button")).toHaveCount(0);
   await expect(navigation.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("href", "#main-content");
-  await expect(navigation.getByRole("link", { name: "Team 3", exact: true })).toHaveAttribute("href", "/settings/team");
+  await expect(navigation.getByRole("link", { name: "Team", exact: true })).toHaveAttribute("href", "/settings/team");
   await expect(navigation.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("href", "/settings");
   await expect(page.getByRole("heading", { name: "Canvas storage", exact: true })).toHaveCount(0);
   await expect(page.getByRole("progressbar")).toHaveCount(0);
@@ -238,7 +400,7 @@ test("200% text, reduced motion and long labels preserve usable controls", async
 async function navigateFoundation(page: Page, name: "Dashboard" | "Team" | "Settings") {
   if (page.viewportSize()!.width < 1024) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
   const navigation = page.getByRole("navigation", { name: "Application", exact: true }).filter({ visible: true });
-  await navigation.getByRole("link", { name: name === "Team" ? "Team 3" : name, exact: true }).click();
+  await navigation.getByRole("link", { name, exact: true }).click();
 }
 
 test("sign-in validates accessibly, reports generic invalid credentials and admits the actual owner", { tag: "@signed-out" }, async ({ page }) => {
@@ -286,73 +448,171 @@ test("sign-in validates accessibly, reports generic invalid credentials and admi
   expect((await currentMe(page)).profile.userId).toBe(account.userId);
 });
 
-test("foundation Team search and keyboard tabs show only illustrative accounts and permissions", async ({ page }) => {
-  await navigateFoundation(page, "Team");
-  await expect(page).toHaveURL(/\/settings\/team$/);
-  const users = page.getByRole("tab", { name: "Users", exact: true });
-  const roles = page.getByRole("tab", { name: "Roles", exact: true });
-  await expect(users).toHaveAttribute("aria-selected", "true");
-  const members = page.getByRole("table", { name: "Members", exact: true });
-  await expect(members.getByRole("rowheader")).toContainText(["Jordan Kim", "Alex Rivera", "Maya Chen"]);
-  await expect(members.getByRole("rowheader")).toHaveCount(3);
-  const search = page.getByRole("searchbox", { name: "Search members", exact: true });
-  await search.fill("  MAYA@WORKSPACE.TEST  ");
-  await expect(members.getByRole("rowheader")).toContainText(["Maya Chen"]);
-  await expect(members.getByRole("rowheader")).toHaveCount(1);
-  await search.fill("nobody");
-  await expect(members).toHaveCount(0);
-  await expect(page.getByRole("status")).toContainText("0 members");
-  await page.getByRole("button", { name: "Reset search", exact: true }).press("Enter");
-  await expect(search).toBeFocused();
-  await expect(members.getByRole("rowheader")).toContainText(["Jordan Kim", "Alex Rivera", "Maya Chen"]);
-  await expect(members.getByRole("rowheader")).toHaveCount(3);
-  await users.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(roles).toBeFocused();
-  await expect(roles).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("table", { name: "Illustrative permissions", exact: true })).toBeVisible();
-  await expect(page.getByRole("tabpanel").locator("input")).toHaveCount(0);
-  await page.keyboard.press("Home");
-  await expect(users).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
-  await expect(roles).toBeFocused();
-  await page.keyboard.press("End");
-  await expect(roles).toBeFocused();
-  await users.click();
+
+async function patchSettings(page: Page, target: "me" | "workspace", fields: Record<string, unknown>) {
+  return page.evaluate(async ({ target, fields }) => {
+    const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+    const response = await fetch(`/api/app/${target}`, { method: "PATCH", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+      body: JSON.stringify({ ...fields, generation: context.generation }) });
+    return { status: response.status, body: await response.json() };
+  }, { target, fields });
+}
+
+for (const identity of ["owner", "member"] as const) {
+  test(`settings ${identity} saves own display name with read-only Login email and reload`, async ({ page }) => {
+    if (identity === "member") { await clearBrowserSession(page.context()); await signIn(page, "member"); }
+    const before = await currentMe(page);
+    await navigateFoundation(page, "Settings");
+    const account = page.getByRole("form", { name: "Account settings", exact: true });
+    const name = `${identity} saved ${before.profile.revision}`;
+    await expect(page.getByLabel("Login email", { exact: true })).toHaveValue(before.email);
+    await expect(page.getByLabel("Login email", { exact: true })).toHaveAttribute("readonly", "");
+    await page.getByLabel("Display name", { exact: true }).fill(`  ${name}  `);
+    await account.getByRole("button", { name: "Save profile", exact: true }).click();
+    await expect(account.getByRole("status")).toHaveText("Saved and checked.");
+    const saved = await currentMe(page);
+    expect(saved.profile).toEqual({ ...before.profile, displayName: name, revision: before.profile.revision + 1 });
+    expect(saved.email).toBe(before.email);
+    await expect(page.locator('header button[aria-haspopup="menu"]')).toContainText(name);
+    await page.reload();
+    await expect(page.getByLabel("Display name", { exact: true })).toHaveValue(name);
+    await expect(page.getByLabel("Login email", { exact: true })).toHaveValue(before.email);
+    await expect(page.getByLabel("Profile initials", { exact: true })).toHaveText(identity === "owner" ? "OS" : "MS");
+    await assertBrowserCredentialIsolation(page);
+    if (identity === "member") {
+      await expect(page.getByLabel("Workspace name", { exact: true })).toHaveAttribute("readonly", "");
+      await expect(page.getByRole("button", { name: "Save workspace", exact: true })).toHaveCount(0);
+      const denied = await patchSettings(page, "workspace", { displayName: "Forbidden", revision: saved.workspace.revision });
+      expect(denied.status).toBe(403);
+      expect((await currentMe(page)).workspace).toEqual(saved.workspace);
+    } else {
+      const audit = await readSettingsAudit(page.context());
+      expect(audit.items).toContainEqual(expect.objectContaining({ action: "profile.update", actorUserId: before.profile.userId, targetId: before.profile.userId, afterRevision: saved.profile.revision }));
+      expect(JSON.stringify(audit)).not.toContain(name);
+    }
+  });
+}
+
+test("settings Owner workspace save is visible to another admitted browser", async ({ page, browser }) => {
+  await navigateFoundation(page, "Settings");
+  const before = await currentMe(page), name = `Workspace ${before.workspace.revision}`;
+  await page.getByLabel("Workspace name", { exact: true }).fill(name);
+  const workspace = page.getByRole("form", { name: "Workspace settings", exact: true });
+  await workspace.getByRole("button", { name: "Save workspace", exact: true }).click();
+  await expect(workspace.getByRole("status")).toHaveText("Saved and checked.");
+  const other = await browser.newContext({ baseURL: sessionFixture().webEnv.APP_ORIGIN });
+  try {
+    const member = await other.newPage(); await signIn(member, "member", "/settings");
+    await expect(member.getByLabel("Workspace name", { exact: true })).toHaveValue(name);
+    await member.reload();
+    await expect(member.getByLabel("Workspace name", { exact: true })).toHaveValue(name);
+    const audit = await readSettingsAudit(page.context());
+    expect(audit.items).toContainEqual(expect.objectContaining({ action: "workspace.update", targetId: before.workspace.id, afterRevision: before.workspace.revision + 1 }));
+    expect(JSON.stringify(audit)).not.toContain(name);
+  } finally { await clearBrowserSession(other); await other.close(); }
 });
 
-test("foundation settings are transient and navigation preserves the dashboard", async ({ page }) => {
-  await page.evaluate(() => { document.documentElement.dataset.navigationDocument = "application"; });
+test("settings stale workspace draft requires explicit reapply and preserves profile success", async ({ page }) => {
   await navigateFoundation(page, "Settings");
-  await expect(page).toHaveURL(/\/settings$/);
-  expect(await page.locator("html").getAttribute("data-navigation-document")).toBe("application");
-  const displayName = page.getByRole("textbox", { name: "Display name", exact: true });
-  const email = page.getByRole("textbox", { name: "Email", exact: true });
-  const workspaceName = page.getByRole("textbox", { name: "Workspace name", exact: true });
-  await expect(displayName).toHaveValue("Jordan Kim");
-  await expect(email).toHaveValue("jordan@workspace.test");
-  await expect(workspaceName).toHaveValue("Sample Workspace");
-  await displayName.fill("Temporary sample name");
-  await email.fill("temporary@workspace.test");
-  await workspaceName.fill("Temporary sample workspace");
-  await expect(page.getByRole("status")).toContainText(/unsaved/i);
-  await page.getByRole("button", { name: "Save changes", exact: true }).click();
-  await expect(displayName).toHaveValue("Temporary sample name");
-  await expect(email).toHaveValue("temporary@workspace.test");
-  await expect(workspaceName).toHaveValue("Temporary sample workspace");
-  await expect(page.getByRole("status")).toContainText(/unsaved/i);
+  const before = await currentMe(page);
+  const account = page.getByRole("form", { name: "Account settings", exact: true });
+  const workspace = page.getByRole("form", { name: "Workspace settings", exact: true });
+  await page.getByLabel("Workspace name", { exact: true }).fill("My workspace draft");
+  await page.getByLabel("Display name", { exact: true }).fill(`Independent ${before.profile.revision}`);
+  await account.getByRole("button", { name: "Save profile", exact: true }).click();
+  await expect(account.getByRole("status")).toHaveText("Saved and checked.");
+  expect((await patchSettings(page, "workspace", { displayName: "Other tab workspace", revision: before.workspace.revision })).status).toBe(200);
+  await workspace.getByRole("button", { name: "Save workspace", exact: true }).click();
+  await expect(workspace.getByRole("alert")).toContainText("Review the latest");
+  await expect(workspace).toContainText("Other tab workspace");
+  await expect(page.getByLabel("Workspace name", { exact: true })).toHaveValue("My workspace draft");
+  await expect(account.getByRole("status")).toHaveText("Saved and checked.");
+  expect((await currentMe(page)).workspace.displayName).toBe("Other tab workspace");
+  await workspace.getByRole("button", { name: "Use latest revision with my draft", exact: true }).click();
+  expect((await currentMe(page)).workspace.displayName).toBe("Other tab workspace");
+  await workspace.getByRole("button", { name: "Save workspace", exact: true }).click();
+  await expect(workspace.getByRole("status")).toHaveText("Saved and checked.");
   await page.reload();
-  await expect(displayName).toHaveValue("Jordan Kim");
-  await expect(email).toHaveValue("jordan@workspace.test");
-  await expect(workspaceName).toHaveValue("Sample Workspace");
-  await expect(page.getByRole("status")).toBeEmpty();
-  await page.evaluate(() => { document.documentElement.dataset.navigationDocument = "settings"; });
-  await navigateFoundation(page, "Team");
-  await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible();
-  await navigateFoundation(page, "Dashboard");
-  await expect(page).toHaveURL(/\/application$/);
-  expect(await page.locator("html").getAttribute("data-navigation-document")).toBe("settings");
-  await expect(page.getByRole("table", { name: "Whiteboard projects", exact: true }).locator("tbody th")).toHaveText(initialTitles);
+  await expect(page.getByLabel("Workspace name", { exact: true })).toHaveValue("My workspace draft");
+});
+
+test("settings invalid and foreign writes have no persisted effect or success audit", async ({ page }) => {
+  await navigateFoundation(page, "Settings");
+  const before = await currentMe(page), audit = await readSettingsAudit(page.context());
+  for (const fields of [{ displayName: "", revision: before.profile.revision }, { displayName: "X", revision: before.profile.revision, userId: sessionFixture().identities.member.userId },
+    { displayName: "X", revision: before.profile.revision, email: "foreign@example.test" }, { displayName: "X", revision: before.profile.revision, phoneNumber: "+15555555555" }]) {
+    expect((await patchSettings(page, "me", fields)).status).toBe(400);
+  }
+  expect((await currentMe(page)).profile).toEqual(before.profile);
+  expect(await readSettingsAudit(page.context())).toEqual(audit);
+  await page.getByLabel("Display name", { exact: true }).fill(" ");
+  await page.getByRole("button", { name: "Save profile", exact: true }).click();
+  await expect(page.getByRole("form", { name: "Account settings" }).getByRole("alert")).toContainText("1–100");
+});
+
+test("settings current Owner demotion denies direct save and removes editing controls", async ({ page }) => {
+  await fixtureControl("set-member", { target: "member", role: "owner" });
+  await clearBrowserSession(page.context());
+  await signIn(page, "member", "/settings");
+  const before = await currentMe(page);
+  await page.getByLabel("Workspace name", { exact: true }).fill("No longer allowed");
+  await fixtureControl("set-member", { target: "member", role: "member" });
+  try {
+    expect((await patchSettings(page, "workspace", { displayName: "Denied", revision: before.workspace.revision })).status).toBe(403);
+    await page.getByRole("button", { name: "Save workspace", exact: true }).click();
+    await expect(page.getByLabel("Workspace name", { exact: true })).toHaveAttribute("readonly", "");
+    await expect(page.getByRole("button", { name: "Save workspace", exact: true })).toHaveCount(0);
+    expect((await currentMe(page)).workspace).toEqual(before.workspace);
+  } finally { await fixtureControl("set-member", { target: "member", role: "member" }); }
+});
+
+test("settings synthetic dropped acknowledgement checks committed value without replaying mutation", async ({ page }) => {
+  await navigateFoundation(page, "Settings");
+  const before = await currentMe(page);
+  let writes = 0;
+  await page.route("**/api/app/me", async route => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    writes++; await fetchInterceptedRoute(route);
+    await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "upstream_unavailable", requestId: "11111111-1111-4111-8111-111111111111" }) });
+  });
+  const name = `Unconfirmed ${before.profile.revision}`;
+  await page.getByLabel("Display name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Save profile", exact: true }).click();
+  const account = page.getByRole("form", { name: "Account settings", exact: true });
+  await expect(account.getByRole("alert")).toContainText("unconfirmed");
+  await expect(account).toContainText(`Latest saved value: ${name}`);
+  expect(writes).toBe(1);
+  expect((await currentMe(page)).profile.revision).toBe(before.profile.revision + 1);
+  await account.getByRole("button", { name: "Discard draft", exact: true }).click();
+  await expect(page.getByLabel("Display name", { exact: true })).toHaveValue(name);
+  expect(writes).toBe(1);
+  await page.unroute("**/api/app/me");
+});
+
+test("settings confirmed save survives synthetic current-context outage without exposing stale identity", async ({ page }) => {
+  await navigateFoundation(page, "Settings");
+  const before = await currentMe(page), name = `Saved before outage ${before.profile.revision}`;
+  let committed = false, writes = 0;
+  await page.route("**/api/app/me", async route => {
+    if (route.request().method() === "PATCH") {
+      writes++;
+      const response = await fetchInterceptedRoute(route);
+      committed = true;
+      return route.fulfill({ response });
+    }
+    if (!committed) return route.continue();
+    return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "dependency_unavailable", requestId: "11111111-1111-4111-8111-111111111111" }) });
+  });
+  await page.getByLabel("Display name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Save profile", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Your profile change was saved");
+  await expect(page.getByLabel("Display name", { exact: true })).toHaveCount(0);
+  await expect(page.locator('header button[aria-haspopup="menu"]')).not.toBeVisible();
+  expect(writes).toBe(1);
+  await page.unroute("**/api/app/me");
+  await page.getByRole("button", { name: "Check session", exact: true }).click();
+  await expect(page.getByLabel("Display name", { exact: true })).toHaveValue(name);
+  expect((await currentMe(page)).profile.revision).toBe(before.profile.revision + 1);
 });
 
 test("current profile menu is keyboard operable and local logout revokes only this actual browser session", async ({ page, context }) => {
@@ -385,7 +645,7 @@ test("current profile menu is keyboard operable and local logout revokes only th
   await expect(page).toHaveURL(/\/login\?returnTo=%2Fapplication$/);
 });
 
-test("foundation direct routes retain noindex, readable reflow and keyboard focus", async ({ page }) => {
+test("foundation direct routes retain noindex, readable reflow and keyboard focus", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const route of ["/settings/team", "/settings"]) {
     const response = await page.goto(route);
@@ -396,6 +656,7 @@ test("foundation direct routes retain noindex, readable reflow and keyboard focu
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
     await expect(page.getByRole("main")).toHaveCount(1);
     await expect(page.locator('header button[aria-haspopup="menu"]')).toBeVisible();
+    if (route === "/settings") await page.screenshot({ path: info.outputPath("settings.png"), fullPage: true });
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
     await page.keyboard.press("Enter");
@@ -406,10 +667,6 @@ test("foundation direct routes retain noindex, readable reflow and keyboard focu
       await field.focus();
       await expect(field).toBeInViewport();
       expect(await field.evaluate(element => parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(3);
-    }
-    if (route === "/settings/team") {
-      await page.getByRole("tab", { name: "Roles", exact: true }).click();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     }
     const moving = await page.locator("body *").evaluateAll(elements => elements.some(element => {
       const style = getComputedStyle(element);
@@ -451,7 +708,7 @@ async function activateInert(page: Page, control: Locator) {
   }
 }
 
-test("sample project, Team and Settings controls remain local and do not create business writes or persistence effects", async ({ page, baseURL }) => {
+test("sample project controls remain local and do not create business writes or persistence effects", async ({ page, baseURL }) => {
   test.setTimeout(60_000);
   const effects: string[] = [];
   page.on("download", () => effects.push("download"));
@@ -495,19 +752,6 @@ test("sample project, Team and Settings controls remain local and do not create 
   for (const action of await rowActions.all()) await activateInert(page, action);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("table", { name: "Whiteboard projects", exact: true }).locator("tbody th")).toHaveText(initialTitles);
-  await navigateFoundation(page, "Team");
-  const memberActions = page.getByRole("tabpanel").getByRole("button");
-  await expect(memberActions).toHaveCount(8);
-  for (const action of await memberActions.all()) await activateInert(page, action);
-  await expect(page.getByRole("table", { name: "Members", exact: true }).getByRole("rowheader")).toContainText(["Jordan Kim", "Alex Rivera", "Maya Chen"]);
-  await page.getByRole("tab", { name: "Roles", exact: true }).click();
-  for (const name of ["Edit permissions", "Save role"]) await activateInert(page, page.getByRole("button", { name, exact: true }));
-  await navigateFoundation(page, "Settings");
-  await page.getByRole("textbox", { name: "Display name", exact: true }).fill("Unsaved sample");
-  await page.getByRole("textbox", { name: "Email", exact: true }).fill("unsaved@workspace.test");
-  await page.getByRole("textbox", { name: "Workspace name", exact: true }).fill("Unsaved workspace");
-  await activateInert(page, page.getByRole("button", { name: "Save changes", exact: true }));
-  await expect(page.getByRole("status")).toContainText(/unsaved/i);
   expect(effects).toEqual([]);
   expect(await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }))).toEqual({ local: 0, session: 0 });
 });
@@ -1095,7 +1339,7 @@ test("persistent protected navigation keeps chrome and controller through delaye
     await navigateFoundation(page, name);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-    await expect(page.locator("aside").getByRole("link", { name: name === "Team" ? "Team 3" : name, exact: true, includeHidden: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("aside").getByRole("link", { name, exact: true, includeHidden: true })).toHaveAttribute("aria-current", "page");
     if (page.viewportSize()!.width < 1024) {
       await expect(page.getByRole("dialog", { name: "Application navigation" })).not.toBeVisible();
       await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeFocused();
@@ -1301,12 +1545,12 @@ test("navigation indicator waits150ms and a fast completed transition cancels it
   await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
 });
 
-test("fresh sample menus and tab returns avoid reads while stale focus and menus share background verification", { tag: "@display-freshness" }, async ({ page }, info) => {
+test("fresh menus and tab returns avoid admission reads while stale focus and menus share background verification", { tag: "@display-freshness" }, async ({ page }, info) => {
   const identity = (await page.locator('header button[aria-haspopup="menu"]').getAttribute("aria-label"))!;
   const requests: string[] = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith("/api/")) requests.push(path);
+    if (path.startsWith("/api/auth/") || path === "/api/app/me") requests.push(path);
   });
   const starts = await page.evaluate(() => {
     window.__navigationEvidence = { header: document.querySelector("header"), sidebar: document.querySelector("aside"), checking: 0 };

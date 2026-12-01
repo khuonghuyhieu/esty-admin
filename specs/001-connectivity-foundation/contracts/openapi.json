@@ -167,6 +167,23 @@
         }
       }
     },
+    "/v1/app/integrations/etsy/verify-read-access": {
+      "post": {
+        "operationId": "verifyEtsyReadAccess",
+        "description": "Explicit current Owner verification using the active encrypted three-scope grant and fenced refresh. Fixed bound-shop listing and receipt GETs, limit=1. No provider payload is returned or retained. HTTP 200 carries independent outcomes, not aggregate success; a listing 429 leaves receipts not_attempted. No UI, polling or alternate shop input.",
+        "security": [{"PreviewAccess": [], "AppAccessToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["expectedRevision"], "properties": {"expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646}}}}}},
+        "responses": {
+          "200": {"description": "Sanitized independent provider outcomes for the still-current credential; empty data is successful access", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyReadVerification"}}}},
+          "400": {"$ref": "#/components/responses/AppBadRequest"},
+          "401": {"$ref": "#/components/responses/AppUnauthorized"},
+          "403": {"$ref": "#/components/responses/AppForbidden"},
+          "409": {"$ref": "#/components/responses/AppConflict"},
+          "429": {"description": "Existing app cooldown; no read submitted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AppError"}}}},
+          "503": {"$ref": "#/components/responses/AppUnavailable"}
+        }
+      }
+    },
     "/integrations/etsy/invite/start": {
       "post": {
         "operationId": "startEtsyConsent",
@@ -439,6 +456,39 @@
             }
           }
         ]
+      }
+    },
+    "/v1/app/team/accounts": {
+      "post": {
+        "operationId": "createAppAccount",
+        "description": "Active Owner only. Reserves a durable attempt before a single Auth create. Replays cannot change credentials or overwrite a later profile edit.",
+        "security": [{ "PreviewAccess": [], "AppAccessToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppAccountCreate" } } } },
+        "responses": {
+          "200": { "description": "Complete, incomplete or unknown provisioning; only complete confirms membership.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppAccountResult" } } } },
+          "400": { "$ref": "#/components/responses/AppBadRequest" },
+          "401": { "$ref": "#/components/responses/AppUnauthorized" },
+          "403": { "$ref": "#/components/responses/AppForbidden" },
+          "409": { "$ref": "#/components/responses/AppConflict" },
+          "503": { "$ref": "#/components/responses/AppUnavailable" }
+        }
+      }
+    },
+    "/v1/app/team/accounts/reconcile": {
+      "post": {
+        "operationId": "reconcileAppAccount",
+        "description": "Initiating active Owner only. Password-free completion of a durably confirmed Auth binding. Unknown effects remain fenced for separately authorized operator verification.",
+        "security": [{ "PreviewAccess": [], "AppAccessToken": [] }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppAccountReconcile" } } } },
+        "responses": {
+          "200": { "description": "Current provisioning receipt; completed attempts read the current member without changing it.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppAccountResult" } } } },
+          "400": { "$ref": "#/components/responses/AppBadRequest" },
+          "401": { "$ref": "#/components/responses/AppUnauthorized" },
+          "403": { "$ref": "#/components/responses/AppForbidden" },
+          "404": { "$ref": "#/components/responses/AppNotFound" },
+          "409": { "$ref": "#/components/responses/AppConflict" },
+          "503": { "$ref": "#/components/responses/AppUnavailable" }
+        }
       }
     },
     "/v1/app/team/{memberId}": {
@@ -1133,6 +1183,26 @@
           "observedAt": {"type": "string", "format": "date-time"}
         }
       },
+      "EtsyReadVerification": {
+        "type": "object", "additionalProperties": false,
+        "required": ["connectionId", "shopId", "revision", "observedAt", "listings", "receipts"],
+        "properties": {
+          "connectionId": {"type": "string", "format": "uuid"},
+          "shopId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+          "revision": {"type": "integer", "minimum": 1},
+          "observedAt": {"type": "string", "format": "date-time"},
+          "listings": {"$ref": "#/components/schemas/EtsyReadCheck"},
+          "receipts": {"$ref": "#/components/schemas/EtsyReadCheck"}
+        }
+      },
+      "EtsyReadCheck": {
+        "type": "object", "additionalProperties": false, "required": ["outcome", "providerStatus"],
+        "properties": {
+          "outcome": {"type": "string", "enum": ["success", "provider_denied", "rate_limited", "unconfirmed", "not_attempted"]},
+          "providerStatus": {"type": ["integer", "null"], "minimum": 100, "maximum": 599, "description": "Confirmed HTTP response status, including incomplete or malformed bodies; null means no response status was received or no call was attempted."},
+          "retryAfterSeconds": {"type": "integer", "minimum": 1, "maximum": 86400}
+        }
+      },
       "AppError": {
         "type": "object",
         "additionalProperties": false,
@@ -1151,6 +1221,7 @@
               "revision_conflict",
               "last_owner",
               "invitation_conflict",
+              "account_conflict",
               "delivery_unavailable",
               "dependency_unavailable",
               "bootstrap_conflict",
@@ -1306,6 +1377,7 @@
                 "team.invite.manage",
                 "team.role.assign",
                 "team.membership.manage",
+                "team.account.create",
                 "workspace.read",
                 "workspace.update",
                 "audit.read",
@@ -1412,6 +1484,42 @@
             "$ref": "#/components/schemas/AppMember"
           }
         }
+      },
+      "AppAccountCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["email", "password", "displayName", "role", "idempotencyKey"],
+        "properties": {
+          "email": { "type": "string", "format": "email", "maxLength": 254 },
+          "password": { "type": "string", "minLength": 1, "maxLength": 4096, "writeOnly": true, "description": "Transient initial password; never normalized, returned or persisted by the application. Auth enforces password policy." },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Trim surrounding whitespace, require 1–100 Unicode code points, reject controls and malformed Unicode before Auth. Replays bind the validated initial value and never overwrite the current profile." },
+          "role": { "type": "string", "enum": ["owner", "member"] },
+          "idempotencyKey": { "type": "string", "format": "uuid" }
+        }
+      },
+      "AppAccountReconcile": {
+        "type": "object", "additionalProperties": false, "required": ["idempotencyKey"],
+        "properties": { "idempotencyKey": { "type": "string", "format": "uuid" } }
+      },
+      "AppAccountResult": {
+        "oneOf": [
+          {
+            "type": "object", "additionalProperties": false, "required": ["idempotencyKey", "outcome", "member"],
+            "properties": {
+              "idempotencyKey": { "type": "string", "format": "uuid" },
+              "outcome": { "type": "string", "const": "complete" },
+              "member": { "$ref": "#/components/schemas/AppMember" }
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false, "required": ["idempotencyKey", "outcome", "member"],
+            "properties": {
+              "idempotencyKey": { "type": "string", "format": "uuid" },
+              "outcome": { "type": "string", "enum": ["incomplete", "unknown"] },
+              "member": { "type": "null" }
+            }
+          }
+        ]
       },
       "AppInvitation": {
         "type": "object",
@@ -1580,6 +1688,7 @@
               "profile.update",
               "workspace.update",
               "membership.update",
+              "account.create",
               "invitation.create",
               "invitation.revoke",
               "invitation.accept",
