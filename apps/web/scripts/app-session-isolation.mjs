@@ -23,6 +23,17 @@ export function sessionRunProfile(profile = process.env.APP_SESSION_E2E_PROFILE 
   }
   if (profile === "006") return { profile, purpose: "006-login-session", webOrigin: "http://127.0.0.1:55444", apiOrigin: "http://127.0.0.1:55443", authUrl: "http://127.0.0.1:55441", webPort: 55444 };
   if (profile === "activation001") return { profile, purpose: "001-production-activation", webOrigin: "http://127.0.0.1:55544", apiOrigin: "http://127.0.0.1:55543", authUrl: "http://127.0.0.1:55541", webPort: 55544 };
+  if (profile === "008") {
+    if (!noncePattern.test(process.env.APP_SESSION_E2E_RUN_ID ?? "")) throw new Error("Explicit008 run nonce required");
+    const reserved = new Set([3000, 3100, 4317, 54322, 55432, 55433, 55440, 55441, 55442, 55443, 55444, 55540, 55541, 55542, 55543, 55544, 55644]);
+    const ports = ["F005_WEB_PORT", "F005_API_PORT", "F005_AUTH_PORT"].map(key => {
+      const value = process.env[key];
+      if (!/^[1-9]\d{3,4}$/.test(value ?? "") || Number(value) <= 1024 || Number(value) > 65535 || reserved.has(Number(value))) throw new Error("Distinct non-reserved008 loopback ports required");
+      reserved.add(Number(value));
+      return Number(value);
+    });
+    return { profile, purpose: "008-account-workspace-settings", webOrigin: `http://127.0.0.1:${ports[0]}`, apiOrigin: `http://127.0.0.1:${ports[1]}`, authUrl: `http://127.0.0.1:${ports[2]}`, webPort: ports[0] };
+  }
   throw new Error("Unknown isolated session test profile");
 }
 

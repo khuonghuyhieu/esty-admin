@@ -1,6 +1,7 @@
 import { isAppError, isAppMe, type AppMe } from "./model.ts";
 import { SessionFailure, type SessionErrorCode } from "./errors.ts";
 import type { ReturnPath } from "./config.ts";
+import { isSettingsResult, type NamePatch, type ProfileResult, type SettingsTarget, type WorkspaceResult } from "./settings-model.ts";
 
 export type SessionPhase = "checking" | "ready" | "signed-out" | "forbidden" | "unavailable" | "unsupported" | "changed" | "signout-unconfirmed";
 export interface SessionView {
@@ -12,6 +13,7 @@ export interface SessionView {
   routePending?: boolean;
   routePath?: ReturnPath;
   revalidating?: boolean;
+  savedSetting?: SettingsTarget;
 }
 export interface InitialSession { restore: boolean }
 export interface RouteAdmission {
@@ -40,6 +42,7 @@ export class SessionController {
   private binding: DisplayBinding | null = null;
   private suspendedBinding: DisplayBinding | null = null;
   private verifiedAt: number | null = null;
+  private savedSetting: { epoch: number; target: SettingsTarget } | null = null;
 
   constructor(initial: InitialSession, notify: (view: SessionView) => void) {
     this.restorable = initial.restore;
@@ -72,6 +75,7 @@ export class SessionController {
     this.binding = null;
     this.suspendedBinding = null;
     this.verifiedAt = null;
+    this.savedSetting = null;
     this.view = { phase: "checking", me: null, generation: null, error: null };
     this.lifecycle?.abort();
     this.lifecycle = null;
@@ -123,6 +127,7 @@ export class SessionController {
     this.routeEpoch++;
     this.routeWork = null;
     this.readWork = null;
+    this.savedSetting = null;
     this.show(phase);
   }
 
@@ -190,9 +195,9 @@ export class SessionController {
     this.channel?.postMessage({ type: "changed", ...(generation ? { generation } : {}) });
   }
 
-  private async request(path: string, signal: AbortSignal, context?: Context, body?: Record<string, unknown>): Promise<unknown> {
+  private async request(path: string, signal: AbortSignal, context?: Context, body?: Record<string, unknown>, method?: "PATCH"): Promise<unknown> {
     const response = await fetch(path, {
-      method: context ? "POST" : "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+      method: method ?? (context ? "POST" : "GET"), credentials: "same-origin", cache: "no-store", redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
       headers: context ? { "content-type": "application/json", "x-csrf-token": context.csrf } : { accept: "application/json" },
       ...(context ? { body: JSON.stringify({ ...body, generation: context.generation }) } : {}),
@@ -233,6 +238,40 @@ export class SessionController {
       else if (failure.status === 403 && failure.code === "forbidden") { this.restorable = true; this.show("forbidden", failure.code); }
       else this.show("unavailable", failure.code);
     }
+  }
+
+  async saveSettings(target: SettingsTarget, input: NamePatch): Promise<ProfileResult | WorkspaceResult> {
+    const binding = this.binding;
+    if (!binding || this.view.phase !== "ready" || this.requiresExplicitCheck) throw new SessionFailure(409, "session_changed");
+    let result: ProfileResult | WorkspaceResult | undefined;
+    let failure: unknown;
+    await this.locked(async (signal, epoch) => {
+      try {
+        const context = await this.context(signal);
+        if (epoch !== this.epoch || context.generation !== binding.generation || this.requiresExplicitCheck) throw new SessionFailure(409, "session_changed");
+        const value = await this.request(target === "profile" ? "/api/app/me" : "/api/app/workspace", signal, context, input, "PATCH");
+        if (epoch !== this.epoch || this.requiresExplicitCheck) throw new SessionFailure(409, "session_changed");
+        if (!isSettingsResult(value, target)
+          || ("profile" in value ? value.profile.userId !== binding.userId : value.workspace.id !== binding.workspaceId)) throw new SessionFailure(503, "upstream_unavailable");
+        result = value;
+      } catch (error) { failure = error; }
+    }, () => this.binding === binding && this.view.phase === "ready", AbortSignal.timeout(9000));
+    if (failure) throw failure;
+    if (!result || binding.epoch !== this.epoch) throw new SessionFailure(409, "session_changed");
+    this.savedSetting = { epoch: this.epoch, target };
+    return result;
+  }
+
+  async refreshSettings(): Promise<AppMe | null> {
+    const saved = this.savedSetting;
+    this.savedSetting = null;
+    const admitted = await this.revalidate();
+    if (!admitted && saved?.epoch === this.epoch && this.view.phase === "unavailable") {
+      // Keep only the confirmed outcome, never old profile values or capabilities.
+      this.view = { ...this.view, savedSetting: saved.target };
+      this.notify(this.view);
+    }
+    return admitted ? this.view.me : null;
   }
 
   revalidate(allowRefresh = this.restorable, explicit = false, admission?: RouteAdmission): Promise<boolean> {

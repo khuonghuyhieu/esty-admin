@@ -193,13 +193,14 @@ const appMe = {
 const appRequestId = "33333333-3333-4333-8333-333333333333";
 const tokenResult = { access_token: "synthetic-access", refresh_token: "synthetic-refresh", expires_in: 300, token_type: "bearer" };
 function authRequest(operation: SessionOperation, context: AuthContext, options: { cookie?: string; body?: Record<string, unknown>; headers?: Record<string, string> } = {}): Request {
-  const method = operation === "context" || operation === "me" ? "GET" : "POST";
-  return new NextRequest(`${config.origin}/api/${operation === "me" ? "app/me" : `auth/${operation}`}`, {
+  const method = operation === "profile-update" || operation === "workspace-update" ? "PATCH" : operation === "context" || operation === "me" || operation === "workspace" ? "GET" : "POST";
+  const path = operation === "profile-update" || operation === "me" ? "app/me" : operation === "workspace" || operation === "workspace-update" ? "app/workspace" : `auth/${operation}`;
+  return new NextRequest(`${config.origin}/api/${path}`, {
     method, headers: {
       host: "127.0.0.1:55444", origin: config.origin, "sec-fetch-site": "same-origin", "content-type": "application/json",
       "x-csrf-token": context.csrf, cookie: options.cookie ?? `${config.names.context}=${sealCookie(config, "context", context)}`, ...options.headers,
     },
-    ...(method === "POST" ? { body: JSON.stringify({ generation: context.generation, ...options.body }) } : {}),
+    ...(method !== "GET" ? { body: JSON.stringify({ generation: context.generation, ...options.body }) } : {}),
   });
 }
 const noUpstream: Fetcher = async () => { assert.fail("Rejected/local operation must not reach an upstream"); };
@@ -412,7 +413,7 @@ test("request disconnect cancels the in-flight Auth grant before current admissi
   assert.deepEqual(response.headers.getSetCookie(), []);
 });
 
-function clientSessionHarness(t: TestContext, refresh: () => Promise<Response>, beforeDelivery?: (operation: SessionOperation) => Promise<void>, me = () => Promise.resolve(Response.json({ code: "unauthenticated", requestId: appRequestId }, { status: 401 }))) {
+function clientSessionHarness(t: TestContext, refresh: () => Promise<Response>, beforeDelivery?: (operation: SessionOperation) => Promise<void>, me = () => Promise.resolve(Response.json({ code: "unauthenticated", requestId: appRequestId }, { status: 401 })), patch?: () => Promise<Response>) {
   let monotonic = 0;
   t.mock.method(performance, "now", () => monotonic);
   const cookies = new Map<string, string>();
@@ -432,11 +433,11 @@ function clientSessionHarness(t: TestContext, refresh: () => Promise<Response>, 
     return context;
   }
   replaceSession();
-  const provider: Fetcher = async input => String(input).startsWith(config.authUrl)
+  const provider: Fetcher = async (input, init) => String(input).startsWith(config.authUrl)
     ? refresh()
-    : me();
+    : init?.method === "PATCH" && patch ? patch() : me();
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const operation = operations[String(input)];
+    const operation = init?.method === "PATCH" ? (String(input) === "/api/app/me" ? "profile-update" : "workspace-update") : operations[String(input)];
     assert.ok(operation, "Only the fixed session operations are allowed");
     assert.equal((await navigator.locks.query()).held?.length, 1, "Every session request remains under the native Web Lock");
     requests.push(operation);
@@ -956,4 +957,80 @@ test("canonical Etsy errors retain bounded retry advice through429 BFF without f
   assert.equal(response.headers.get("retry-after"), "30");
   assert.deepEqual(await response.json(), { code: "upstream_rate_limited", requestId: appRequestId, retryAfterSeconds: 30 });
   assert.deepEqual(response.headers.getSetCookie(), []);
+});
+
+test("settings reject email, foreign subjects, invalid names/revisions and missing CSRF before upstream", async () => {
+  const context = newContext();
+  const cookie = `${config.names.context}=${sealCookie(config, "context", context)}; ${sealedSession(context)}`;
+  for (const operation of ["profile-update", "workspace-update"] as const) {
+    for (const body of [{ displayName: "Name", revision: 1, email: "other@example.test" }, { displayName: "Name", revision: 1, userId: appMe.profile.userId },
+      { displayName: "Name", revision: 1, phoneNumber: "+15555555555" }, { displayName: "", revision: 1 }, { displayName: "\ud800", revision: 1 },
+      { displayName: "Name", revision: 2147483647 }]) {
+      const response = await handleSessionRequest(operation, authRequest(operation, context, { cookie, body }), environment, noUpstream);
+      assert.equal(response.status, 400);
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.deepEqual(response.headers.getSetCookie(), []);
+    }
+    const denied = await handleSessionRequest(operation, authRequest(operation, context, { cookie, body: { displayName: "Name", revision: 1 }, headers: { "x-csrf-token": "" } }), environment, noUpstream);
+    assert.equal(denied.status, 403);
+  }
+});
+
+test("settings preserve revision denial and technical401 stays unavailable without cookie changes", async () => {
+  const context = newContext();
+  const cookie = `${config.names.context}=${sealCookie(config, "context", context)}; ${sealedSession(context)}`;
+  for (const [status, upstream, expected] of [[409, { code: "revision_conflict", requestId: appRequestId }, 409], [401, { status: "unauthorized" }, 503]] as const) {
+    const response = await handleSessionRequest("profile-update", authRequest("profile-update", context, { cookie, body: { displayName: "Name", revision: 1 } }), environment,
+      async () => Response.json(upstream, { status }));
+    assert.equal(response.status, expected);
+    assert.deepEqual(response.headers.getSetCookie(), []);
+    assert.equal((await response.json()).code, expected === 409 ? "revision_conflict" : "upstream_unavailable");
+  }
+});
+
+test("settings queued before a generation change never sends a patch under the new identity", async t => {
+  let writes = 0;
+  const client = clientSessionHarness(t, deniedRefresh, undefined, async () => Response.json(appMe), async () => { writes++; return Response.json({ profile: appMe.profile }); });
+  const mounted = client.mount();
+  assert.equal(await mounted.controller.revalidate(), true);
+  client.replaceSession();
+  await assert.rejects(mounted.controller.saveSettings("profile", { displayName: "Draft", revision: 1 }), fails(409, "session_changed"));
+  assert.equal(writes, 0);
+});
+
+test("late committed settings response cannot restore private state after invalidation", async t => {
+  const reached = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  t.after(() => release.resolve());
+  let writes = 0;
+  const client = clientSessionHarness(t, deniedRefresh, undefined, async () => Response.json(appMe), async () => {
+    writes++; reached.resolve(); await release.promise;
+    return Response.json({ profile: { ...appMe.profile, displayName: "Committed", revision: 2 } });
+  });
+  const mounted = client.mount();
+  assert.equal(await mounted.controller.revalidate(), true);
+  const pending = mounted.controller.saveSettings("profile", { displayName: "Committed", revision: 1 });
+  await reached.promise;
+  mounted.controller.invalidate("changed");
+  release.resolve();
+  await assert.rejects(pending, fails(409, "session_changed"));
+  assert.equal(writes, 1);
+  assert.equal(mounted.views.at(-1)?.phase, "changed");
+  assert.equal(mounted.views.at(-1)?.me, null);
+});
+
+test("confirmed settings save remains distinct from failed current-context revalidation", async t => {
+  let readFails = false;
+  const client = clientSessionHarness(t, deniedRefresh, undefined,
+    async () => readFails ? Response.json({ code: "dependency_unavailable", requestId: appRequestId }, { status: 503 }) : Response.json(appMe),
+    async () => Response.json({ profile: { ...appMe.profile, displayName: "Saved", revision: 2 } }));
+  const mounted = client.mount();
+  assert.equal(await mounted.controller.revalidate(), true);
+  await mounted.controller.saveSettings("profile", { displayName: "Saved", revision: 1 });
+  readFails = true;
+  assert.equal(await mounted.controller.refreshSettings(), null);
+  assert.equal(mounted.views.at(-1)?.phase, "unavailable");
+  assert.equal(mounted.views.at(-1)?.me, null);
+  assert.equal(Reflect.get(mounted.views.at(-1)!, "savedSetting"), "profile");
+  mounted.controller.invalidate("changed");
+  assert.equal(Reflect.get(mounted.views.at(-1)!, "savedSetting"), undefined);
 });

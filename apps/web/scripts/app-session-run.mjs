@@ -86,7 +86,7 @@ async function main() {
         SITE_MODE: "draft", SITE_URL: "", APP_NAME: "", OPERATOR_NAME: "", SUPPORT_EMAIL: "", PUBLICATION_CONFIRMED: "false",
         LOCAL_CONNECTIVITY_ENABLED: "false", LOCAL_CONNECTIVITY_API_ORIGIN: "http://127.0.0.1:4317",
         APP_SESSION_E2E: "1", APP_SESSION_E2E_PROFILE: manifest.profile, APP_SESSION_E2E_RUN_ID: nonce, APP_SESSION_FIXTURE_PATH: process.env.APP_SESSION_FIXTURE_PATH,
-        ...(manifest.profile === "007" ? { F005_WEB_PORT: process.env.F005_WEB_PORT,
+        ...(manifest.profile === "007" || manifest.profile === "008" ? { F005_WEB_PORT: process.env.F005_WEB_PORT,
           F005_API_PORT: process.env.F005_API_PORT, F005_AUTH_PORT: process.env.F005_AUTH_PORT } : {}),
         ...environment,
         ...(process.env.PLAYWRIGHT_BROWSERS_PATH ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH } : {}),

@@ -8,4 +8,8 @@ export async function GET(request: Request): Promise<Response> {
   return handleSessionRequest("me", request);
 }
 
-export { GET as POST, GET as HEAD, GET as PUT, GET as PATCH, GET as DELETE, GET as OPTIONS };
+export async function PATCH(request: Request): Promise<Response> {
+  return handleSessionRequest("profile-update", request);
+}
+
+export { GET as POST, GET as HEAD, GET as PUT, GET as DELETE, GET as OPTIONS };

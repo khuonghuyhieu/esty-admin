@@ -7,6 +7,8 @@ import { SessionController, type InitialSession, type RouteAdmission, type Sessi
 import type { ReturnPath } from "./config";
 import { subscribeHistoryNavigation } from "./history-navigation";
 import styles from "../workspace-foundation/workspace-foundation.module.css";
+import type { NamePatch, ProfileResult, SettingsTarget, WorkspaceResult } from "./settings-model";
+import type { AppMe } from "./model";
 
 type RoutePreparation = { path: ReturnPath; result: Promise<boolean> };
 interface SessionActions {
@@ -14,6 +16,8 @@ interface SessionActions {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   revalidate: () => Promise<void>;
+  saveSettings: (target: SettingsTarget, input: NamePatch) => Promise<ProfileResult | WorkspaceResult>;
+  refreshSettings: () => Promise<AppMe | null>;
   navigate: (path: ReturnPath) => void;
   navigationPending: boolean;
   navigationId: number;
@@ -42,7 +46,9 @@ export function SessionMessage() {
   else if (view.error === "rate_limited" || view.error === "upstream_rate_limited") message = "Too many attempts. Wait before trying again.";
   else if (view.error === "invalid_request") message = "Browser session data is invalid. Clear this site's cookies and sign in again.";
   else if (view.error === "csrf_denied" || view.error === "session_changed") message = "Session verification failed. Reload this page before trying again.";
-  else if (view.phase === "unavailable") message = "The session service is temporarily unavailable. Your access has not been confirmed. Try again.";
+  else if (view.phase === "unavailable") message = view.savedSetting
+    ? `Your ${view.savedSetting} change was saved. Current session details could not be checked. Check your session before continuing.`
+    : "The session service is temporarily unavailable. Your access has not been confirmed. Try again.";
   else if (view.providerOutcome === "confirmed") message = "Signed out. This session was revoked.";
   else if (view.providerOutcome === "unknown") message = "Signed out on this browser. Provider revocation could not be confirmed.";
   if (!message) return null;
@@ -156,7 +162,12 @@ export function SessionProvider({ children, initial, mode = "protected", returnT
   }, [router]);
   const concealDeniedRoute = useCallback((admission: RouteAdmission) => controller.current?.concealDeniedRoute(admission), []);
   const admitRoute = useCallback(async (admission: RouteAdmission) => controller.current?.admitRoute(admission) ?? false, []);
-  const actions: SessionActions = { view, signIn, signOut, revalidate, navigate, navigationPending, navigationId, routePreparation, concealDeniedRoute, admitRoute };
+  const saveSettings = useCallback(async (target: SettingsTarget, input: NamePatch) => {
+    if (!controller.current) throw new Error("Session unavailable");
+    return controller.current.saveSettings(target, input);
+  }, []);
+  const refreshSettings = useCallback(async () => controller.current?.refreshSettings() ?? null, []);
+  const actions: SessionActions = { view, signIn, signOut, revalidate, saveSettings, refreshSettings, navigate, navigationPending, navigationId, routePreparation, concealDeniedRoute, admitRoute };
   return <SessionContext value={actions}>
     {mode === "login" ? children : <>
       <div ref={privateContent} hidden={view.phase !== "ready"}>{children}</div>

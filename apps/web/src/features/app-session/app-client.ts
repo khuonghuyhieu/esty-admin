@@ -2,6 +2,7 @@ import { isAppError, isAppMe, isAppMember, isAppMemberPage, isAppAccountResult, 
 import type { SessionConfig } from "./config.ts";
 import { SessionFailure } from "./errors.ts";
 import { upstreamJson, type Fetcher } from "./transport.ts";
+import { isSettingsResult, type NamePatch, type SettingsTarget, type ProfileResult, type WorkspaceResult } from "./settings-model.ts";
 import type { components } from "../../lib/api/generated.ts";
 
 export type TeamOperation =
@@ -42,5 +43,17 @@ export async function currentAppMe(config: SessionConfig, accessToken: string, s
   if (isAppError(result.body, result.status)) {
     throw new SessionFailure(result.status, result.body.code, result.body.requestId, result.body.retryAfterSeconds);
   }
+  throw new SessionFailure(503, "upstream_unavailable");
+}
+
+export async function appSettings(config: SessionConfig, accessToken: string, target: SettingsTarget, signal: AbortSignal, input?: NamePatch, transport: Fetcher = fetch): Promise<ProfileResult | WorkspaceResult> {
+  const result = await upstreamJson(`${config.apiOrigin}/v1/app/${target === "profile" ? "me" : "workspace"}`, {
+    method: input ? "PATCH" : "GET",
+    headers: { accept: "application/json", authorization: `Bearer ${config.technicalKey}`, "x-app-access-token": accessToken,
+      ...(input ? { "content-type": "application/json" } : {}) },
+    ...(input ? { body: JSON.stringify(input) } : {}),
+  }, signal, 6500, transport);
+  if (result.status === 200 && isSettingsResult(result.body, target)) return result.body;
+  if (isAppError(result.body, result.status)) throw new SessionFailure(result.status, result.body.code, result.body.requestId, result.body.retryAfterSeconds);
   throw new SessionFailure(503, "upstream_unavailable");
 }

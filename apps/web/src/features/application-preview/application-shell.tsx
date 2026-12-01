@@ -97,7 +97,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
           <ProfileMenu />
         </div>
       </header>
-      <p className={styles.sampleNotice}>{section === "dashboard" ? "Sample project content; boards and activity are not connected." : section === "team" ? "Current workspace membership. Account and role changes require Owner access." : section === "etsy" ? "Etsy access is checked for every operation. Saved status does not prove current shop access." : "Sample settings — changes are not saved."}</p>
+      <p className={styles.sampleNotice}>{section === "dashboard" ? "Sample project content; boards and activity are not connected." : section === "team" ? "Current workspace membership. Account and role changes require Owner access." : section === "etsy" ? "Etsy access is checked for every operation. Saved status does not prove current shop access." : "Account and workspace changes are saved separately."}</p>
       <NavigationProgress key={navigationId} pending={navigationPending || !!view.revalidating} revalidating={!navigationPending && !!view.revalidating} />
       <div className={styles.routeBody} inert={navigationPending || view.revalidating} data-route-pending={navigationPending} data-session-revalidating={!!view.revalidating}>
         <BoardSearchContext value={{ query, onQueryChange: setQuery }}>{children}</BoardSearchContext>
