@@ -6,10 +6,11 @@ import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { readAuthCookies } from "../../src/features/app-session/cookies.ts";
 import { isAppMe, type AppMe } from "../../src/features/app-session/model.ts";
 import { sessionRunProfile } from "../../scripts/app-session-isolation.mjs";
+import type { components } from "../../src/lib/api/generated";
 
 type Identity = "owner" | "member" | "unadmitted" | "disabled";
 interface Fixture {
-  version: 1; nonce: string; purpose: "006-login-session" | "001-production-activation" | "011" | "007-team-accounts"; profile?: "006" | "activation001" | "011" | "007"; jwtExpirySeconds: number;
+  version: 1; nonce: string; purpose: "006-login-session" | "001-production-activation" | "011" | "007-team-accounts" | "008-account-workspace-settings"; profile?: "006" | "activation001" | "011" | "007" | "008"; jwtExpirySeconds: number;
   webEnv: Record<string, string>;
   identities: Record<Identity, { email: string; password: string; userId: string }>;
   control: { socketPath: string; nonce: string };
@@ -197,4 +198,17 @@ export async function assertBrowserCredentialIsolation(page: Page, responseBodie
   }
   const protectedValues = [auth.session.accessToken, auth.session.refreshToken, config.technicalKey, fixture.webEnv.APP_SESSION_COOKIE_KEY, config.authApiKey];
   expect(publicText.some(text => protectedValues.some(value => text.includes(value)))).toBe(false);
+}
+
+export async function readSettingsAudit(context: BrowserContext): Promise<components["schemas"]["AppAuditEventPage"]> {
+  const fixture = sessionFixture(), config = readSessionConfig(fixture.webEnv);
+  const cookies = await context.cookies(config.origin);
+  const session = readAuthCookies(config, cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ")).session;
+  if (!session) throw new Error("Owned admitted Owner session required for audit acceptance");
+  const response = await fetch(`${config.apiOrigin}/v1/app/audit?limit=100`, {
+    headers: { authorization: `Bearer ${config.technicalKey}`, "x-app-access-token": session.accessToken },
+    redirect: "error", signal: AbortSignal.timeout(9000),
+  });
+  if (response.status !== 200) throw new Error("Owned audit acceptance read failed");
+  return response.json();
 }

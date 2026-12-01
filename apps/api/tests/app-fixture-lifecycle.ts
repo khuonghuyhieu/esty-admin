@@ -49,7 +49,7 @@ export class OwnedFixtureLifecycle {
       assert.equal((await lstat(fixture)).uid, process.getuid!());
       root = join(dirname(fixture), 'reports');
     }
-    if (profile.name === '011' || profile.name === '007') {
+    if (profile.name === '011' || profile.name === '007' || profile.name === '008') {
       const fixture = process.env.F005_FIXTURE_DIRECTORY;
       assert.ok(fixture && fixture.startsWith(join(await realpath(tmpdir()), profile.prefix))
         && await realpath(fixture) === fixture);

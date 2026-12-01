@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export const metadata: Metadata = {
-  title: { absolute: "SketchPad — Settings preview" },
-  description: "Sample Account and Workspace settings. Local changes are not saved.",
+  title: { absolute: "SketchPad — Settings" },
+  description: "Manage your display name and workspace settings.",
   robots: { index: false, follow: false },
 };
 

@@ -4,10 +4,11 @@ import { cookieHeader, newContext, readAuthCookies, sealCookie, type AuthContext
 import { requireCsrf, requireGeneration, requireSameOrigin } from "./csrf.ts";
 import { SessionFailure } from "./errors.ts";
 import { boundedJson, objectBody, type Fetcher } from "./transport.ts";
-import { currentAppMe } from "./app-client.ts";
+import { appSettings, currentAppMe } from "./app-client.ts";
+import { validName, validRevision } from "./settings-model.ts";
 import { passwordGrant, refreshGrant, revokeLocal } from "./auth-client.ts";
 
-export type SessionOperation = "context" | "begin" | "login" | "refresh" | "logout" | "me";
+export type SessionOperation = "context" | "begin" | "login" | "refresh" | "logout" | "me" | "profile-update" | "workspace" | "workspace-update";
 
 function clearSession(headers: Headers, config: SessionConfig): void {
   for (const name of ["session", "restricted", "challenge"] as const) headers.append("set-cookie", cookieHeader(config, name, null));
@@ -25,13 +26,15 @@ export async function handleSessionRequest(operation: SessionOperation, request:
   const headers = new Headers({ "cache-control": "private, no-store", pragma: "no-cache", vary: "Cookie", "x-request-id": requestId });
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(8000)]);
   try {
-    const expectedMethod = operation === "context" || operation === "me" ? "GET" : "POST";
+    const settingsWrite = operation === "profile-update" || operation === "workspace-update";
+    const expectedMethod = settingsWrite ? "PATCH" : operation === "context" || operation === "me" || operation === "workspace" ? "GET" : "POST";
     if (request.method !== expectedMethod) {
       headers.set("allow", expectedMethod);
       throw new SessionFailure(405, "invalid_request");
     }
     const config = readSessionConfig(environment);
     const { context, session } = readAuthCookies(config, request.headers.get("cookie"));
+    if (["me", "workspace", "profile-update", "workspace-update"].includes(operation) && new URL(request.url).search) throw new SessionFailure(400, "invalid_request");
     if (operation === "context") {
       requireSameOrigin(request, config);
       return json(context ?? rotateContext(headers, config), headers);
@@ -41,8 +44,21 @@ export async function handleSessionRequest(operation: SessionOperation, request:
       if (!session) throw new SessionFailure(401, "unauthenticated");
       return json(await currentAppMe(config, session.accessToken, signal, transport), headers);
     }
+    if (operation === "workspace") {
+      requireSameOrigin(request, config);
+      if (!session) throw new SessionFailure(401, "unauthenticated");
+      return json(await appSettings(config, session.accessToken, "workspace", signal, undefined, transport), headers);
+    }
     requireCsrf(request, config, context);
     const input = await boundedJson(request, 16 * 1024, signal, true);
+    if (settingsWrite) {
+      const body = objectBody(input, ["displayName", "revision", "generation"], ["displayName", "revision", "generation"]);
+      requireGeneration(context, body.generation);
+      if (!session) throw new SessionFailure(401, "unauthenticated");
+      if (!validName(body.displayName) || !validRevision(body.revision)) throw new SessionFailure(400, "invalid_request");
+      const target = operation === "profile-update" ? "profile" : "workspace";
+      return json(await appSettings(config, session.accessToken, target, signal, { displayName: body.displayName.trim(), revision: body.revision }, transport), headers);
+    }
     const body = operation === "login"
       ? objectBody(input, ["email", "password", "generation", "returnTo"], ["email", "password", "generation"])
       : objectBody(input, ["generation"], ["generation"]);
