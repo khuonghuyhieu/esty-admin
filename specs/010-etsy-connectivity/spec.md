@@ -1,5 +1,11 @@
 # Feature Specification: Existing Etsy Account and Shop Connectivity
 
+## Current amendment — same-shop read access upgrade
+
+New Etsy consent and explicit reauthorization request exactly `shops_r listings_r transactions_r` for the approved shop. These scopes cover shop identity, non-public listing reads, and receipt/transaction reads. The existing four-field shop metadata projection remains the only data returned by this feature. Listing/order screens, ingestion, writes, and additional OAuth scopes are outside this increment. This amends the scope portion of FR-009 and supersedes the earlier single-scope consent policy for new grants.
+
+An existing shop authorized with `shops_r` keeps its current shop access. An Owner can request fresh consent for that same shop and Etsy account from the existing connection row. Creating the link, declining consent, cancelling, or expiring the attempt must not delete the current credential. Promote the replacement only after the exact granted scope set and existing shop/account identity checks pass. If Etsy has invalidated the prior grant or the provider outcome cannot be established, show the applicable recovery state and never claim that provider access has been preserved.
+
 ## Accepted recipient bridge review — documentation-only closeout
 
 **FROZEN BE_RECIPIENT_BRIDGE_SOURCE_LOCAL_REVIEW_ACCEPTED; STOP WRITES.** Coordinator t151 accepted existing t175's actual final: **no confirmed actionable findings in this frozen bridge scope**. The reviewer ran no checks and did not reassess earlier features. This is a separate bridge review, not a rewrite of lookup/Auth/prune/packaging history or an all-checks-green claim.
@@ -76,7 +82,7 @@ Duplicate/malformed query parameters; missing browser technical bearer on the ca
 - **FR-006**: Use the official provider protocol and required headers, exact redirect matching, scoped consent, verified secure transport, bounded requests and no credential-bearing request URLs for token exchange/refresh. Never copy contradictory tutorial shortcuts.
 - **FR-007**: Protect credentials and proof verifiers at rest with versioned authenticated encryption and explicit key references. Fail closed on missing/wrong keys or tampering; never expose provider credentials in frontend state, successful redirect queries, logs, Git or evidence reports.
 - **FR-008**: Identify the actual granting user and authorized shop through the authenticated provider identity operation. Cross-check the intended shop and shop owner; never infer identity from an app registrant, submitted shop ID, token prefix alone or public metadata alone.
-- **FR-009**: Request only the permission needed for the selected minimal identity/shop dataset and return only the approved field projection. Validate provider schemas and identifier precision. Orders/receipts and their scopes remain separately approved later work.
+- **FR-009**: For new grants request exactly `shops_r listings_r transactions_r`. Return only the approved identity/shop field projection and validate provider schemas and identifier precision. Reading listing or order data through Lovora requires a separate implementation increment.
 - **FR-010**: Serialize refresh durably per connection; atomically replace a confirmed token pair using version checks and fencing. Unknown submission/commit outcomes block reuse until safe reconciliation or explicit reconnect; lease expiry is not permission to resubmit.
 - **FR-011**: Reconnect requires a new bound consent attempt and explicit same-account/shop intent. New activation or disconnect fences every older callback, refresh and metadata result. No silent cross-workspace reassignment.
 - **FR-012**: Distinguish local disconnect, confirmed provider rejection, owner-performed provider revocation and unknown outcome. Remove locally usable secrets on disconnect; do not invent a revocation API or claim remote erasure.

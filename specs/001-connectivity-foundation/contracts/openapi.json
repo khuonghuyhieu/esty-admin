@@ -167,6 +167,23 @@
         }
       }
     },
+    "/v1/app/integrations/etsy/verify-read-access": {
+      "post": {
+        "operationId": "verifyEtsyReadAccess",
+        "description": "Explicit current Owner verification using the active encrypted three-scope grant and fenced refresh. Fixed bound-shop listing and receipt GETs, limit=1. No provider payload is returned or retained. HTTP 200 carries independent outcomes, not aggregate success; a listing 429 leaves receipts not_attempted. No UI, polling or alternate shop input.",
+        "security": [{"PreviewAccess": [], "AppAccessToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["expectedRevision"], "properties": {"expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646}}}}}},
+        "responses": {
+          "200": {"description": "Sanitized independent provider outcomes for the still-current credential; empty data is successful access", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyReadVerification"}}}},
+          "400": {"$ref": "#/components/responses/AppBadRequest"},
+          "401": {"$ref": "#/components/responses/AppUnauthorized"},
+          "403": {"$ref": "#/components/responses/AppForbidden"},
+          "409": {"$ref": "#/components/responses/AppConflict"},
+          "429": {"description": "Existing app cooldown; no read submitted", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AppError"}}}},
+          "503": {"$ref": "#/components/responses/AppUnavailable"}
+        }
+      }
+    },
     "/integrations/etsy/invite/start": {
       "post": {
         "operationId": "startEtsyConsent",
@@ -1131,6 +1148,26 @@
           "currencyCode": {"type": "string", "pattern": "^[A-Z]{3}$"},
           "connectionId": {"type": "string", "format": "uuid"}, "revision": {"type": "integer", "minimum": 1},
           "observedAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "EtsyReadVerification": {
+        "type": "object", "additionalProperties": false,
+        "required": ["connectionId", "shopId", "revision", "observedAt", "listings", "receipts"],
+        "properties": {
+          "connectionId": {"type": "string", "format": "uuid"},
+          "shopId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+          "revision": {"type": "integer", "minimum": 1},
+          "observedAt": {"type": "string", "format": "date-time"},
+          "listings": {"$ref": "#/components/schemas/EtsyReadCheck"},
+          "receipts": {"$ref": "#/components/schemas/EtsyReadCheck"}
+        }
+      },
+      "EtsyReadCheck": {
+        "type": "object", "additionalProperties": false, "required": ["outcome", "providerStatus"],
+        "properties": {
+          "outcome": {"type": "string", "enum": ["success", "provider_denied", "rate_limited", "unconfirmed", "not_attempted"]},
+          "providerStatus": {"type": ["integer", "null"], "minimum": 100, "maximum": 599, "description": "Confirmed HTTP response status, including incomplete or malformed bodies; null means no response status was received or no call was attempted."},
+          "retryAfterSeconds": {"type": "integer", "minimum": 1, "maximum": 86400}
         }
       },
       "AppError": {

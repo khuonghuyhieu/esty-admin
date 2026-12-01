@@ -131,6 +131,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/integrations/etsy/verify-read-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Explicit current Owner verification using the active encrypted three-scope grant and fenced refresh. Fixed bound-shop listing and receipt GETs, limit=1. No provider payload is returned or retained. HTTP 200 carries independent outcomes, not aggregate success; a listing 429 leaves receipts not_attempted. No UI, polling or alternate shop input. */
+        post: operations["verifyEtsyReadAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/integrations/etsy/invite/start": {
         parameters: {
             query?: never;
@@ -449,6 +466,23 @@ export interface components {
             revision: number;
             /** Format: date-time */
             observedAt: string;
+        };
+        EtsyReadVerification: {
+            /** Format: uuid */
+            connectionId: string;
+            shopId: string;
+            revision: number;
+            /** Format: date-time */
+            observedAt: string;
+            listings: components["schemas"]["EtsyReadCheck"];
+            receipts: components["schemas"]["EtsyReadCheck"];
+        };
+        EtsyReadCheck: {
+            /** @enum {string} */
+            outcome: "success" | "provider_denied" | "rate_limited" | "unconfirmed" | "not_attempted";
+            /** @description Confirmed HTTP response status, including incomplete or malformed bodies; null means no response status was received or no call was attempted. */
+            providerStatus: number | null;
+            retryAfterSeconds?: number;
         };
         AppError: {
             /** @enum {string} */
@@ -913,6 +947,46 @@ export interface operations {
             };
             401: components["responses"]["AppUnauthorized"];
             default: components["responses"]["AppBadRequest"];
+        };
+    };
+    verifyEtsyReadAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedRevision: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Sanitized independent provider outcomes for the still-current credential; empty data is successful access */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtsyReadVerification"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            409: components["responses"]["AppConflict"];
+            /** @description Existing app cooldown; no read submitted */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
         };
     };
     startEtsyConsent: {

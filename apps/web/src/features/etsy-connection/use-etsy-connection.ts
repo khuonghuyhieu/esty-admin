@@ -33,7 +33,7 @@ export function useEtsyConnection(generation: string) {
       signal.throwIfAborted();
       if (connection.revision !== history.connection.revision || connection.connectionId !== history.connection.connectionId) throw new SessionFailure(409, "connection_changed");
       setSaved(history); setNeedsCheck(false);
-      setObservation(previous => previous && previous.connectionId === history.connection.connectionId && previous.revision === history.connection.revision && history.connection.state === "active" && previous.observedAt === history.connection.observedAt ? previous : null);
+      setObservation(previous => previous && previous.connectionId === history.connection.connectionId && history.connection.state === "active" && previous.observedAt === history.connection.observedAt ? previous : null);
       setIntendedShop(previous => previous?.shopId === (history.connection.shopId ?? history.items[0]?.shopId) ? previous : null);
       return true;
     }).catch(error => {
@@ -78,21 +78,21 @@ export function useEtsyConnection(generation: string) {
     catch (error) { if (!signal.aborted && !current.signal.aborted) failure(error); throw error; }
   }
 
-  async function mutate<K extends "create" | "cancel" | "disconnect" | "sync">(operation: K, extra: { shop?: Shop; invitationId?: string } = {}): Promise<EtsyOperations[K]["output"] | null> {
+  async function mutate<K extends "create" | "cancel" | "disconnect" | "sync">(operation: K, extra: { shop?: Shop; shopId?: string; invitationId?: string } = {}): Promise<EtsyOperations[K]["output"] | null> {
     const signal = lifecycle.current?.signal;
     if (!saved || !signal || signal.aborted || work.current || loading || needsCheck || denied) return null;
     work.current = true; setBusy(true); setReceipt(null); setMessage("");
-    if (operation !== "sync") setObservation(null);
+    if (operation === "disconnect") setObservation(null);
     // One explicit intent owns one revision and one key. Neither is regenerated or resubmitted after failure.
     const mutation = { expectedRevision: saved.connection.revision, idempotencyKey: crypto.randomUUID() };
-    const input = operation === "create" ? { ...mutation, expectedShopId: extra.shop!.shopId }
+    const input = operation === "create" ? { ...mutation, expectedShopId: extra.shop?.shopId ?? extra.shopId }
       : operation === "cancel" ? { ...mutation, invitationId: extra.invitationId! }
       : operation === "sync" ? { expectedRevision: mutation.expectedRevision } : mutation;
     let result: EtsyOperations[K]["output"];
     try {
       result = await requestEtsy(operation, input as EtsyOperations[K]["input"], generation, signal);
       signal.throwIfAborted();
-      if (operation === "create") { setReceipt(result as CreatedInvitation); setIntendedShop(extra.shop!); }
+      if (operation === "create") { setReceipt(result as CreatedInvitation); if (extra.shop) setIntendedShop(extra.shop); }
       if (operation === "sync") setObservation(result as Observation);
     } catch (error) {
       if (!signal.aborted) { setNeedsCheck(true); failure(error); }

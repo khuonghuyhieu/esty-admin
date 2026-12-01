@@ -1,5 +1,9 @@
 # Feature Specification: Etsy Connection UI Preview
 
+## Current amendment — reauthorize the connected Etsy shop
+
+An Owner can initiate fresh consent from the existing connected shop row for shop, listing and order read access. Use the same shop binding and show the pending reauthorization separately from the saved connection. Cancelling the attempt keeps the saved connection and reports any provider uncertainty using the API result. The recipient confirmation describes the requested read access. Member restrictions and the existing private link handling apply.
+
 **Branch**: `feat/etsy-connection-ui` · **Created**: 2026-11-18 · **Current status**: T016 SCOPED_REVIEW_ACCEPTED_SOURCE_RETURNED_TO_T12P_STOP_WRITES. The existing t18d GPT-6-Luna medium read-only pass found no confirmed actionable FE correctness, security, regression or test-gap findings and ran no tests/builds/writes. All117 frozen source hashes are preserved. Actual local acceptance remains17/18 plus affected1/1, with real GoTrue/BFF/Nest/owned DB and explicitly synthetic Etsy; no clean18 run or hosted/live-provider proof is claimed. Root owns serial publication/integration and remaining hosted/configuration gates. Preview requirements/evidence below are historical scope.
 **Source**: OWNER START — FE ETSY UI FIRST, integrate BE LATER. Clean selected base `08e68fb91e0cfb74776494eb84709e8eb9b2244b`; feature011 absent at allocation. D1/D2 accepted, real Owner login working and this FE base deployed are owner-supplied facts, not checks to repeat. PROJECT_STATE remains dated historical evidence.
 
