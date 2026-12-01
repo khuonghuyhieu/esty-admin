@@ -140,3 +140,12 @@ The new grant supersedes the earlier bridge proposal-only stop, not accepted loo
 - [x] T043 After FE acceptance, clean up owned resources and freeze exact source/contract/evidence at READY_FOR_BE_RECIPIENT_BRIDGE_REVIEW. Return ownership and STOP WRITES; existing t175 review is coordinator-owned, and canonical consumer handoff requires the reviewed frozen receipt.
 
 T040–T043 are checked for completed source/local execution and honest evidence, not an all-checks-green or review/hosted claim. FE matrix17/18 plus affected1/1 is split-run acceptance; the earlier actual006 role-change503 remains disclosed. Owned cleanup is confirmed. **READY_FOR_BE_RECIPIENT_BRIDGE_REVIEW; source ownership returned to t151; STOP WRITES.** No new reviewer, consumer active-copy, publication or deployment was performed.
+
+## Same-shop read scope upgrade
+
+- [x] T044 Update OAuth consent, token validation, and refresh for the exact read scope policy and existing `shops_r` credentials. Source/local checks passed; see the current plan evidence.
+- [x] T045 Preserve active credentials during same-shop reauthorization and promote the verified replacement atomically. Cover decline, expiry, cancellation, mismatch, disconnect and concurrent refresh/callback with the owned fixture. Final focused native PostgreSQL/Nest/TLS run41/41, zero skips.
+- [x] T046 Coordinate 011 T017 browser E2E and scoped independent review after local checks. Local browser checks passed 6/6 with synthetic Auth/Etsy and actual BFF/Nest/PostgreSQL. The independent review found no actionable issues. T025 hosted acceptance remains open.
+- [x] T047 Completed owned-fixture setup, the Owner-only listing/receipt verification contract and implementation, focused local checks, and independent review. Final affected lifecycle 26/26, FE functional 23/23, compiler and generation checks, plus actual Nest/PostgreSQL HTTP smoke passed. The independent review found no actionable issues. See the [T047 evidence](plan.md#t047-sourcelocal-verification--ready_for_review). Hosted work remains in T048/T049 and T025.
+- [ ] T048 After T047, prepare the scoped release and verify compatible FE/BE production revisions under the existing 001 release workflow and production approval.
+- [ ] T049 After T048, record owner consent for the new grant, same-shop verification and post-consent sync. Run both read checks through Lovora and record independent hosted results under T025. Leave the remaining T025 scenarios open unless individually verified.

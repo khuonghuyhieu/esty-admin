@@ -50,7 +50,7 @@ export function EtsyRecipientScreen() {
       <h1 id="etsy-recipient-title">Connect your Etsy shop</h1>
       <p>Review access on Etsy only if you operate the intended shop and trust the person who shared this private invitation.</p>
       {working ? <p role="status">Preparing Etsy’s consent page… No request will retry automatically.</p> : phase === "checking" ? <p role="status">Checking this invitation link…</p> : phase === "ready" ? <form onSubmit={event => { event.preventDefault(); void start(); }}>
-        <p>Lovora will request permission to read shop information. Opening this page does not connect a shop. You do not need to sign in to Lovora.</p>
+        <p>Lovora will request read access to shop information, listings and orders. Opening this page does not connect a shop. For reauthorization, use the same Etsy account and shop. You do not need to sign in to Lovora.</p>
         <label className={styles.confirmation}><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />I operate this shop and want to review its access request on Etsy.</label>
         <div className={styles.actions}><button type="submit" className={styles.primary} disabled={!confirmed}>Continue to Etsy</button></div>
       </form> : <p role="alert">{message || "This invitation is unavailable on this page. Ask the workspace Owner for a current private link. No connection has been established by opening this page."}</p>}

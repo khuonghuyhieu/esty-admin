@@ -17,8 +17,8 @@ const notes: Record<Connection["state"], string> = {
   disconnected: "Disconnected locally. The intended shop binding remains. This does not confirm revocation on Etsy.",
 };
 const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
-type DialogState = { kind: "create" | "details" | "result" | "disconnect" } | { kind: "inspect" | "cancel"; invitation: Invitation };
-const titles: Record<DialogState["kind"], string> = { create: "Create invitation", details: "Connection details", result: "Invitation created", inspect: "Invitation details", cancel: "Cancel invitation?", disconnect: "Disconnect shop?" };
+type DialogState = { kind: "create" | "reauthorize" | "details" | "result" | "disconnect" } | { kind: "inspect" | "cancel"; invitation: Invitation };
+const titles: Record<DialogState["kind"], string> = { create: "Create invitation", reauthorize: "Reauthorize this shop?", details: "Connection details", result: "Invitation created", inspect: "Invitation details", cancel: "Cancel invitation?", disconnect: "Disconnect shop?" };
 function SavedTime({ value }: { value: string | null }) {
   return value ? <time dateTime={value}>{dateFormat.format(new Date(value))} UTC</time> : <>No observation yet</>;
 }
@@ -81,6 +81,9 @@ function AuthorizedConnection({ generation, checkSession }: { generation: string
   const actionable = !!connection && !busy && !state.needsCheck;
   const canCreate = actionable && connection.state !== "active" && !invitations.some(item => ["pending", "in_progress"].includes(item.state))
     && !(connection.state === "verification_pending" && state.saved?.nextCursor) && (!connection.connectionId || !!intendedShopId);
+  const canReauthorize = actionable && !!connection.shopId && !!connection.etsyUserId
+    && !invitations.some(item => ["pending", "in_progress"].includes(item.state)) && !state.saved?.nextCursor
+    && connection.attemptPhase !== "refresh_submitted";
   const canDisconnect = actionable && !["unconnected", "disconnected"].includes(connection.state);
   const canSync = actionable && ((connection.state === "active" && connection.attemptPhase !== "refresh_submitted")
     || (connection.state === "verification_pending" && connection.attemptPhase === "verification_pending"));
@@ -96,12 +99,12 @@ function AuthorizedConnection({ generation, checkSession }: { generation: string
         <tbody>{!connection ? <tr><td colSpan={5}><div className={styles.emptyRow} role={state.loading ? "status" : "alert"}><strong>{state.loading ? "Loading saved connection…" : "Saved connection unavailable"}</strong><p>{state.loading ? "Reading workspace status and invitation history. No Etsy request is made." : "Check saved status to try another read. No action is retried automatically."}</p></div></td></tr> : !connection.connectionId ? <tr><td colSpan={5}><div className={styles.emptyRow}><strong>No shop connection yet</strong><p>Start with Create. Find and confirm a public shop, then prepare an invitation for the shop operator.</p></div></td></tr> : <tr>
           <th scope="row">{state.observation?.shopName ?? state.intendedShop?.shopName ?? "Not observed"}<span className={styles.cellNote}>{state.observation ? "Authenticated observation" : "Intended public shop · no current observation"}</span></th>
           <td translate="no">{intendedShopId ?? "Unavailable"}<span className={styles.cellNote}>{connection.shopId ? "Verified ID · saved" : "Intended ID · unverified"}</span></td>
-          <td><span className={styles.badge} data-state={connection.state}>{labels[connection.state]}</span><span className={styles.cellNote}>Saved status</span></td>
+          <td><span className={styles.badge} data-state={connection.state}>{labels[connection.state]}</span><span className={styles.cellNote}>Saved status</span>{connection.shopId && invitations.some(item => ["pending", "in_progress"].includes(item.state)) && <span className={styles.cellNote}>Reauthorization pending · saved connection retained</span>}</td>
           <td><SavedTime value={connection.observedAt} /></td>
-          <td><button type="button" disabled={state.busy} onClick={() => setDialog({ kind: "details" })}>Details</button></td>
+          <td><div className={styles.actions}><button type="button" disabled={state.busy} onClick={() => setDialog({ kind: "details" })}>Details</button>{connection.shopId && <button type="button" disabled={!canReauthorize} onClick={() => setDialog({ kind: "reauthorize" })}>Reauthorize</button>}</div></td>
         </tr>}</tbody>
       </table></div>
-      <p className={styles.help}>Create is unavailable while an invitation is pending or the connection is active. Details holds saved-status, explicit sync and disconnect actions.</p>
+      <p className={styles.help}>Reauthorize requests fresh read access for the same Etsy account and shop. The saved connection is retained until verified replacement; Etsy may invalidate an earlier grant. Details holds explicit sync and disconnect actions.</p>
     </section>
     <p className={styles.feedback} role="status">{state.message}</p>
     <section className={styles.card} aria-labelledby="etsy-history-title">
@@ -122,14 +125,21 @@ function AuthorizedConnection({ generation, checkSession }: { generation: string
       {dialog.kind === "create" ? <CreateInvitationForm intendedShopId={intendedShopId} busy={state.busy} message={state.message} lookup={state.lookup} onClose={closeDialog} onCreate={async shop => {
         const result = await state.mutate("create", { shop });
         setDialog(result ? { kind: "result" } : null);
-      }} /> : dialog.kind === "result" ? state.receipt && <CreationResult receipt={state.receipt} onClose={closeDialog} /> : dialog.kind === "details" && connection ? <>
+      }} /> : dialog.kind === "reauthorize" && connection?.shopId ? <>
+        <p>Request shop, listing and order read access for shop <span translate="no">{connection.shopId}</span> using its already bound Etsy account. No different shop can replace this connection.</p>
+        <p>The saved credential stays local until a replacement is verified. Cancelling this invitation does not disconnect the saved connection, but cannot guarantee that Etsy still accepts its earlier grant.</p>
+        <div className={styles.actions}><button type="button" disabled={state.busy} onClick={closeDialog}>Keep connection</button><button type="button" className={styles.primary} disabled={!canReauthorize} onClick={async () => {
+          const result = await state.mutate("create", { shopId: connection.shopId! });
+          setDialog(result ? { kind: "result" } : null);
+        }}>Create reauthorization link</button></div>
+      </> : dialog.kind === "result" ? state.receipt && <CreationResult receipt={state.receipt} onClose={closeDialog} /> : dialog.kind === "details" && connection ? <>
         <span className={styles.badge} data-state={connection.state}>{labels[connection.state]}</span>
         <dl className={styles.details}>
           <div><dt>Intended public shop</dt><dd>{state.intendedShop?.shopName ?? "Not observed"}</dd></div><div><dt>Intended shop ID</dt><dd translate="no">{intendedShopId ?? "Unavailable"}</dd></div>
           <div><dt>Verified shop ID (saved)</dt><dd translate="no">{connection.shopId ?? "Not verified"}</dd></div><div><dt>Authenticated shop observation</dt><dd>{state.observation ? `${state.observation.shopName} · ${state.observation.currencyCode}` : "Use explicit sync to read current shop information"}</dd></div>
           <div><dt>Last observation (saved)</dt><dd><SavedTime value={connection.observedAt} /></dd></div><div><dt>Connection revision</dt><dd>{connection.revision}</dd></div>
         </dl>
-        <p className={styles.stateNote}>{connection.attemptPhase === "verification_pending" ? "Consent was exchanged, but authenticated shop verification is pending. Explicit sync can check the saved candidate without repeating the consent exchange." : notes[connection.state]}</p>
+        <p className={styles.stateNote}>{connection.state === "verification_pending" && connection.attemptPhase === "verification_pending" ? "Consent was exchanged, but authenticated shop verification is pending. Explicit sync can check the saved candidate without repeating the consent exchange." : notes[connection.state]}</p>
         <div className={styles.actions}><button type="button" disabled={busy} onClick={() => void state.checkSaved()}>Check saved status</button><button type="button" disabled={!canSync} aria-describedby="etsy-sync-note" onClick={() => void state.mutate("sync")}>Sync shop info</button>{canDisconnect && <button type="button" onClick={() => setDialog({ kind: "disconnect" })}>Disconnect</button>}</div>
         <p role="status" className={styles.feedback}>{state.message}</p>
         <p id="etsy-sync-note" className={styles.help}>Sync is an explicit authenticated Etsy shop-info request. Checking saved status never refreshes tokens or reads Etsy. Nothing polls automatically.</p>
@@ -138,7 +148,7 @@ function AuthorizedConnection({ generation, checkSession }: { generation: string
         <p>The one-time creation result is no longer available. History never reveals or reconstructs an invitation link.</p>
         <div className={styles.actions}><button type="button" onClick={closeDialog}>Done</button></div>
       </> : dialog.kind === "cancel" || dialog.kind === "disconnect" ? <>
-        <p>{dialog.kind === "cancel" ? "Cancel this invitation? It will remain in history as cancelled, and this workspace keeps its intended shop binding. In-progress consent is fenced; existing access is not restored." : "End the connection locally and cancel pending invitations? This does not confirm revocation on Etsy or remove the intended shop binding."}</p>
+        <p>{dialog.kind === "cancel" ? "Cancel this invitation? It will remain in history as cancelled. The saved connection and intended shop binding are retained; in-progress consent cannot replace them. This does not guarantee that Etsy still accepts an earlier grant." : "End the connection locally and cancel pending invitations? This does not confirm revocation on Etsy or remove the intended shop binding."}</p>
         <p role="status">{state.busy ? "Applying your explicit action…" : state.message}</p>
         <div className={styles.actions}><button type="button" disabled={state.busy} onClick={closeDialog}>Keep connection</button><button type="button" disabled={!actionable} className={styles.primary} onClick={async () => { await (dialog.kind === "cancel" ? state.mutate("cancel", { invitationId: dialog.invitation.id }) : state.mutate("disconnect")); setDialog(null); }}>{dialog.kind === "cancel" ? "Confirm cancellation" : "Confirm disconnect"}</button></div>
       </> : <><p role="alert">Saved details are unavailable. Close this dialog and check saved status.</p><button type="button" onClick={closeDialog}>Done</button></>}

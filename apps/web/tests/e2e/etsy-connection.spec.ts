@@ -83,7 +83,7 @@ test.afterEach(async ({ context }) => {
   await settleLookup();
 });
 
-test("actual Owner creates once, recipient explicitly consents, then Owner checks, syncs and disconnects", async ({ page, context, browser }, info) => {
+test("actual Owner creates once, recipient explicitly consents, then Owner reauthorizes the same shop and disconnects", async ({ page, context, browser }, info) => {
   let creates = 0, syncs = 0;
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
@@ -125,7 +125,7 @@ test("actual Owner creates once, recipient explicitly consents, then Owner check
   await recipient.route("https://www.etsy.com/**", async route => {
     consentNavigations++;
     const url = new URL(route.request().url());
-    if (url.pathname !== "/oauth/connect" || url.searchParams.get("client_id") !== sessionFixture().webEnv.ETSY_CLIENT_ID || url.searchParams.get("redirect_uri") !== `${sessionFixture().webEnv.APP_API_ORIGIN}/integrations/etsy/callback`) {
+    if (url.pathname !== "/oauth/connect" || url.searchParams.get("scope")?.split(" ").sort().join(" ") !== "listings_r shops_r transactions_r" || url.searchParams.get("client_id") !== sessionFixture().webEnv.ETSY_CLIENT_ID || url.searchParams.get("redirect_uri") !== `${sessionFixture().webEnv.APP_API_ORIGIN}/integrations/etsy/callback`) {
       consent.reject(new Error("Unexpected synthetic consent destination")); await route.abort(); return;
     }
     consent.resolve({ state: url.searchParams.get("state")!, codeChallenge: url.searchParams.get("code_challenge")! });
@@ -144,6 +144,7 @@ test("actual Owner creates once, recipient explicitly consents, then Owner check
     await recipient.screenshot({ path: `test-results/etsy-integration-evidence/${info.project.name}-recipient.png`, fullPage: true });
     await recipient.getByRole("checkbox").check();
     await recipient.getByRole("button", { name: "Continue to Etsy", exact: true }).click();
+    await expect.poll(() => consentNavigations).toBe(1);
     const authorization = await consent.promise;
     expect(starts).toBe(1);
     await recipient.goto("/privacy");
@@ -171,6 +172,67 @@ test("actual Owner creates once, recipient explicitly consents, then Owner check
   expect(syncs).toBe(1);
   const afterSync = await counts();
   expect(afterSync.provider).toEqual({ ...afterConsent.provider, getMe: 2, getShop: 2 });
+  await page.keyboard.press("Escape");
+  const connectionTable = page.getByRole("table", { name: "Shop connection", exact: true });
+  await connectionTable.getByRole("button", { name: "Reauthorize", exact: true }).click();
+  await expect(dialog(page).getByRole("heading", { name: "Reauthorize this shop?", exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole("textbox")).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Create reauthorization link", exact: true }).click();
+  let replacementSecret = new URL(await dialog(page).getByLabel("Private invitation link").inputValue()).hash.slice(1);
+  await closeReceipt(page, replacementSecret);
+  await expect(connectionTable).toContainText("Connected");
+  await expect(connectionTable).toContainText("Reauthorization pending");
+  await expect(connectionTable).toContainText("Authenticated observation");
+  await page.screenshot({ path: `test-results/etsy-integration-evidence/${info.project.name}-reauthorization-pending.png`, fullPage: true });
+  expect((await counts()).sql.activeCredentials).toBe(1);
+  expect((await counts()).provider).toEqual(afterSync.provider);
+  await page.getByRole("button", { name: "Cancel invitation", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "Confirm cancellation", exact: true }).click();
+  await expect(connectionTable).toContainText("Connected");
+  expect((await counts()).sql.activeCredentials).toBe(1);
+  await connectionTable.getByRole("button", { name: "Reauthorize", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "Create reauthorization link", exact: true }).click();
+  replacementSecret = new URL(await dialog(page).getByLabel("Private invitation link").inputValue()).hash.slice(1);
+  await closeReceipt(page, replacementSecret);
+  const replacementContext = await browser.newContext({ baseURL: sessionFixture().webEnv.APP_ORIGIN, viewport: page.viewportSize()! });
+  await replacementContext.route("**/*", async route => {
+    if (new URL(route.request().url()).origin !== sessionFixture().webEnv.APP_ORIGIN) await route.abort();
+    else await route.continue();
+  });
+  const replacementRecipient = await replacementContext.newPage();
+  const replacementConsent = Promise.withResolvers<{ state: string; codeChallenge: string }>();
+  let replacementNavigations = 0;
+  await replacementRecipient.route("https://www.etsy.com/**", async route => {
+    replacementNavigations++;
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get("scope")?.split(" ").sort()).toEqual(["listings_r", "shops_r", "transactions_r"]);
+    replacementConsent.resolve({ state: url.searchParams.get("state")!, codeChallenge: url.searchParams.get("code_challenge")! });
+    await route.fulfill({ status: 200, contentType: "text/html", body: "<title>Synthetic reauthorization</title>" });
+  });
+  try {
+    await replacementRecipient.goto("/privacy");
+    await openRecipient(replacementRecipient, replacementSecret);
+    await expect(replacementRecipient.getByRole("checkbox")).toBeVisible();
+    expect(new URL(replacementRecipient.url()).hash).toBe("");
+    await replacementRecipient.getByRole("checkbox").check();
+    await replacementRecipient.getByRole("button", { name: "Continue to Etsy", exact: true }).click();
+    await expect.poll(() => replacementNavigations).toBe(1);
+    const authorization = await replacementConsent.promise;
+    expect((await fixtureControl("etsy-complete", authorization)).status).toBe(303);
+    expect((await fixtureControl("etsy-complete", authorization)).status).toBe(400);
+  } finally { await replacementContext.close(); }
+  await page.getByRole("button", { name: "Check saved status", exact: true }).click();
+  await expect(connectionTable).toContainText("Connected");
+  await expect(connectionTable).not.toContainText("Reauthorization pending");
+  const afterReauthorization = await counts();
+  expect(afterReauthorization.sql.activeCredentials).toBe(1);
+  expect(afterReauthorization.sql.credentials).toBe(1);
+  expect(afterReauthorization.provider.token).toBe(afterSync.provider.token + 1);
+  expect(afterReauthorization.provider.lookup).toBe(afterSync.provider.lookup);
+  expect(afterReauthorization.provider.getMe).toBe(afterSync.provider.getMe + 1);
+  expect(afterReauthorization.provider.getShop).toBe(afterSync.provider.getShop + 1);
+  await page.screenshot({ path: `test-results/etsy-integration-evidence/${info.project.name}-reauthorized.png`, fullPage: true });
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   await dialog(page).getByRole("button", { name: "Disconnect", exact: true }).click();
   await dialog(page).getByRole("button", { name: "Confirm disconnect", exact: true }).click();
   await expect(page.getByRole("table", { name: "Shop connection", exact: true })).toContainText("Disconnected locally");
@@ -182,8 +244,8 @@ test("actual Owner creates once, recipient explicitly consents, then Owner check
   expect(afterDisconnect.sql.activeCredentials).toBe(0);
   expect(afterDisconnect.sql.credentials).toBe(0);
   expect(afterDisconnect.sql.plaintextCredentials).toBe(0);
-  expect(afterDisconnect.provider).toEqual(afterSync.provider);
-  await info.attach("independent-provider-sql-readbacks", { body: JSON.stringify({ nonce: sessionFixture().nonce, afterCreate, afterConsent, afterSync, afterDisconnect }), contentType: "application/json" });
+  expect(afterDisconnect.provider).toEqual(afterReauthorization.provider);
+  await info.attach("independent-provider-sql-readbacks", { body: JSON.stringify({ nonce: sessionFixture().nonce, afterCreate, afterConsent, afterSync, afterReauthorization, afterDisconnect }), contentType: "application/json" });
 });
 
 test("cancel preserves exact intended identity and history never recovers a creation link", async ({ page }) => {
