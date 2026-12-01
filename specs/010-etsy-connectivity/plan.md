@@ -1,5 +1,128 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## Current plan — read scope upgrade
+
+### Setup, implementation and production acceptance
+
+**Owner sequencing decision.** Prepare the system and implement and verify the backend smoke operation locally first. Release compatible FE/BE next. Only after hosted readiness may the owner create a fresh connection or reauthorize the existing shop for `shops_r listings_r transactions_r`. The previous owner-reported connection of one production shop is accepted for that original milestone. Keep that connection during preparation. The decision sets the order of work; production release and real Etsy consent remain separate actions.
+
+1. **Confirm setup and build the verification path.** Verify the existing session/Owner boundary, server-only configuration, callback binding and database readiness with the owned local fixture. Reuse the registered production Etsy app, callback and connected shop at rollout. Add and test the scoped smoke operation below with synthetic tokens and provider responses, then complete focused review. The reauthorization change already has independent local evidence below.
+2. **Release FE and BE in one coordinated window.** Isolate the scoped, reviewed source from unrelated working-tree changes. Record the serving revisions and compatible fallback deployments. Use the existing Vercel Git integration for FE and the [BE manual release guide](../../README.md#current-be-manual-release-guide) for the eligible exact `main` artifact and protected production approval. Verify both serving revisions independently, backend liveness/readiness, Owner login and the saved shop row. Hold Etsy invitation starts and consent until both versions are compatible. The planned verification operation needs no database migration.
+3. **Verify existing access, then reauthorize once.** After release and with production test approval, run one explicit Owner **Sync shop info** to verify the existing grant and confirm the bound shop. Create a fresh **Reauthorize** link from that row. The owner opens the link and grants the three read permissions on Etsy using the same account. Confirm the new invitation completed, the same shop remains active, and one explicit post-consent sync succeeds. Keep only sanitized result, shop match, revision/deployment and time evidence. An old link must be discarded and replaced through invitation controls. Do not disconnect or revoke the existing shop to retry.
+4. **Verify listing and order access using Lovora.** Call the smoke operation through Postman after consent. Record the result of each Etsy GET separately. A successful empty response proves the operation was allowed. Separate OAuth credentials issued to Postman provide separate evidence and do not establish that Lovora's stored credential works. Record the outcomes under T025 without closing its deferred refresh, disconnect or revoke checks.
+
+**Stop and recovery.** If either release or baseline check fails, pause before consent and use the existing release runbook to restore a compatible FE/BE pair. After consent starts, reconcile the saved invitation and connection status before any retry. The old backend's token validator only accepts `shops_r`, so rolling back to it after the three-scope credential may have been promoted is not a safe automatic recovery. Preserve the shop binding and stored state, and use compatible deployments or an explicitly approved recovery. Record failures and unknown outcomes under T025; the previous owner-reported single-shop connection remains historical evidence.
+
+### Planned Owner-only backend smoke operation
+
+Proposed contract: `POST /v1/app/integrations/etsy/verify-read-access` accepts only the saved connection's `expectedRevision`. Apply the existing technical bearer, current app session and Owner checks. Resolve the workspace's active shop and credential on the server. Require the expanded scope set before any outbound call. Use the existing encrypted credential path, fenced refresh when required and revision/version rechecks before returning a result. Never accept an Etsy URL, shop ID or credential from the caller. Add the approved operation to the canonical OpenAPI contract and regenerate affected types. Postman uses the same Lovora authorization as **Sync shop info**. A UI button or data screen is outside this smoke operation.
+
+- `getListingsByShop`: `GET /v3/application/shops/{shop_id}/listings?limit=1`, requiring `listings_r`.
+- `getShopReceipts`: `GET /v3/application/shops/{shop_id}/receipts?limit=1`, requiring `transactions_r`.
+
+Use the [official Etsy OpenAPI contract](https://www.etsy.com/openapi/generated/oas/3.0.0.json), fixed provider origin and bounded requests. Return the bound shop ID and sanitized per-operation outcomes, including a confirmed provider status when applicable. Distinguish insufficient stored permissions, missing/stale connection, rate limiting, provider denial and unconfirmed failures. Never return, persist or log response payloads, access/refresh tokens or buyer data. Local acceptance covers Owner success, Member denial before provider calls, legacy scope requiring reauthorization, both calls restricted to the bound shop, successful empty responses, one-call failure with truthful partial results, and stale/replaced/disconnected credentials. Hosted evidence remains pending until the owner grants access on Etsy and runs the smoke operation.
+
+### T047 source/local verification — READY_FOR_REVIEW
+
+**2026-12-01: source/local verification and independent review complete.** Implemented only T047 in the existing `feat/etsy-read-access` worktree on base `118f01f0a4bf1695da4ce228b5757db4167a0b27`. The supplied, previously reviewed T044–T046/011 T017 changes remain present. The coordinator ran one read-only `gpt-6-luna` review (session `01a2323a-38a0-7d30-a99b-09cdb72263ef`) on the frozen diff. It found no actionable issues in T047 or in the supplied scope and reauthorization behavior. T048/T049 and remaining T025 production scenarios are deferred.
+
+**Contract and implementation.** The [T047 contract](contracts/proposed-api.md#t047-owner-only-read-verification) defines the additive protected POST, strict revision-only input, exact two fixed bound-shop GETs and independently classified outcomes. It reuses current Owner/session admission, encrypted active credentials and existing durable refresh. Rechecks before each GET and before returning discard stale revision, epoch, version, account/shop binding, expired or uncertain work and lost authority. Legacy or incomplete/excess stored scopes return409 `reconnect_required` without refresh or provider reads; existing metadata Sync remains usable for legacy grants. No new migration, configuration, auth policy, UI action, BFF endpoint, background work or scope policy was added.
+
+HTTP200 reports each operation independently; it does not imply both reads succeeded. Confirmed200 with an empty count/results envelope is successful access.401/403 are safe `provider_denied`;429 is `rate_limited` with bounded retry and the existing app cooldown. A listing429 leaves receipts `not_attempted`; other failures allow the independent second read after rechecking the current grant. Transport, malformed/oversized/incomplete body and other status failures are `unconfirmed`, retaining only a received status or null. No payload/record/secret is returned or persisted, and a read denial does not delete the saved shop grant or overwrite the shop metadata observation.
+
+**Shared contract integration.** One path and two response components were added to the existing001 canonical schema; BE and FE types were regenerated in this worktree. Existing FE runtime/React/BFF source and supplied011 tests/docs remain byte-identical. This additive backend capability has no automatic browser caller; existing routes remain compatible. Coordinate later release as already planned; a pre-T047 backend does not implement this new endpoint. No publication or production compatibility proof is claimed.
+
+- Canonical `specs/001-connectivity-foundation/contracts/openapi.json`: SHA-256 `a3f7c44fac7d178f28b5d95ee58ed6cbd8b4af06d249830234ea530d81fe01fc`.
+- BE `apps/api/src/generated/api.ts`: SHA-256 `576220dffce168fa4e47bbbf946ea5ebd0dd51c0965ffda373dc7b4c2f82bff8`.
+- FE `apps/web/src/lib/api/generated.ts`: SHA-256 `2bcf7c6c55c9e14231a0750aa44fc3be9ffa6993a3731b0794180f77f70d5340`.
+
+**Actual verification.**
+
+- Node24.22.1; API TypeScript compilation exit0, both before and after test-fixture corrections.
+- Final affected lifecycle run **26/26 passed**, zero failures/skips: actual Nest HTTP, PostgreSQL17.11 and verified loopback TLS. Covers preserved reauthorization/lifecycle behavior plus technical/session/Member/foreign denial, exact body/query refusal, stored-scope refusal before refresh, empty success, both partial-failure directions, throttling/cooldown, no secret/data retention, stale revision/account mismatch, DB-enforced shop mismatch, same-shop replacement, first-call disconnect preventing the second GET, demotion/session loss, competing refresh, exact lost-commit reconciliation and unknown-refresh no replay.
+- Provider/protocol/schema cases **11 passed** in the initial13-case selections; the other2 cases failed scratch fixture setup, not runtime assertions. The lookup HTTP subtree later passed **9/9** within the35-case database selection below. Together with the corrected26-case lifecycle run these cover46 distinct passing test nodes across split runs, **not one clean46-case run**.
+- Preserved FE Etsy functional suites **23/23 passed**, zero failures/skips. API canonical generation/check, pinned Etsy transport check and FE canonical generation/check all exit0. No React behavior changed; no new browser/Next build or real-GoTrue acceptance was run for T047.
+- Separate throwaway emitted-code HTTP smoke exit0: fresh owned configuration, protected live200/ready200, current Owner session, exact callback binding and consent scopes, callback303, one persisted encrypted active credential, both fixed empty-data reads200, truthful listings200/receipts403 partial report and Member403. Every application/provider socket was loopback; Etsy and Auth responses were synthetic.
+
+**Failures and corrections retained.** First locked npm invocation exited1 because user/global empty config both pointed at `/dev/null`; separate empty config files corrected it. Locked workspace installation then added530 packages with scripts/audit disabled; package/lock hashes remained unchanged. Two initial focused runs each returned11 pass/2 fail before DB tests: the scratch environment first disagreed on TMPDIR, then the process-attestation comparison used Homebrew's symlink rather than its resolved executable. Correcting the adapter/environment preserved owned PID/data/port/nonce checks and changed no tracked guard. The next DB selection returned32 pass/3 fail: two new assertions failed, plus their parent. A retained earlier test intentionally promoted the fixture Member to a second Owner; the new denial case now explicitly demotes/restores that fixture member. The DB already rejects a mismatched shop via its constraint, so the new test asserts that refusal instead of attempting to persist an impossible row. The corrected lifecycle26/26 and separate smoke passed. No failed result was counted as a clean full-suite pass.
+
+**Environment and cleanup.** Fresh native Homebrew PostgreSQL17.11 on Darwin/arm64, a newly allocated loopback port, SCRAM password and private nonce-marked directories; no shared Docker service, volume, fixed port or other worktree resource was adopted. A scratch-only Node loader substituted native PID/data/path/port ownership attestation for the existing Docker fixture attestation; production code and tracked fixture ownership guards were not relaxed. Signed **synthetic Auth**, real current-session SQL, actual Nest/PG/TLS and **synthetic Etsy** are explicit evidence boundaries. Owner-confirmed real-GoTrue session acceptance remains separate; the optional pinned native Auth executable was not consumed.
+
+After smoke, the owned cluster had zero disposable test databases and zero runtime/operator roles, stopped normally and its exact port was closed. The cluster, password, marker, fixture directories and executable scaffolds were removed. Local dependencies/build output remain in this worktree; the isolated public npm cache and safe evidence remain outside it. No owner files, credentials/auth stores, cloud, actual shop/account, deployment, Git/index/branch mutation or shared documentation was accessed or changed.
+
+**Commands actually run** from this worktree (`NODE=/Users/khuonghuyhieu/.npm/_npx/ef8b185be06dfeb4/node_modules/node/bin/node`; its bin directory was prepended to PATH for npm). Scratch `RUN` was `.t047-2t1_dej5`; its executable scripts are now removed, with their source text retained in the evidence receipt. Native runner environment supplied only the owned marker/nonce/data path and matching TMPDIR, not shared fixture credentials.
+
+```sh
+SPECIFY_FEATURE_DIRECTORY=specs/010-etsy-connectivity SPECIFY_FEATURE_NO_PERSIST=1 bash .specify/scripts/bash/check-prerequisites.sh --json --require-tasks --include-tasks
+npm ci --ignore-scripts --no-audit --no-fund
+"$NODE" apps/api/scripts/codegen.mjs
+"$NODE" apps/web/scripts/codegen.mjs
+"$NODE" node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
+"$NODE" apps/api/scripts/codegen.mjs --check
+"$NODE" apps/api/scripts/etsy-codegen.mjs --check
+"$NODE" apps/web/scripts/codegen.mjs --check
+"$NODE" --experimental-strip-types --test apps/web/tests/functional/etsy-recipient.test.ts apps/web/tests/functional/etsy-client.test.ts apps/web/tests/functional/etsy-connection.test.ts apps/web/tests/functional/etsy-discovery.test.ts
+"$NODE" --import "$RUN/native-adapter.mjs" --test --test-name-pattern='callback envelope|credential envelopes|selected protocol|new consent|malformed tokens|rate limits|read verification|owned PostgreSQL and actual Nest HTTP|Etsy lookup' apps/api/build/tests/etsy.test.js
+"$NODE" --import "$RUN/native-adapter.mjs" --test --test-name-pattern='owned PostgreSQL and actual Nest HTTP|Etsy lookup owned HTTP' apps/api/build/tests/etsy.test.js
+# Final affected rerun after the two test-fixture corrections:
+"$NODE" --import "$RUN/native-adapter.mjs" --test --test-name-pattern='owned PostgreSQL and actual Nest HTTP' apps/api/build/tests/etsy.test.js
+"$NODE" --import "$RUN/native-adapter.mjs" "$RUN/http-smoke.mjs"
+```
+
+Safe logs, exact argv, preserved-input hashes, throwaway source text, cleanup receipt and final source hashes: `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-t047-review-2tkap7rl`. Fourteen supplied protected paths (FE source/tests/docs,010 spec, root package/lock and shared README/PROJECT_STATE) remained byte-identical; the shared feature pointer was absent and was not created. OMP stops writes at this source freeze and hands the result to coordinator `t1j3`; only the coordinator starts Luna review.
+
+### Implementation design
+
+Use the existing invitation and OAuth callback. Validate the scope as an exact, unordered set for the new grant. Reject missing and extra scopes. Bind the requested set to the authorization attempt and keep the existing shop/account, Owner, PKCE, revision, and replay checks. Refresh must preserve the exact set of the stored credential version, including existing `shops_r` grants. An invitation created under the prior policy cannot initiate an upgraded grant and may be replaced through the existing invitation controls.
+
+The pre-upgrade create path cleared the active credential before consent. For an active same-shop reauthorization, keep the active credential while the candidate is pending. Use the existing fenced candidate promotion transaction to replace it, check the cleanup paths for candidate-only deletion on cancellation, decline, expiry and failed verification, and preserve the full disconnect cleanup. Review concurrent refresh, cancellation, and callback behavior so stale work cannot promote a candidate, overwrite a replacement, or make a disconnected connection active again. Update the canonical contract only if a consumer-visible status or response changes and regenerate affected consumers.
+
+Verify locally with the owned synthetic provider and database. Cover legacy metadata/refresh, successful replacement, incomplete or excessive scopes, wrong Etsy account/shop, decline/cancel/expiry, uncertain outcomes, and bounded concurrent operations. Hosted adoption and actual Etsy consent are separate gates under T025.
+
+### Source/local implementation decisions
+
+- New authorization uses the exact unordered `shops_r listings_r transactions_r` set. Token storage normalizes that set; refresh validates against the stored credential's set and never sends an elevation request. Existing encrypted `shops_r` credentials remain supported. The invitation configuration fingerprint includes the new policy, so an old-policy invitation cannot start a new-policy attempt.
+- Reauthorization uses the existing create endpoint and immutable shop/account binding. Creating a new invitation advances its epoch/revision but retains the active credential, saved state and observation timestamps. Decline, pre-exchange cancellation and expired pending attempts do not disconnect it. Failed candidate verification deletes only the candidate. Unknown exchange/verification outcomes retain the old bytes but expose recovery/unknown state, not a claim of continuing upstream access.
+- A live submitted refresh temporarily blocks invitation creation. An expired/unknown refresh permits explicit new consent while keeping the saved token unusable. Refresh and candidate persistence allocate credential versions under the existing workspace/connection transaction lock; refresh deletes only superseded active versions, not a pending candidate. Promotion and explicit disconnect fence older results. Cancelling a candidate does not fence an unrelated active refresh; cancelling an exchanging attempt records provider uncertainty.
+- Status/history remain zero-provider saved reads. Expired attempt projection cannot activate a credential; expired candidates are removed on the next lifecycle retirement or returning callback cleanup, with no background prune added.
+- No migration, new endpoint, response field, enum, generated type or four-field business projection change is required. The existing `active` connection can now coexist with a pending invitation; clients must display invitation progress separately. Backend and frontend scope validators must be released compatibly before new consent. Publication and real Etsy consent remain separately authorized.
+
+### Local verification — independent review complete
+
+T044/T045 source and focused local checks are complete. T046's browser checks and independent read-only `gpt-6-luna` review (session `01a22dd8-a805-7561-9f0a-abe23466df05`) are complete. The review found no actionable issues in the scoped source and tests. Publication, hosted consent and Etsy production verification remain pending under T025.
+
+| Check | Observed result |
+| --- | --- |
+| API TypeScript | Final compiler exit 0 |
+| Owned native PostgreSQL 17.11 + actual Nest HTTP + loopback TLS synthetic Etsy | Final focused **41/41 passed**, 0 failed/skipped; includes legacy credential metadata/refresh, old-policy invitation refusal, exact scope validation, active replacement preservation, denial/cancel/expiry/mismatch, stale callbacks, refresh ordering, old-grant rejection and unknown-outcome recovery |
+| FE Etsy functional suites | **23/23 passed**, 0 failed/skipped |
+| Isolated Next 16.4.3 production build and its TypeScript phase | Exit 0; final staged public inputs **116**, source/stage match and protected inputs unchanged |
+| Affected FE ESLint | Exit 0, max warnings 0 |
+| API and FE canonical generation checks | Both exit 0; no schema/type regeneration needed |
+| Production-browser journey + Member/authority-loss boundary | Final **6/6 passed**, 2 scenarios at 1440×1000, 360×800 and 390×844; real browser/BFF/Nest/PostgreSQL, explicitly **synthetic Auth and Etsy** |
+
+The browser journey creates a connection, syncs it, requests reauthorization from the connected row, observes the retained credential and authenticated observation, cancels without disconnecting, completes a second same-shop reauthorization, rejects replay without a second exchange, and explicitly disconnects. Independent provider/SQL counters prove one active credential, no additional public lookup for reauthorization and no credential plaintext in persisted envelopes. Member access and authority loss are refused by the actual backend. Screenshots show the pending and replacement states; document-overflow checks passed at all three viewports.
+
+**Prerequisite and failure disclosure:** Docker's configured OrbStack Unix socket and the checked alternative local Docker sockets were absent. Per the coordinator's explicit fallback authorization, an entirely fresh Homebrew PostgreSQL 17 cluster was used through a scratch-only Node loader adapter. It checked the owned marker permissions/nonce and actual postmaster PID, data path, loopback port and host. Tracked fixture guards and runners were not changed. Each cluster used fresh data/socket directories, a private password file, SCRAM authentication and a newly reserved loopback port. No shared service or volume was adopted.
+
+The first compiler run exposed five missing inferred `invitationId` properties in the test helper; explicit validated return typing corrected them. Native checkpoints passed39, then40, then final41 cases as recovery/old-grant concurrency coverage was completed; overlapping counts are not additive. The initial browser selection passed3 Member cases and failed3 main journeys because the scratch provider injection still used its earlier transport. The next3 main journeys timed out because the scratch callback Host had been changed after ingress construction. The scratch fixture was corrected to inject the synthetic transport and bind the native callback before application construction; no production ingress/Host rule was weakened. The final6-case run passed. Auth is a signed synthetic HTTP peer, **not GoTrue**; real GoTrue/browser and hosted provider acceptance remain unverified.
+
+**Commands actually run** (`NODE` = `/Users/khuonghuyhieu/.npm/_npx/ef8b185be06dfeb4/node_modules/node/bin/node`, Node24.22.1; `EVIDENCE` = `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-reauth-ffz4w0q9`; `RUN` = `475be1c4de4b938908e1b1855cb34ab3`):
+
+```sh
+"$NODE" node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
+"$NODE" "$EVIDENCE/native-run.mjs"
+# Native runner: --import native-adapter.mjs --test
+# --test-name-pattern='callback envelope|credential envelopes|selected protocol|new consent|malformed tokens|rate limits|owned PostgreSQL and actual Nest HTTP|Etsy lookup'
+# apps/api/build/tests/etsy.test.js
+"$NODE" --experimental-strip-types --test apps/web/tests/functional/etsy-recipient.test.ts apps/web/tests/functional/etsy-client.test.ts apps/web/tests/functional/etsy-connection.test.ts apps/web/tests/functional/etsy-discovery.test.ts
+"$NODE" apps/api/scripts/codegen.mjs --check
+"$NODE" apps/web/scripts/codegen.mjs --check
+APP_SESSION_E2E_RUN_ID="$RUN" "$NODE" apps/web/scripts/app-session-run.mjs verify
+```
+
+The native adapter/runner source, exact command options, hashes and safe native logs are retained in the local evidence receipt; disposable executable scripts and all fresh credential/cluster directories are removed after verification. All three owned browser fixtures, their Nest/Auth/TLS/control listeners, the separate Next visual-smoke server and managed browser tabs were stopped. The staged public-source build, test reports and screenshots remain review evidence, not a published artifact. No owner secret/auth store, real Etsy, production service, install, Git mutation, new worker or reviewer was used. Shared README/PROJECT_STATE, migrations, dependencies, root lock and out-of-scope source remain untouched.
+
 ## Exact OAuth callback issuer compatibility repair
 
 The owner authorized one backend source/local increment on existing `main` at coordinator-reported `c5793e9`, with the prior uncommitted CI-summary patch preserved byte-for-byte. The protected paths are `.github/workflows/be-delivery.yml`, `apps/api/scripts/checks-diagnostics.ts`, `apps/api/tests/ci.test.ts` and `specs/001-connectivity-foundation/plan.md`. No workflow, FE, dependency, configuration, schema or release change is included.

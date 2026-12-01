@@ -1,5 +1,49 @@
 # Implementation Plan: Etsy Connection UI Preview
 
+## Current plan — same-shop reauthorization UI
+
+### Production rollout and Owner verification — proposed
+
+Use the [010 setup, implementation and production acceptance plan](../010-etsy-connectivity/plan.md#setup-implementation-and-production-acceptance). Complete the backend smoke operation before release. Keep the existing Git-to-Vercel delivery. Before the owner starts consent, verify that the serving frontend and backend revisions agree on the three-scope policy and that the same saved shop row is visible in the Owner session. Confirm **Reauthorize** starts a fresh same-shop invitation, its pending status appears separately from the saved connection, and the row returns to the same active shop after the owner completes Etsy consent. Record the hosted UI and callback result independently from the Postman listing/receipt checks.
+
+### Implementation design
+
+Reuse the existing invitation action, session boundary, and recipient bridge. Update the recipient's fixed Etsy destination validation to the new exact scope set while preserving other URL checks and fragment cleanup. Surface reauthorization on the bound connection row and preserve the existing saved connection display during the pending invitation, using only API-provided status. Validate an Owner's same-shop reauthorization from the connected row through confirmation and callback, including cancellation, Member denial, malformed scopes and stale/replayed callbacks. Use the owned synthetic provider and browser fixture. Hosted consent follows compatible frontend and backend release.
+
+### T017 source/local result
+
+**READY_FOR_REVIEW / STOP WRITES.** Reused the existing table, dialog, mutation hook, private creation receipt and recipient bridge. The bound row exposes **Reauthorize** with explicit same-account/shop confirmation and no editable replacement identity. It creates through the existing revision/idempotency contract, never public lookup or a second endpoint. Pending invitation status is separate from saved Connected status; an unchanged authenticated observation survives invitation-only revision changes. Cancellation retains the saved connection, while copy explicitly disclaims any guarantee that Etsy still accepts an old grant.
+
+Recipient validation accepts only the exact unordered three-scope set (`shops_r listings_r transactions_r`) and retains the exact client/callback/PKCE/unique-query-key checks. Confirmation now describes shop, listing and order read access. No listing/order data request or screen was added; the returned business projection and generated types are unchanged.
+
+**Actual checks:** FE Etsy functional23/23; final affected ESLint0; isolated Next16.4.3 production build/TypeScript0; canonical generation checks0; source/stage verification116 matching public inputs with protected inputs unchanged. Final browser **6/6 passed**: connected-row reauthorization/cancel/replacement/replay/disconnect and Member/current-authority denial, each at1440×1000,360×800,390×844. Browser/BFF/Nest/PostgreSQL were real; **Auth and Etsy were synthetic**. This does not replace actual GoTrue or hosted Etsy acceptance. The backend's final41-case owned native-PostgreSQL run and all intermediate failures are recorded in [010's local evidence](../010-etsy-connectivity/plan.md#local-verification--independent-review-complete).
+
+The first browser attempt passed3 Member cases and failed3 journeys at lookup because of scratch transport injection. After that correction,3 journeys timed out at the scratch callback Host binding. Both fixture-only causes were corrected without weakening shipped Host, BFF, Auth or provider checks. The final6-case run passed, not a sum of partial runs. The browser waits now fail with bounded consent-navigation counters rather than an unbounded test promise.
+
+The public application reference was inspected before UI edits; no CSS/font/token change was made. Actual pending desktop and successful360px screenshots were visually inspected; existing ink/paper, readable typography, offset outlines and internal table scrolling remain. E2E checked document overflow at all three widths. The managed reference screenshot helper timed out after explicit matching viewport/light-mode changes (its initial default capture succeeded); **no fresh matched-reference fidelity claim** is made. A separate managed-browser smoke opened the actual local production login and reached the Owner connection screen. Screenshots contain only synthetic fixture information, never the invitation link.
+
+**Exact final FE commands:** `NODE` is the Node24.22.1 executable recorded by010; repository `ROOT=/Users/khuonghuyhieu/Documents/Project/e-commerce/esty-admin`, `RUN=475be1c4de4b938908e1b1855cb34ab3`, `STAGE=$ROOT/apps/web/.openai/app-session-$RUN/project`.
+
+```sh
+# From the repository root:
+APP_SESSION_E2E_RUN_ID="$RUN" "$NODE" apps/web/scripts/app-session-run.mjs stage
+APP_SESSION_E2E_RUN_ID="$RUN" ETSY_INTEGRATION_E2E=1 "$NODE" apps/web/scripts/app-session-run.mjs restage
+# From $STAGE, with empty ambient environment and an owned scratch HOME:
+APP_SESSION_E2E=1 APP_SESSION_E2E_RUN_ID="$RUN" SITE_MODE=draft NEXT_TELEMETRY_DISABLED=1 \
+  "$NODE" "$ROOT/node_modules/next/dist/bin/next" build
+APP_SESSION_E2E=1 APP_SESSION_E2E_RUN_ID="$RUN" ETSY_INTEGRATION_E2E=1 \
+  APP_SESSION_FIXTURE_PATH=/private/tmp/etsy-browser-uAaaJ5/browser.json \
+  PLAYWRIGHT_BROWSERS_PATH=/Users/khuonghuyhieu/Library/Caches/ms-playwright NEXT_TELEMETRY_DISABLED=1 \
+  "$NODE" "$ROOT/node_modules/@playwright/test/cli.js" test --grep 'actual Owner creates|current Member is denied'
+# From apps/web:
+"$NODE" ../../node_modules/eslint/bin/eslint.js \
+  src/features/etsy-connection/etsy-connection-screen.tsx src/features/etsy-connection/use-etsy-connection.ts \
+  src/features/etsy-connection/recipient-model.ts src/features/etsy-connection/recipient-screen.tsx \
+  tests/functional/etsy-recipient.test.ts tests/e2e/etsy-connection.spec.ts --max-warnings=0
+```
+
+The final fixture descriptor above was fresh synthetic material and has been removed with its owned cluster/listeners. It is historical command evidence, not a reusable owner configuration. Final screenshots live in `$STAGE/test-results/etsy-integration-evidence/`: `{desktop-chromium,mobile-chromium,mobile-390-chromium}-{reauthorization-pending,reauthorized,recipient,disconnected}.png`; counter attachments and reports remain under the same stage. Earlier failed-stage reports are retained under the run's `attempts/` directory. No secret read, real provider, deployment, install, Git mutation, new worker or reviewer occurred. Review and compatible FE/BE release remain coordinator-owned gates; T017 source/local completion does not mark hosted adoption complete.
+
 **Branch/base**: `feat/etsy-connection-ui` / `08e68fb91e0cfb74776494eb84709e8eb9b2244b` · **Date**: 2026-11-18 · [Spec](spec.md)
 
 ## Problem / solution / impact
