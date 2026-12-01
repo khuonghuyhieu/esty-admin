@@ -230,6 +230,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/team/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Active Owner only. Reserves a durable attempt before a single Auth create. Replays cannot change credentials or overwrite a later profile edit. */
+        post: operations["createAppAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/team/accounts/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Initiating active Owner only. Password-free completion of a durably confirmed Auth binding. Unknown effects remain fenced for separately authorized operator verification. */
+        post: operations["reconcileAppAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/team/{memberId}": {
         parameters: {
             query?: never;
@@ -486,7 +520,7 @@ export interface components {
         };
         AppError: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthenticated" | "forbidden" | "not_found" | "revision_conflict" | "last_owner" | "invitation_conflict" | "delivery_unavailable" | "dependency_unavailable" | "bootstrap_conflict" | "configuration_unavailable" | "upstream_unavailable" | "upstream_rate_limited" | "reconnect_required" | "outcome_unknown" | "connection_changed" | "connection_busy";
+            code: "invalid_request" | "unauthenticated" | "forbidden" | "not_found" | "revision_conflict" | "last_owner" | "invitation_conflict" | "account_conflict" | "delivery_unavailable" | "dependency_unavailable" | "bootstrap_conflict" | "configuration_unavailable" | "upstream_unavailable" | "upstream_rate_limited" | "reconnect_required" | "outcome_unknown" | "connection_changed" | "connection_busy";
             retryAfterSeconds?: number;
             /** Format: uuid */
             requestId: string;
@@ -522,7 +556,7 @@ export interface components {
             readonly email: string;
             workspace: components["schemas"]["AppWorkspace"];
             membership: components["schemas"]["AppMember"];
-            capabilities: ("profile.read.self" | "profile.update.self" | "team.read" | "team.invite" | "team.invite.manage" | "team.role.assign" | "team.membership.manage" | "workspace.read" | "workspace.update" | "audit.read" | "etsy.connection.read" | "etsy.connection.manage")[];
+            capabilities: ("profile.read.self" | "profile.update.self" | "team.read" | "team.invite" | "team.invite.manage" | "team.role.assign" | "team.membership.manage" | "team.account.create" | "workspace.read" | "workspace.update" | "audit.read" | "etsy.connection.read" | "etsy.connection.manage")[];
         };
         AppNamePatch: {
             /** @description Trimmed nonblank Unicode name; reject control characters and malformed Unicode. */
@@ -544,6 +578,35 @@ export interface components {
         };
         AppMemberResult: {
             member: components["schemas"]["AppMember"];
+        };
+        AppAccountCreate: {
+            /** Format: email */
+            email: string;
+            /** @description Transient initial password; never normalized, returned or persisted by the application. Auth enforces password policy. */
+            password: string;
+            /** @description Trim surrounding whitespace, require 1–100 Unicode code points, reject controls and malformed Unicode before Auth. Replays bind the validated initial value and never overwrite the current profile. */
+            displayName: string;
+            /** @enum {string} */
+            role: "owner" | "member";
+            /** Format: uuid */
+            idempotencyKey: string;
+        };
+        AppAccountReconcile: {
+            /** Format: uuid */
+            idempotencyKey: string;
+        };
+        AppAccountResult: {
+            /** Format: uuid */
+            idempotencyKey: string;
+            /** @constant */
+            outcome: "complete";
+            member: components["schemas"]["AppMember"];
+        } | {
+            /** Format: uuid */
+            idempotencyKey: string;
+            /** @enum {string} */
+            outcome: "incomplete" | "unknown";
+            member: null;
         };
         AppInvitation: {
             /** Format: uuid */
@@ -587,7 +650,7 @@ export interface components {
             /** Format: uuid */
             actorUserId: string;
             /** @enum {string} */
-            action: "workspace.bootstrap" | "profile.update" | "workspace.update" | "membership.update" | "invitation.create" | "invitation.revoke" | "invitation.accept" | "invitation.delivery" | "invitation.reconcile" | "etsy.invitation.create" | "etsy.invitation.cancel" | "etsy.attempt.start" | "etsy.callback" | "etsy.sync" | "etsy.refresh" | "etsy.disconnect" | "etsy.prune";
+            action: "workspace.bootstrap" | "profile.update" | "workspace.update" | "membership.update" | "account.create" | "invitation.create" | "invitation.revoke" | "invitation.accept" | "invitation.delivery" | "invitation.reconcile" | "etsy.invitation.create" | "etsy.invitation.cancel" | "etsy.attempt.start" | "etsy.callback" | "etsy.sync" | "etsy.refresh" | "etsy.disconnect" | "etsy.prune";
             /** Format: uuid */
             targetId: string;
             /** @enum {string} */
@@ -1205,6 +1268,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppMemberPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    createAppAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppAccountCreate"];
+            };
+        };
+        responses: {
+            /** @description Complete, incomplete or unknown provisioning; only complete confirms membership. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppAccountResult"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            409: components["responses"]["AppConflict"];
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    reconcileAppAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppAccountReconcile"];
+            };
+        };
+        responses: {
+            /** @description Current provisioning receipt; completed attempts read the current member without changing it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppAccountResult"];
                 };
             };
             400: components["responses"]["AppBadRequest"];

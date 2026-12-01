@@ -24,7 +24,7 @@ function Sidebar({ section, onNavigate }: { section: Section; onNavigate?: () =>
     <nav className={styles.navigation} aria-label="Application">
       <Link className={section === "dashboard" ? styles.selected : undefined} href={section === "dashboard" ? "#main-content" : "/application"} prefetch={false} aria-current={section === "dashboard" ? "page" : undefined} onNavigate={section === "dashboard" ? undefined : event => { event.preventDefault(); navigate("/application"); }} onClick={onNavigate}><Icon name="dashboard" />Dashboard</Link>
       <Link className={section === "etsy" ? styles.selected : undefined} href="/connections/etsy" prefetch={false} aria-current={section === "etsy" ? "page" : undefined} onNavigate={section === "etsy" ? undefined : event => { event.preventDefault(); navigate("/connections/etsy"); }} onClick={onNavigate}><Icon name="layers" />Etsy connections</Link>
-      <Link className={section === "team" ? styles.selected : undefined} href="/settings/team" prefetch={false} aria-current={section === "team" ? "page" : undefined} onNavigate={section === "team" ? undefined : event => { event.preventDefault(); navigate("/settings/team"); }} onClick={onNavigate}><Icon name="team" />Team <span className={styles.badge}>3</span></Link>
+      <Link className={section === "team" ? styles.selected : undefined} href="/settings/team" prefetch={false} aria-current={section === "team" ? "page" : undefined} onNavigate={section === "team" ? undefined : event => { event.preventDefault(); navigate("/settings/team"); }} onClick={onNavigate}><Icon name="team" />Team</Link>
       <Link className={section === "settings" ? styles.selected : undefined} href="/settings" prefetch={false} aria-current={section === "settings" ? "page" : undefined} onNavigate={section === "settings" ? undefined : event => { event.preventDefault(); navigate("/settings"); }} onClick={onNavigate}><Icon name="settings" />Settings</Link>
     </nav>
   </>;
@@ -97,7 +97,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
           <ProfileMenu />
         </div>
       </header>
-      <p className={styles.sampleNotice}>{section === "dashboard" ? "Sample project content; boards and activity are not connected." : section === "team" ? "Sample team content — not the live workspace member list." : section === "etsy" ? "Etsy access is checked for every operation. Saved status does not prove current shop access." : "Sample settings — changes are not saved."}</p>
+      <p className={styles.sampleNotice}>{section === "dashboard" ? "Sample project content; boards and activity are not connected." : section === "team" ? "Current workspace membership. Account and role changes require Owner access." : section === "etsy" ? "Etsy access is checked for every operation. Saved status does not prove current shop access." : "Sample settings — changes are not saved."}</p>
       <NavigationProgress key={navigationId} pending={navigationPending || !!view.revalidating} revalidating={!navigationPending && !!view.revalidating} />
       <div className={styles.routeBody} inert={navigationPending || view.revalidating} data-route-pending={navigationPending} data-session-revalidating={!!view.revalidating}>
         <BoardSearchContext value={{ query, onQueryChange: setQuery }}>{children}</BoardSearchContext>

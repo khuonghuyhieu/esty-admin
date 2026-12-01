@@ -12,7 +12,8 @@ export async function syntheticAuthPeer() {
   const publicKey = { ...await exportJWK(keys.publicKey), alg: 'ES256', use: 'sig', kid };
   const users = new Map<string, string>();
   const state = { jwksStatus: 200, userStatus: 200, inviteStatus: 200, otpStatus: 200,
-    inviteCode: '', loseInviteAcknowledgement: false, inviteCalls: 0, otpCalls: 0 };
+    inviteCode: '', loseInviteAcknowledgement: false, inviteCalls: 0, otpCalls: 0,
+    accountStatus: 200, accountBody: '{}' };
   let origin = '';
   const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
@@ -40,6 +41,11 @@ export async function syntheticAuthPeer() {
           response.end(JSON.stringify(state.inviteStatus === 200 ? { id: randomUUID() } : { error_code: state.inviteCode }));
         } else { state.otpCalls++; response.statusCode = state.otpStatus; response.end('{}'); }
       });
+      return;
+    }
+    if (path === '/admin/users') {
+      request.resume();
+      request.once('end', () => { response.statusCode = state.accountStatus; response.end(state.accountBody); });
       return;
     }
     response.statusCode = 404; response.end('{}');

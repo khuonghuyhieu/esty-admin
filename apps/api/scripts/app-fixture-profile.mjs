@@ -9,6 +9,25 @@ const timeboxedActivation = Object.freeze({ ...activation, timebox: true });
 export function fixtureProfile(env = process.env) {
   const name = env.APP_SESSION_E2E_PROFILE ?? '006';
   const timebox = env.F001_AUTH_TIMEBOX;
+  if (name === '007') {
+    const nonce = env.F007_RUN_NONCE;
+    if (!/^[a-f0-9]{32}$/.test(nonce ?? '') || (timebox !== undefined && timebox !== 'false')) {
+      throw new Error('Explicit007 nonce and non-timeboxed profile required.');
+    }
+    const selected = { name, project: `esty007-${nonce}`, prefix: 'esty007-',
+      purpose: '007-team-accounts', timebox: false, databasePort: 0, authPort: 0, mailPort: 0, apiPort: 0, webPort: 0 };
+    const reserved = new Set([54322, 55432, 55433, 55440, 55441, 55442, 55443, 55444,
+      55540, 55541, 55542, 55543, 55544, 55644]);
+    for (const [key, field] of [['F005_DB_PORT', 'databasePort'], ['F005_AUTH_PORT', 'authPort'],
+      ['F005_MAIL_PORT', 'mailPort'], ['F005_API_PORT', 'apiPort'], ['F005_WEB_PORT', 'webPort']]) {
+      const value = env[key];
+      if (!/^[1-9]\d{3,4}$/.test(value ?? '') || Number(value) <= 1024 || Number(value) > 65535
+        || reserved.has(Number(value))) throw new Error('Distinct non-reserved007 loopback ports required.');
+      selected[field] = Number(value);
+      reserved.add(Number(value));
+    }
+    return Object.freeze(selected);
+  }
   if (name === '011') {
     const nonce = env.F011_RUN_NONCE;
     if (!/^[a-f0-9]{32}$/.test(nonce ?? '') || (timebox !== undefined && timebox !== 'false')) {

@@ -1,6 +1,6 @@
 export const capabilities = [
   'profile.read.self', 'profile.update.self', 'team.read', 'team.invite',
-  'team.invite.manage', 'team.role.assign', 'team.membership.manage',
+  'team.invite.manage', 'team.role.assign', 'team.membership.manage', 'team.account.create',
   'workspace.read', 'workspace.update', 'audit.read',
   'etsy.connection.read', 'etsy.connection.manage',
 ] as const;

@@ -9,7 +9,7 @@ import { sessionRunProfile } from "../../scripts/app-session-isolation.mjs";
 
 type Identity = "owner" | "member" | "unadmitted" | "disabled";
 interface Fixture {
-  version: 1; nonce: string; purpose: "006-login-session" | "001-production-activation" | "011"; profile?: "006" | "activation001" | "011"; jwtExpirySeconds: number;
+  version: 1; nonce: string; purpose: "006-login-session" | "001-production-activation" | "011" | "007-team-accounts"; profile?: "006" | "activation001" | "011" | "007"; jwtExpirySeconds: number;
   webEnv: Record<string, string>;
   identities: Record<Identity, { email: string; password: string; userId: string }>;
   control: { socketPath: string; nonce: string };
@@ -46,7 +46,7 @@ export function sessionFixture(): Fixture {
   return value;
 }
 
-export async function fixtureControl(operation: "status" | "set-member" | "register-session" | "issue-session" | "replay" | "fault" | "etsy-reset" | "etsy-membership" | "etsy-lookup" | "etsy-complete" | "etsy-counts", fields: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+export async function fixtureControl(operation: "status" | "set-member" | "register-session" | "issue-session" | "replay" | "fault" | "etsy-reset" | "etsy-membership" | "etsy-lookup" | "etsy-complete" | "etsy-counts" | "team-address" | "team-register", fields: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const fixture = sessionFixture();
   const socket = lstatSync(fixture.control.socketPath);
   if (!socket.isSocket() || socket.isSymbolicLink() || (socket.mode & 0o777) !== 0o600 || socket.uid !== process.getuid?.()) throw new Error("Unsafe private fixture socket");

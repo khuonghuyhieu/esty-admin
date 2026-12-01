@@ -17,6 +17,7 @@ import { decodePhaseInput } from './activation-inputs.js';
 import { manifestDigest } from './migrations.js';
 import type { Manifest, MigrationReport } from './migrations.js';
 import { activationSchema } from '../src/config/schema-transition.js';
+import { migrationManifest } from '../src/generated/migrations.js';
 import { confirmRoutineSelection, loadRoutineContext, readRoutineRequest, readRoutineSelection, routineApproval,
   validateRoutineSelection, verifyRoutineBundle, verifyRoutineTransfer } from './routine-retained.mjs';
 import { githubReader } from './activation-retained.mjs';
@@ -958,7 +959,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       .map(file => ({ ...file, path: file.path.slice(9) }));
     const expectedDirectories = isolated.manifest.directories.filter(entry => entry.path.startsWith('operator/'))
       .map(entry => ({ ...entry, path: entry.path.slice(9) }));
-    if (canonical(executing.files) !== canonical(expectedFiles) || canonical(executing.directories) !== canonical(expectedDirectories)) {
+    if (canonical(executing.files) !== canonical(expectedFiles) || canonical(executing.directories) !== canonical(expectedDirectories)
+      || (request.mode === 'etsy-strict-cutover' && manifestDigest(migrationManifest) !== request.schema.targetDigest)) {
       throw new Error('Executing operator differs from the tested artifact.');
     }
     terminal = await runRoutinePhase({ artifact: isolated, request, env: process.env, cli, reports, signal, emit: false, trace });

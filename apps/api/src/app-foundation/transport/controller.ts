@@ -38,6 +38,20 @@ export class AppController {
     return this.service.team(identity, query, signal);
   }
 
+  @Post('team/accounts')
+  @HttpCode(200)
+  createAccount(@Req() request: AppRequest, @Body() body: unknown) {
+    const { identity, requestId, signal } = requestContext(request);
+    return this.service.createAccount(identity, body, requestId, signal);
+  }
+
+  @Post('team/accounts/reconcile')
+  @HttpCode(200)
+  reconcileAccount(@Req() request: AppRequest, @Body() body: unknown) {
+    const { identity, requestId, signal } = requestContext(request);
+    return this.service.reconcileAccount(identity, body, requestId, signal);
+  }
+
   @Patch('team/:memberId')
   updateMember(@Req() request: AppRequest, @Param('memberId') memberId: string, @Body() body: unknown) {
     const { identity, requestId, signal } = requestContext(request);

@@ -27,7 +27,7 @@ import { inspectAppRoles, parseAppRoleInputs, AppRoleError } from '../scripts/ap
 type Me = components['schemas']['AppMe'];
 type MemberResult = components['schemas']['AppMemberResult'];
 type InvitationResult = components['schemas']['AppInvitationResult'];
-type Tokens = { access_token: string; refresh_token: string; user: { id: string; email: string } };
+type Tokens = { access_token: string; refresh_token: string; expires_in: number; user: { id: string; email: string } };
 const password = 'Synthetic-Password-005!safe';
 const profile = fixtureProfile();
 const authOrigin = `http://127.0.0.1:${profile.authPort}`;
@@ -520,4 +520,313 @@ test('006 current-session support with actual GoTrue and current membership', {
       /Wrong fixture nonce/);
     assert.equal((await support.api<Me>('/me', await support.login('member'))).body.membership.status, 'active');
   });
+});
+
+test('007 real Auth account provisioning and current role administration', {
+  timeout: 180000, skip: profile.name !== '007',
+}, async t => {
+  const fixture = await readOwnedFixture();
+  const support = await createSessionSupport(fixture.env.F005_FIXTURE_DIRECTORY!, fixture.state.nonce);
+  t.after(async () => { try { await support.close(); } finally { await fixture.admin.end(); } });
+  const owner = await support.login('owner');
+  const memberTokens = await support.login('member');
+  const initial = (await support.api<Me>('/me', owner)).body;
+  const workspaceId = initial.workspace.id;
+  type Account = components['schemas']['AppAccountResult'];
+  const secret = 'Synthetic-007-password-canary!';
+  const originalCreate = AuthAdmin.prototype.createAccount;
+  async function input(label: string, role: 'owner' | 'member' = 'member', name = label) {
+    const address = await support.control({ nonce: support.nonce, operation: 'team-address', label });
+    assert.ok('email' in address);
+    return { email: address.email as string, password: secret, displayName: name, role, idempotencyKey: randomUUID() };
+  }
+  async function register(email: string) {
+    await support.control({ nonce: support.nonce, operation: 'team-register', email });
+  }
+  async function accountLogin(email: string) {
+    const result = await support.auth<Tokens>('/token?grant_type=password', { email, password: secret });
+    assert.equal(result.status, 200);
+    return result.body;
+  }
+  async function count(email: string) {
+    const result = await fixture.admin.query(`SELECT
+      (SELECT count(*)::integer FROM auth.users WHERE lower(email)=$1) AS auth,
+      (SELECT count(*)::integer FROM app_private.memberships m JOIN auth.users u ON m.user_id=u.id WHERE lower(u.email)=$1 AND m.workspace_id=$2) AS memberships,
+      (SELECT count(*)::integer FROM app_private.audit_events a JOIN auth.users u ON a.target_id=u.id WHERE lower(u.email)=$1 AND a.workspace_id=$2 AND a.action='account.create') AS audits`,
+    [email.toLowerCase(), workspaceId]);
+    return result.rows[0];
+  }
+
+  await t.test('Member, disabled and unadmitted callers cannot provision or change roles; last Owner survives races', async () => {
+    const body = { email: 'denied007@example.test', password: secret, displayName: 'Denied', role: 'member', idempotencyKey: randomUUID() };
+    for (const actor of [memberTokens, await support.login('disabled'), await support.login('unadmitted')]) {
+      assert.equal((await support.api('/team/accounts', actor, body)).status, 403);
+      assert.equal((await support.api(`/team/${initial.profile.userId}`, actor, { role: 'member', revision: 1 }, 'PATCH')).status, 403);
+    }
+    assert.deepEqual(await count(body.email), { auth: 0, memberships: 0, audits: 0 });
+    assert.equal((await support.api('/team', memberTokens)).status, 200);
+    assert.equal((await support.api(`/team/${initial.profile.userId}`, owner, { role: 'member', revision: 1 }, 'PATCH')).status, 409);
+    const promoted = await support.api<MemberResult>(`/team/${support.identities.member.userId}`, owner, { role: 'owner', revision: 1 }, 'PATCH');
+    assert.equal(promoted.status, 200);
+    const race = await Promise.all([
+      support.api(`/team/${initial.profile.userId}`, owner, { role: 'member', revision: 1 }, 'PATCH'),
+      support.api(`/team/${support.identities.member.userId}`, memberTokens, { role: 'member', revision: promoted.body.member.revision }, 'PATCH'),
+    ]);
+    assert.equal(race.filter(result => result.status === 200).length, 1);
+    assert.ok(race.some(result => result.status === 409));
+    assert.equal((await fixture.admin.query("SELECT count(*)::integer AS n FROM app_private.memberships WHERE workspace_id=$1 AND role_code='owner' AND status='active'", [workspaceId])).rows[0].n, 1);
+    await fixture.admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [workspaceId, initial.profile.userId]);
+    await fixture.admin.query("UPDATE app_private.memberships SET role_code='member',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [workspaceId, support.identities.member.userId]);
+  });
+
+  await t.test('missing separate provisioning authority fails before reserving or creating an identity', async () => {
+    const body = { email: `missing007-${randomUUID()}@example.test`, password: secret, displayName: 'No Authority', role: 'member', idempotencyKey: randomUUID() };
+    const disabled = t.mock.getter(AuthAdmin.prototype, 'provisioningEnabled', () => false);
+    try {
+      const result = await support.api('/team/accounts', owner, body);
+      assert.equal(result.status, 503);
+      assert.deepEqual(await count(body.email), { auth: 0, memberships: 0, audits: 0 });
+      assert.equal((await fixture.admin.query('SELECT count(*)::integer AS n FROM app_private.account_provisioning WHERE email=$1', [body.email])).rows[0].n, 0);
+      assert.equal(JSON.stringify(result.body).includes(secret), false);
+    } finally { disabled.mock.restore(); }
+  });
+
+  await t.test('name validation occurs before Auth and preserves Unicode boundaries', async () => {
+    let effects = 0;
+    const spy = t.mock.method(AuthAdmin.prototype, 'createAccount', async function (this: AuthAdmin, ...args: Parameters<AuthAdmin['createAccount']>) {
+      effects++; return originalCreate.apply(this, args);
+    });
+    try {
+      for (const name of ['', '  ', 'a\n', '\ud800', '😀'.repeat(101)]) {
+        assert.equal((await support.api('/team/accounts', owner, { email: 'invalid-name007@example.test', password: secret,
+          displayName: name, role: 'member', idempotencyKey: randomUUID() })).status, 400);
+      }
+      assert.equal(effects, 0);
+    } finally { spy.mock.restore(); }
+    const body = await input('unicode', 'member', `  ${'😀'.repeat(100)}  `);
+    const result = await support.api<Account>('/team/accounts', owner, body);
+    assert.equal(result.status, 200); assert.equal(result.body.outcome, 'complete');
+    assert.equal(result.body.member?.displayName, '😀'.repeat(100));
+    await register(body.email);
+  });
+
+  let createdOwner: Tokens;
+  await t.test('both roles sign in normally with their supplied names; existing login remains unchanged', async () => {
+    for (const role of ['owner', 'member'] as const) {
+      const body = await input(`created-${role}`, role, `  Created ${role}  `);
+      const result = await support.api<Account>('/team/accounts', owner, body);
+      assert.equal(result.status, 200); assert.equal(result.body.outcome, 'complete');
+      await register(body.email);
+      const tokens = await accountLogin(body.email);
+      if (role === 'owner') createdOwner = tokens;
+      const me = await support.api<Me>('/me', tokens);
+      assert.equal(me.status, 200); assert.equal(me.body.profile.displayName, `Created ${role}`);
+      assert.equal(me.body.membership.role, role);
+      assert.equal(me.body.capabilities.includes('team.account.create'), role === 'owner');
+      assert.deepEqual(await count(body.email), { auth: 1, memberships: 1, audits: 1 });
+      assert.equal(JSON.stringify(result.body).includes(secret), false);
+    }
+    assert.equal((await support.api<Me>('/me', await support.login('owner'))).body.profile.displayName, initial.profile.displayName);
+  });
+
+  await t.test('same-key replay binds normalized name and never overwrites a later self edit', async () => {
+    const body = await input('replay', 'member', '  Initial Name  ');
+    assert.equal((await support.api<Account>('/team/accounts', owner, body)).body.outcome, 'complete');
+    await register(body.email);
+    const tokens = await accountLogin(body.email);
+    assert.equal((await support.api('/me', tokens, { displayName: 'User Edited Name', revision: 1 }, 'PATCH')).status, 200);
+    const replay = await support.api<Account>('/team/accounts', owner, { ...body, displayName: 'Initial Name', password: 'different-ignored-password' });
+    assert.equal(replay.body.member?.displayName, 'User Edited Name');
+    assert.equal((await support.api('/team/accounts', owner, { ...body, displayName: 'Changed Name' })).status, 409);
+    assert.equal((await support.api('/team/accounts', owner, { ...body, role: 'owner' })).status, 409);
+    assert.equal((await support.api('/team/accounts/reconcile', createdOwner!, { idempotencyKey: body.idempotencyKey })).status, 403);
+    assert.equal((await support.api<Account>('/team/accounts/reconcile', owner, { idempotencyKey: body.idempotencyKey })).body.member?.displayName, 'User Edited Name');
+    assert.equal((await accountLogin(body.email)).user.id, tokens.user.id);
+    assert.deepEqual(await count(body.email), { auth: 1, memberships: 1, audits: 1 });
+  });
+
+  await t.test('concurrent same-key requests produce one Auth effect and one finalized membership', async () => {
+    const body = await input('same-key-race');
+    let effects = 0;
+    const spy = t.mock.method(AuthAdmin.prototype, 'createAccount', async function (this: AuthAdmin, ...args: Parameters<AuthAdmin['createAccount']>) {
+      effects++; return originalCreate.apply(this, args);
+    });
+    try {
+      const results = await Promise.all([support.api<Account>('/team/accounts', owner, body), support.api<Account>('/team/accounts', owner, body)]);
+      assert.ok(results.every(result => result.status === 200 && ['unknown', 'complete'].includes(result.body.outcome)));
+      assert.equal((await support.api<Account>('/team/accounts/reconcile', owner, { idempotencyKey: body.idempotencyKey })).body.outcome, 'complete');
+      assert.equal(effects, 1);
+      await register(body.email);
+      assert.deepEqual(await count(body.email), { auth: 1, memberships: 1, audits: 1 });
+    } finally { spy.mock.restore(); }
+  });
+
+  await t.test('different-key concurrent creates and stored case aliases cannot adopt or reset accounts', async () => {
+    const body = await input('race');
+    const race = await Promise.all([support.api('/team/accounts', owner, body),
+      support.api('/team/accounts', owner, { ...body, idempotencyKey: randomUUID() })]);
+    assert.equal(race.filter(result => result.status === 200).length, 1);
+    assert.equal(race.filter(result => result.status === 409).length, 1);
+    await register(body.email);
+    assert.deepEqual(await count(body.email), { auth: 1, memberships: 1, audits: 1 });
+    for (const identity of [support.identities.member, support.identities.unadmitted]) {
+      const result = await support.api('/team/accounts', owner, { ...body, email: identity.email.toUpperCase(), role: 'owner', idempotencyKey: randomUUID() });
+      assert.equal(result.status, 409);
+      assert.equal((await support.auth('/token?grant_type=password', { email: identity.email, password: identity.password })).status, 200);
+    }
+    assert.equal((await support.api('/me', await support.login('unadmitted'))).status, 403);
+  });
+
+  await t.test('weak-password rejection permits a fresh corrected attempt but never replays the old credential', async () => {
+    const body = await input('password-policy');
+    assert.equal((await support.api('/team/accounts', owner, { ...body, password: 'x' })).status, 400);
+    assert.equal((await support.api('/team/accounts', owner, body)).status, 400);
+    assert.deepEqual(await count(body.email), { auth: 0, memberships: 0, audits: 0 });
+    assert.equal((await support.api<Account>('/team/accounts', owner, { ...body, idempotencyKey: randomUUID() })).body.outcome, 'complete');
+    await register(body.email);
+  });
+
+  await t.test('lost Auth acknowledgement fences same and different keys; email match is not reconciliation evidence', async () => {
+    const body = await input('unknown');
+    let effects = 0;
+    const fault = t.mock.method(AuthAdmin.prototype, 'createAccount', async function (this: AuthAdmin, ...args: Parameters<AuthAdmin['createAccount']>) {
+      effects++; const result = await originalCreate.apply(this, args); assert.equal(result.outcome, 'confirmed');
+      return { outcome: 'unknown' as const };
+    });
+    try {
+      assert.equal((await support.api<Account>('/team/accounts', owner, body)).body.outcome, 'unknown');
+      await register(body.email);
+      assert.equal((await support.api<Account>('/team/accounts', owner, body)).body.outcome, 'unknown');
+      assert.equal((await support.api('/team/accounts', owner, { ...body, idempotencyKey: randomUUID() })).status, 409);
+      assert.equal((await support.api<Account>('/team/accounts/reconcile', owner, { idempotencyKey: body.idempotencyKey })).body.outcome, 'unknown');
+      assert.equal(effects, 1);
+      assert.equal((await support.api('/me', await accountLogin(body.email))).status, 403);
+      assert.deepEqual(await count(body.email), { auth: 1, memberships: 0, audits: 0 });
+    } finally { fault.mock.restore(); }
+  });
+
+  await t.test('confirmed Auth with failed membership commit reconciles once without a password', async () => {
+    const body = await input('partial', 'member', 'Partial Member');
+    await fixture.admin.query(`CREATE FUNCTION public.f007_fail_profile() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.display_name='Partial Member' THEN RAISE EXCEPTION 'synthetic_finalization_failure'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER f007_fail_profile BEFORE INSERT ON app_private.profiles FOR EACH ROW EXECUTE FUNCTION public.f007_fail_profile()`);
+    try {
+      const result = await support.api<Account>('/team/accounts', owner, body);
+      assert.equal(result.status, 200); assert.equal(result.body.outcome, 'incomplete');
+      await register(body.email);
+      assert.deepEqual(await count(body.email), { auth: 1, memberships: 0, audits: 0 });
+      assert.equal((await support.api('/me', await accountLogin(body.email))).status, 403);
+    } finally {
+      await fixture.admin.query('DROP TRIGGER f007_fail_profile ON app_private.profiles; DROP FUNCTION public.f007_fail_profile()');
+    }
+    for (let i = 0; i < 2; i++) assert.equal((await support.api<Account>('/team/accounts/reconcile', owner, { idempotencyKey: body.idempotencyKey })).body.outcome, 'complete');
+    assert.deepEqual(await count(body.email), { auth: 1, memberships: 1, audits: 1 });
+    assert.equal((await support.api<Me>('/me', await accountLogin(body.email))).body.profile.displayName, 'Partial Member');
+  });
+
+  await t.test('failed Auth-ID persistence stays unknown and cannot create again', async () => {
+    const body = await input('binding-failure');
+    await fixture.admin.query(`CREATE FUNCTION public.f007_fail_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.state='confirmed' THEN RAISE EXCEPTION 'synthetic_binding_failure'; END IF; RETURN NEW; END $$;
+      CREATE TRIGGER f007_fail_binding BEFORE UPDATE ON app_private.account_provisioning FOR EACH ROW EXECUTE FUNCTION public.f007_fail_binding()`);
+    try {
+      assert.equal((await support.api<Account>('/team/accounts', owner, body)).body.outcome, 'unknown');
+      await register(body.email);
+    } finally { await fixture.admin.query('DROP TRIGGER f007_fail_binding ON app_private.account_provisioning; DROP FUNCTION public.f007_fail_binding()'); }
+    assert.equal((await support.api<Account>('/team/accounts/reconcile', owner, { idempotencyKey: body.idempotencyKey })).body.outcome, 'unknown');
+    assert.equal((await support.api('/team/accounts', owner, { ...body, idempotencyKey: randomUUID() })).status, 409);
+    assert.deepEqual(await count(body.email), { auth: 1, memberships: 0, audits: 0 });
+  });
+
+  await t.test('lost completion acknowledgement reads committed state without duplicate profile or audit', async () => {
+    const body = await input('commit-ack');
+    const transaction = AppDatabase.prototype.transaction;
+    let lost = false;
+    const fault = t.mock.method(AppDatabase.prototype, 'transaction', async function (this: AppDatabase, ...args: Parameters<AppDatabase['transaction']>) {
+      const result = await transaction.apply(this, args);
+      if (!lost && result && typeof result === 'object' && 'outcome' in result && result.outcome === 'complete') {
+        lost = true; throw new AppError('dependency_unavailable');
+      }
+      return result;
+    });
+    try {
+      assert.equal((await support.api<Account>('/team/accounts', owner, body)).body.outcome, 'complete');
+      assert.equal(lost, true); await register(body.email);
+      assert.deepEqual(await count(body.email), { auth: 1, memberships: 1, audits: 1 });
+    } finally { fault.mock.restore(); }
+  });
+
+  await t.test('authority revoked during Auth leaves confirmed identity unadmitted until authorized reconciliation', async () => {
+    const body = await input('revoked-actor');
+    const fault = t.mock.method(AuthAdmin.prototype, 'createAccount', async function (this: AuthAdmin, ...args: Parameters<AuthAdmin['createAccount']>) {
+      const result = await originalCreate.apply(this, args);
+      await fixture.admin.query("UPDATE app_private.memberships SET role_code='member',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [workspaceId, initial.profile.userId]);
+      return result;
+    });
+    try {
+      assert.equal((await support.api('/team/accounts', owner, body)).status, 403); await register(body.email);
+      assert.deepEqual(await count(body.email), { auth: 1, memberships: 0, audits: 0 });
+      assert.equal((await support.api('/team/accounts/reconcile', owner, { idempotencyKey: body.idempotencyKey })).status, 403);
+    } finally {
+      fault.mock.restore();
+      await fixture.admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [workspaceId, initial.profile.userId]);
+    }
+    assert.equal((await support.api<Account>('/team/accounts/reconcile', owner, { idempotencyKey: body.idempotencyKey })).body.outcome, 'complete');
+  });
+
+  await t.test('role revisions and current access update without changing status or credentials', async () => {
+    const before = (await support.api<Me>('/me', memberTokens)).body;
+    const target = before.membership;
+    assert.equal((await support.api(`/team/${target.userId}`, owner, { role: 'owner', revision: target.revision - 1 }, 'PATCH')).status, 409);
+    const promoted = await support.api<MemberResult>(`/team/${target.userId}`, owner, { role: 'owner', revision: target.revision }, 'PATCH');
+    assert.equal(promoted.status, 200);
+    assert.equal((await support.api<Me>('/me', memberTokens)).body.capabilities.includes('team.account.create'), true);
+    assert.equal((await support.api(`/team/${target.userId}`, owner, { role: 'member', revision: promoted.body.member.revision }, 'PATCH')).status, 200);
+    const after = (await support.api<Me>('/me', memberTokens)).body;
+    assert.equal(after.membership.status, target.status); assert.equal(after.capabilities.includes('team.account.create'), false);
+    assert.equal((await support.api('/me', await support.login('member'))).status, 200);
+    const disabled = (await support.api<components['schemas']['AppMemberPage']>('/team', owner)).body.items.find(row => row.userId === support.identities.disabled.userId)!;
+    assert.equal((await support.api(`/team/${disabled.userId}`, owner, { role: 'owner', revision: disabled.revision }, 'PATCH')).status, 400);
+    assert.equal((await support.api('/me', await support.login('disabled'))).status, 403);
+  });
+
+  await t.test('application persistence and responses contain no initial password or credential fingerprint', async () => {
+    const rows = await fixture.admin.query(`SELECT row_to_json(a) AS row FROM app_private.account_provisioning a WHERE workspace_id=$1
+      UNION ALL SELECT row_to_json(e) FROM app_private.audit_events e WHERE workspace_id=$1`, [workspaceId]);
+    const serialized = JSON.stringify(rows.rows);
+    assert.equal(serialized.includes(secret), false);
+    for (const { row } of rows.rows) assert.ok(Object.keys(row).every(key => !/password|credential_fingerprint/.test(key)));
+    const roster = await support.api('/team', owner);
+    assert.equal(JSON.stringify(roster.body).includes(secret), false);
+    assert.equal((await fixture.admin.query("SELECT has_table_privilege('app_runtime','app_private.account_provisioning','DELETE') AS deletion, has_schema_privilege('authenticated','app_private','USAGE') AS public_access")).rows[0].deletion, false);
+  });
+});
+
+test('007 Auth result binding and safe rejection never disclose provider bodies', async t => {
+  const peer = await syntheticAuthPeer();
+  t.after(() => peer.close());
+  const adapter = new AuthAdmin({ ...peer.config, provisioningKey: 'synthetic007-provisioning' });
+  const input = { email: 'synthetic007@example.test', password: 'Password-007-provider-canary!', userId: randomUUID(), correlation: randomUUID() };
+  const confirmed = { id: input.userId, email: input.email, email_confirmed_at: new Date(0).toISOString(),
+    is_anonymous: false, app_metadata: { team_provisioning: input.correlation } };
+  for (const changes of [{ id: randomUUID() }, { email: 'different@example.test' },
+    { email_confirmed_at: null }, { is_anonymous: true }, { app_metadata: { team_provisioning: randomUUID() } }]) {
+    peer.state.accountBody = JSON.stringify({ ...confirmed, ...changes, password: input.password });
+    assert.deepEqual(await adapter.createAccount(input, new AbortController().signal), { outcome: 'unknown' });
+  }
+  peer.state.accountBody = JSON.stringify(confirmed);
+  assert.deepEqual(await adapter.createAccount(input, new AbortController().signal), { outcome: 'confirmed', userId: input.userId });
+  for (const [status, code, expected] of [
+    [422, 'email_exists', { outcome: 'rejected', code: 'account_conflict' }],
+    [422, 'weak_password', { outcome: 'rejected', code: 'invalid_request' }],
+    [403, 'not_admin', { outcome: 'rejected', code: 'configuration_unavailable' }],
+    [500, 'unexpected_failure', { outcome: 'unknown' }],
+    [422, 'unknown_provider_code', { outcome: 'unknown' }],
+  ] as const) {
+    peer.state.accountStatus = status;
+    peer.state.accountBody = JSON.stringify({ error_code: code, msg: input.password });
+    const result = await adapter.createAccount(input, new AbortController().signal);
+    assert.deepEqual(result, expected);
+    assert.equal(JSON.stringify(result).includes(input.password), false);
+  }
 });

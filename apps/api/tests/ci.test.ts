@@ -12,6 +12,7 @@ import { cp, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile }
 import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { rootCertificates } from 'node:tls';
+import { Client, Pool } from 'pg';
 import { gunzipSync } from 'node:zlib';
 import { artifactTarget, assembleArtifact, canonical, inventory, readArtifactFile, removeArtifactTree, sha256, verifyArtifact } from '../scripts/artifact.js';
 import type { FileRecord, VerifiedArtifact } from '../scripts/artifact.js';
@@ -33,6 +34,7 @@ import type { CommandResult } from '../scripts/ci-tools.js';
 import { routineContext, loadRoutineContext, withRoutineDiagnostics, resolveRoutine, selectRoutine, validateRoutineSelection, confirmRoutineSelection,
   readRoutineSelection, extractRoutineBundle, admitHeldProduction, heldClaimStep, replacementClaimStep, readinessClaimStep, recoveryClaimStep, heldRunnerPaths } from '../scripts/routine-retained.mjs';
 import { migrationManifest } from '../src/generated/migrations.js';
+import { etsyReleaseManifest, validateEtsyReleasePacket, verifyEtsyArtifact, verifyEtsyOwnerExecution } from '../scripts/etsy-release.js';
 import { activationPhases, appendActivationEvent, createActivationJournal, finishActivationJournal, importFrontendJournal,
   readActivationJournal, reserveActivationJournal, saveActivationConfigurationReceipt } from '../scripts/activation-journal.js';
 import type { ActivationPacket, ActivationPhase } from '../scripts/activation-journal.js';
@@ -44,7 +46,7 @@ import { configureActivation, observeAppMetadata, AppMetadataError, ActivationCo
 import type { ActivationConfigurationReceipt } from '../scripts/activation-configuration.js';
 import { readEvidence, writeReleaseEvidence } from '../scripts/release-journal.js';
 import { activationSchema, assertActivationManifest } from '../src/config/schema-transition.js';
-import { approvedSchema, authorizeRoutineMigration, confirmedMigration, continueRoutineMigration, routinePacket } from '../scripts/ci-migrations.js';
+import { approvedSchema, authorizeRoutineMigration, confirmedMigration, continueRoutineMigration, routinePacket, runStrictRoutinePhase } from '../scripts/ci-migrations.js';
 import type { RoutineMigrationPacket, RoutineSchema } from '../scripts/ci-migrations.js';
 import type { RoutineDeliveryApproval, RoutineProvider } from '../scripts/ci-provider.js';
 import type { MigrationReport } from '../scripts/migrations.js';
@@ -831,7 +833,8 @@ const run: RunIdentity = { revision: 'a'.repeat(40), tree: 'b'.repeat(40), run: 
 const credentials = { github: 'synthetic-github-token', vercel: 'synthetic-vercel-token', bearer: 'c'.repeat(64), bypass: 'synthetic-platform-bypass' };
 
 function releaseRequest(mode: 'current-schema-only' | 'versioned-migration' | 'etsy-strict-cutover' = 'current-schema-only') {
-  const previous = migrationManifest.slice(0, 3), target = mode === 'current-schema-only' ? previous : migrationManifest;
+  const previous = migrationManifest.slice(0, 3);
+  const target = mode === 'current-schema-only' ? previous : mode === 'etsy-strict-cutover' ? etsyReleaseManifest : migrationManifest;
   return {
     version: 1, mode, repository, target: 'supabase:abcdefghijklmnopqrst', controller: { ...run, revision: 'c'.repeat(40) },
     producer: { ...run, run: '122' }, artifactId: '456', artifactDigest: 'd'.repeat(64), sourceDigest: '0'.repeat(64),
@@ -859,6 +862,45 @@ test('L0 request admits independently approved modes without treating bundle dec
     assert.equal(admitted.producer.run, '122', 'Admission snapshots the approved identities');
     assert.throws(() => { admitted.producer.run = '999'; }, TypeError);
   }
+});
+
+test('historical strict approval does not authorize later schemas or a different executing application', async t => {
+  const historical = await strictReleaseFixture(); t.after(historical.dispose);
+  const current = await activationArtifact(); t.after(current.dispose);
+  const packet = historical.packet;
+  assert.equal(validateEtsyReleasePacket(packet, historical.packetDigest).targetDigest,
+    '1abeceddcc07eadf5b7929ed52a786ec8a807a73568f1e214bfab556c3859540');
+  assert.equal(verifyEtsyArtifact(packet, historical.artifact.root).digest, historical.artifact.digest);
+  assert.throws(() => verifyEtsyOwnerExecution(packet, historical.artifact.root));
+  assert.throws(() => verifyEtsyArtifact(packet, current.artifact.root));
+  for (const target of [migrationManifest, etsyReleaseManifest.map((entry, index) =>
+    index === 3 ? { ...entry, sha256: '0'.repeat(64) } : entry)]) {
+    const changed = { ...packet, targetDigest: sha256(JSON.stringify(target)) };
+    assert.throws(() => validateEtsyReleasePacket(changed, sha256(canonical(changed))));
+  }
+  const compatible = releaseRequest('versioned-migration');
+  assert.deepEqual(validateReleaseRequest(compatible, releaseApproval(compatible)).schema.target, migrationManifest);
+  const widened = { ...compatible, mode: 'etsy-strict-cutover',
+    migration: { ...compatible.migration, compatibilityApproval: null, maintenanceApproval: '8'.repeat(64) } };
+  assert.throws(() => validateReleaseRequest(widened, releaseApproval(widened)));
+  let effects = 0;
+  const forbidden = () => { effects++; throw new Error('Historical evidence does not grant execution authority'); };
+  t.mock.method(globalThis, 'fetch', forbidden);
+  t.mock.method(Client.prototype, 'connect', forbidden); t.mock.method(Pool.prototype, 'connect', forbidden);
+  t.mock.method(childProcess, 'spawn', forbidden); syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const directory = join(historical.root, 'unapproved-strict-execution');
+  for (const artifact of [historical.artifact, current.artifact]) {
+    const request = artifact === historical.artifact
+      ? { ...historical.request, controller: { ...historical.request.controller, revision: '0'.repeat(40) } }
+      : historical.request;
+    for (const action of ['authorize', 'history', 'held', 'migrate', 'deliver']) {
+      await assert.rejects(runStrictRoutinePhase({ artifact, request, env: historical.env, action,
+        cli: historical.cli, directory, signal: AbortSignal.timeout(10000) }));
+    }
+  }
+  assert.equal(effects, 0);
+  assert.equal(fs.existsSync(directory), false);
 });
 
 test('L0 partial, self-approved and cross-bound requests refuse before synthetic transport', () => {
@@ -3848,8 +3890,7 @@ test('post-repair and fixed correction native CREATE preserve forced prebuilt st
 });
 
 
-test('L5 current four-entry source refuses historical activation before provider or CLI effects', async t => {
-  assert.equal(migrationManifest.length, 4);
+test('L5 current source refuses historical activation before provider or CLI effects', async t => {
   assert.throws(() => assertActivationManifest());
   const f = await activationArtifact(); t.after(f.dispose);
   const h = harness(f.artifact);

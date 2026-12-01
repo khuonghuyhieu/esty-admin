@@ -22,7 +22,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReleaseJournal, describeRetainedRun, readReleaseJournal, writeReleaseEvidence } from '../scripts/release-journal.js';
 import type { ReleaseBinding, SupersessionApproval } from '../scripts/release-journal.js';
 import { bounded } from '../scripts/bounded.js';
-import { etsyReleasePhases, etsyProviderOperations, runEtsyReleasePhase, validateEtsyReleasePacket, heldContinuationPhases,
+import { etsyReleaseManifest, etsyReleasePhases, etsyProviderOperations, runEtsyReleasePhase, validateEtsyReleasePacket, heldContinuationPhases,
   heldEtsyIncident, etsyReplacement, etsyReadinessReplacement, continuationCandidate, continuationClaimKey,
   validateEtsyContinuationApproval, verifyHeldEtsyReceipts, verifyStoppedEtsyContinuation, verifyStoppedReadinessContinuation,
   verifyCommittedEtsyContinuation, promoteRecoveryPhases } from '../scripts/etsy-release.js';
@@ -35,7 +35,7 @@ import { ChecksDiagnostics, safeReleaseError } from '../scripts/checks-diagnosti
 import type { MigrationReport } from '../scripts/migrations.js';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { readEvidence } from '../scripts/release-journal.js';
-import { ReleaseDiagnostics, ReleaseOutcome, approvedRoutineRequest, validateReleaseResult, deliver } from '../scripts/ci-delivery.js';
+import { ReleaseDiagnostics, ReleaseOutcome, approvedRoutineRequest, validateReleaseRequest, validateReleaseResult, deliver } from '../scripts/ci-delivery.js';
 import { historicalHandoffDigest, proveCompletedRecovery, proveFailedAuthorizations, proveHistoricalHandoff } from '../scripts/historical-release.js';
 import { rootCertificates } from 'node:tls';
 import approvedTarget from '../config/hosted-target.example.json' with { type: 'json' };
@@ -179,8 +179,9 @@ test('ordinary release and follow-on retain genuine recovery authority after Act
       assert.equal(h.statuses[0]!.description, 'accepted:dpl_candidate');
       assert.equal(h.receipts.find(row => row.phase === 'accepted')!.artifact, f.artifact.digest);
       assert.ok(h.effects.predecessorHttp >= 8);
-      assert.equal((payload.releaseRequest as any).migration, null);
-      assert.deepEqual((payload.releaseRequest as any).schema.before, migrationManifest);
+      const reservedRequest = validateReleaseRequest(payload.releaseRequest, { version: 1, requestDigest: h.schema.requestDigest });
+      assert.equal(reservedRequest.migration, null);
+      assert.deepEqual(reservedRequest.schema.before, f.artifact.manifest.migrations);
 
       // A later routine request follows the new accepted application, not the old recovery controller.
       const entry = { id: 9000000, sha: h.run.revision, task: 'deploy:esty-be-ci', environment: 'be-production',
@@ -319,7 +320,7 @@ function heldPhaseFixture(t: TestContext, replacement: boolean | 'readiness' | '
     claimDigest: readEvidence(join(root, 'claim.json')).identity.sha256,
     ...(replaced ? { stoppedReceipt: replaced.stoppedZip } : {}), ...(readiness ? { readinessReceipt: readiness.readinessZip } : {}),
     ...(recovery ? { committedReceipt: recovery.committedZip, aliasAtClaim: f.packet.predecessor.id } : {}) };
-  let names: string[] = migrationManifest.slice(0, recovery ? 4 : 3).map(entry => entry.name);
+  let names: string[] = etsyReleaseManifest.slice(0, recovery ? 4 : 3).map(entry => entry.name);
   let alias = f.packet.predecessor.id;
   let sql = 0, promotions = 0, remote = continuation.claimDigest;
   const operations: Parameters<typeof runEtsyReleasePhase>[0]['operations'] = {
@@ -336,11 +337,11 @@ function heldPhaseFixture(t: TestContext, replacement: boolean | 'readiness' | '
     },
     ...(recovery ? {} : { async migrate() {
       sql++;
-      const before = [...names]; names = migrationManifest.map(entry => entry.name);
+      const before = [...names]; names = etsyReleaseManifest.map(entry => entry.name);
       return { run_id: randomUUID(), source_revision: f.packet.revision, target: f.packet.target,
         manifest_digest: f.packet.targetDigest, started_at: new Date(now).toISOString(), ended_at: new Date(now).toISOString(),
         duration_ms: 0, result: 'success', stage: 'verification', failed_version: null, database_outcome: 'committed',
-        before, after: [...names], attempted: [{ ...migrationManifest[3]!, outcome: 'applied_committed' }], reporting: 'written' };
+        before, after: [...names], attempted: [{ ...etsyReleaseManifest[3]!, outcome: 'applied_committed' }], reporting: 'written' };
     } }),
     async promote(id) { assert.equal(id, candidate); promotions++; alias = id; return { code: 0, aborted: false, stdout: '' }; },
     async alias(id) { assert.equal(alias, id); },
@@ -369,7 +370,7 @@ test('promotion recovery proves the genuine committed report and refuses substit
   assert.equal(proof.report.database_outcome, 'committed');
   assert.equal(proof.report.reporting, 'written');
   assert.equal(proof.report.source_revision, etsyReadinessReplacement.revision);
-  assert.deepEqual(proof.report.after, migrationManifest.map(row => row.name));
+  assert.deepEqual(proof.report.after, etsyReleaseManifest.map(row => row.name));
   assert.deepEqual(proof.descriptions.slice().reverse(), f.committedSnapshots.statuses.map((s: any) => s.description));
   assert.deepEqual(proof.origin, f.origin);
   const damaged = Buffer.from(f.committedZip); damaged[100] = damaged[100]! ^ 1;
@@ -430,8 +431,8 @@ test('promotion recovery refuses missing proof, forbidden capabilities, drift an
     if (fault === 'missing-proof') delete f.continuation.committedReceipt;
     if (fault === 'changed-proof') f.continuation.committedReceipt = Buffer.from('substituted receipt');
     if (fault === 'sql-capability') f.operations.migrate = async () => { assert.fail('SQL mutation cannot be exposed'); };
-    if (fault === 'three-entry-history') f.setHistory(migrationManifest.slice(0, 3).map(row => row.name));
-    if (fault === 'unexpected-history') f.setHistory([...migrationManifest.map(row => row.name), 'unapproved']);
+    if (fault === 'three-entry-history') f.setHistory(etsyReleaseManifest.slice(0, 3).map(row => row.name));
+    if (fault === 'unexpected-history') f.setHistory([...etsyReleaseManifest.map(row => row.name), 'unapproved']);
     if (['missing-proof', 'changed-proof', 'sql-capability', 'three-entry-history', 'unexpected-history', 'sql-phase', 'create-phase'].includes(fault)) {
       await assert.rejects(f.run(fault === 'sql-phase' ? 'sql-apply' : fault === 'create-phase' ? 'held-create' : 'history'));
     } else {
@@ -586,7 +587,7 @@ test('readiness successor accepts only its new application source and same final
   assert.equal(result.proof!.artifactDigest, etsyReadinessReplacement.artifactDigest);
   const report = readEvidence(join(f.root, f.approval.runId, 'migration-report.json')).value as MigrationReport;
   assert.equal(report.source_revision, etsyReadinessReplacement.revision);
-  assert.deepEqual(report.attempted.map(row => row.name), [migrationManifest[3]!.name]);
+  assert.deepEqual(report.attempted.map(row => row.name), [etsyReleaseManifest[3]!.name]);
   assert.deepEqual(result.effects, { create: 'not-started', migration: 'ACKed', promotion: 'ACKed' });
   await assert.rejects(f.run('sql-apply'));
   assert.deepEqual(f.counts(), { sql: 1, promotions: 1 });
@@ -694,7 +695,7 @@ test('replacement preserves proof, history, source-report, deadline and unknown-
         assert.deepEqual(f.counts(), { sql: 0, promotions: 0 }); return;
       }
       if (fault === 'history') {
-        f.operations.history = async () => migrationManifest.map(entry => entry.name);
+        f.operations.history = async () => etsyReleaseManifest.map(entry => entry.name);
         await assert.rejects(f.run('history'));
       } else {
         await f.run('history');
@@ -1247,7 +1248,7 @@ test('L3 emitted strict controller fences failed phases and lost remote evidence
 });
 
 function outcomeFixture(migrate = false) {
-  const previous = migrationManifest.slice(0, 3), target = migrate ? migrationManifest : previous;
+  const previous = etsyReleaseManifest.slice(0, 3), target = migrate ? etsyReleaseManifest : previous;
   const request = { version: 1, mode: migrate ? 'etsy-strict-cutover' : 'current-schema-only',
     repository: 'khuonghuyhieu/esty-admin', target: 'supabase:abcdefghijklmnopqrst',
     controller: { revision: 'a'.repeat(40), tree: 'b'.repeat(40), run: '901' },
@@ -1299,8 +1300,8 @@ test('L0 committed SQL and known ID survive later provider and evidence failures
     const result = state.finish({ stage, category, nextAction: 'inspect-known-deployment', receiptDigest: null });
     assert.equal(result.status, stage === 'receipt' ? 'unknown' : 'failed'); assert.equal(result.deploymentId, 'dpl_held');
     assert.equal(result.effects.migration, 'ACKed'); assert.equal(result.migration?.database_outcome, 'committed');
-    assert.deepEqual(result.migration?.after, migrationManifest.map(item => item.name));
-    assert.deepEqual(result.migration?.attempted, migrationManifest.slice(3).map(item => ({ ...item, outcome: 'applied_committed' })));
+    assert.deepEqual(result.migration?.after, etsyReleaseManifest.map(item => item.name));
+    assert.deepEqual(result.migration?.attempted, etsyReleaseManifest.slice(3).map(item => ({ ...item, outcome: 'applied_committed' })));
     assert.equal(result.effects.promotion, 'not-started');
   }
 });
@@ -1369,7 +1370,7 @@ test('L0 strict cutover acceptance retains committed versions and same-ID final 
       schemaDigest: manifestDigest(state.request.schema.target), domain: 'api.lovora.us', checks: 'passed' } });
   assert.equal(result.status, 'accepted');
   assert.deepEqual(result.effects, { create: 'ACKed', migration: 'ACKed', promotion: 'ACKed' });
-  assert.deepEqual(result.migration?.after, migrationManifest.map(item => item.name));
+  assert.deepEqual(result.migration?.after, etsyReleaseManifest.map(item => item.name));
   assert.throws(() => state.submitted('migration'), /Release contract/);
   assert.throws(() => state.submitted('create'), /Release contract/);
   assert.throws(() => state.submitted('promotion'), /Release contract/);
@@ -1914,7 +1915,7 @@ process.exit(74);
 function etsyPacket(root: string): EtsyReleasePacket {
   return { version: 1, runId: randomUUID(), ledgerRoot: root, revision: 'a'.repeat(40), tree: 'b'.repeat(40),
     sourceDigest: 'c'.repeat(64), artifactDigest: 'd'.repeat(64), runtimeDigest: 'e'.repeat(64), configBundleDigest: 'f'.repeat(64),
-    migrationInputDigest: '1'.repeat(64), previousDigest: manifestDigest(migrationManifest.slice(0, 3)), targetDigest: manifestDigest(migrationManifest),
+    migrationInputDigest: '1'.repeat(64), previousDigest: manifestDigest(etsyReleaseManifest.slice(0, 3)), targetDigest: manifestDigest(etsyReleaseManifest),
     target: 'local', driverDigest: '2'.repeat(64), nodeDigest: '3'.repeat(64), cliDigest: '4'.repeat(64), cliOwnFilesDigest: '5'.repeat(64),
     browserOrigin: 'https://app.lovora.us', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(), metadataDigest: '6'.repeat(64),
     predecessor: { id: 'dpl_old', revision: '7'.repeat(40), tree: '8'.repeat(40), sourceDigest: '9'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: 'b'.repeat(64) },
@@ -1926,7 +1927,7 @@ function etsyReleaseFixture(t: TestContext) {
   const root = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), 'esty-setup-release-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const packet = etsyPacket(root), packetDigest = sha256(canonical(packet)), calls: string[] = [];
-  let names = migrationManifest.slice(0, 3).map(entry => entry.name), alias = packet.predecessor.id;
+  let names = etsyReleaseManifest.slice(0, 3).map(entry => entry.name), alias = packet.predecessor.id;
   const operations: EtsyReleaseOperations = {
     verify() {},
     async currentMain() { calls.push('main'); return { revision: packet.revision, tree: packet.tree }; },
@@ -1948,11 +1949,11 @@ function etsyReleaseFixture(t: TestContext) {
     },
     async migrate() {
       calls.push('SQL');
-      const before = [...names]; names = migrationManifest.map(entry => entry.name);
+      const before = [...names]; names = etsyReleaseManifest.map(entry => entry.name);
       return { run_id: randomUUID(), source_revision: packet.revision, target: packet.target, manifest_digest: packet.targetDigest,
         started_at: new Date().toISOString(), ended_at: new Date().toISOString(), duration_ms: 1, result: 'success', stage: 'verification',
         failed_version: null, database_outcome: 'committed', before, after: [...names],
-        attempted: [{ ...migrationManifest[3]!, outcome: 'applied_committed' }], reporting: 'not_requested' };
+        attempted: [{ ...etsyReleaseManifest[3]!, outcome: 'applied_committed' }], reporting: 'not_requested' };
     },
     async promote(id) { assert.equal(id, 'dpl_new'); calls.push('PROMOTE'); alias = id; return { code: 0, aborted: false, stdout: '' }; },
     async alias(id) { assert.equal(id, alias); calls.push(`alias:${id}`); },
@@ -2050,7 +2051,7 @@ test('Etsy setup release refuses stale packets grants history configuration and 
       } else {
         await f.run('pre-sql-check');
         const migrate = f.operations.migrate;
-        if (fault === 'extra-migration') f.operations.history = async () => [...migrationManifest.map(entry => entry.name), 'extra'];
+        if (fault === 'extra-migration') f.operations.history = async () => [...etsyReleaseManifest.map(entry => entry.name), 'extra'];
         if (fault === 'sql-unknown') f.operations.migrate = async () => { await migrate(); throw new Error('lost SQL acknowledgement'); };
         if (fault === 'changed-main-before-sql') f.operations.currentMain = async () => ({ revision: '0'.repeat(40), tree: f.packet.tree });
         if (['extra-migration', 'sql-unknown', 'changed-main-before-sql'].includes(fault)) {
