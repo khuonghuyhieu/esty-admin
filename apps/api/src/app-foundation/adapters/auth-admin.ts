@@ -5,6 +5,10 @@ import { authRequest, jsonObject } from './auth-http.js';
 
 export type DeliveryOutcome = 'confirmed' | 'failed' | 'unknown';
 
+export type AccountCreateOutcome = { outcome: 'confirmed'; userId: string }
+  | { outcome: 'unknown' }
+  | { outcome: 'rejected'; code: 'invalid_request' | 'account_conflict' | 'configuration_unavailable' };
+
 export interface AuthUserObservation {
   status: 'verified' | 'refused';
   substage: 'input' | 'transport' | 'body' | 'json' | 'http-status' | 'schema' | 'user-id' | 'anonymous' | 'confirmed' | 'email' | 'complete';
@@ -16,6 +20,38 @@ export class AuthAdmin {
   constructor(private readonly config: AppFoundationConfig, private readonly operatorKey?: string) {}
 
   get deliveryEnabled(): boolean { return this.config.emailEnabled && Boolean(this.config.adminKey); }
+
+  get provisioningEnabled(): boolean { return Boolean(this.config.provisioningKey); }
+
+  async createAccount(input: { email: string; password: string; userId: string; correlation: string },
+    signal: AbortSignal): Promise<AccountCreateOutcome> {
+    const key = this.config.provisioningKey;
+    if (!key) throw new AppError('configuration_unavailable');
+    try {
+      const response = await authRequest(`${this.config.authUrl}/admin/users`, {
+        apikey: key, Authorization: `Bearer ${key}`,
+      }, signal, { id: input.userId, email: input.email, password: input.password, email_confirm: true,
+        app_metadata: { team_provisioning: input.correlation } });
+      const user = jsonObject(response.data);
+      if (response.status === 200 && user?.id === input.userId && user.is_anonymous !== true
+        && email(user.email) === input.email && typeof user.email_confirmed_at === 'string'
+        && Number.isFinite(Date.parse(user.email_confirmed_at))
+        && jsonObject(user.app_metadata)?.team_provisioning === input.correlation) {
+        return { outcome: 'confirmed', userId: input.userId };
+      }
+      if (response.status === 422 && user?.error_code === 'email_exists') {
+        return { outcome: 'rejected', code: 'account_conflict' };
+      }
+      if ((response.status === 400 || response.status === 422)
+        && ['validation_failed', 'weak_password', 'email_address_invalid'].includes(String(user?.error_code))) {
+        return { outcome: 'rejected', code: 'invalid_request' };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return { outcome: 'rejected', code: 'configuration_unavailable' };
+      }
+      return { outcome: 'unknown' };
+    } catch { return { outcome: 'unknown' }; }
+  }
 
   verifiedUser(userId: string, signal: AbortSignal): Promise<{ userId: string; email: string }> {
     return this.verifyUser(userId, signal);

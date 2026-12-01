@@ -40,6 +40,136 @@ test.afterEach(async ({ context, page }, info) => {
   }
 });
 
+test("007 Owner creates both roles, preserves login and manages current access through the real stack", async ({ page, browser, baseURL }, info) => {
+  test.skip(sessionFixture().profile !== "007", "Requires the explicitly owned007 fixture");
+  test.setTimeout(120000);
+  const initialOwner = await currentMe(page);
+  const responses: string[] = [];
+  const password = "Synthetic-007-browser-password!";
+  await navigateFoundation(page, "Team");
+  const table = page.getByRole("table", { name: "Current team members", exact: true });
+  await expect(table.getByRole("rowheader", { name: initialOwner.profile.displayName, exact: true })).toBeVisible();
+  const created: { email: string; displayName: string; userId: string; role: "owner" | "member" }[] = [];
+  for (const role of ["owner", "member"] as const) {
+    const label = `web-${role}-${page.viewportSize()!.width}-${Date.now().toString().slice(-6)}`;
+    const address = await fixtureControl("team-address", { label });
+    const email = String(address.email), displayName = `Created ${role} ${page.viewportSize()!.width}`;
+    await page.getByRole("button", { name: "Create account", exact: true }).press("Enter");
+    const form = page.getByRole("form", { name: "Create account", exact: true });
+    await form.getByLabel("Login email", { exact: true }).fill(email);
+    await form.getByLabel("Initial password", { exact: true }).fill(password);
+    await form.getByLabel("Display name", { exact: true }).fill(`  ${displayName}  `);
+    await form.getByLabel("Role", { exact: true }).selectOption(role);
+    const result = page.waitForResponse(response => new URL(response.url()).pathname === "/api/app/team/accounts" && response.request().method() === "POST");
+    await form.getByRole("button", { name: "Create account and access", exact: true }).press("Enter");
+    const response = await result;
+    expect(response.status()).toBe(200);
+    const receipt = await response.json();
+    responses.push(JSON.stringify(receipt));
+    expect(receipt.outcome).toBe("complete");
+    expect(receipt.member.displayName).toBe(displayName);
+    await fixtureControl("team-register", { email });
+    created.push({ email, displayName, userId: receipt.member.userId, role });
+    await expect(form).toHaveCount(0);
+    await expect(table.getByRole("rowheader", { name: displayName, exact: true })).toBeVisible();
+    expect((await currentMe(page)).profile.userId).toBe(initialOwner.profile.userId);
+    const reconciled = page.waitForResponse(response => new URL(response.url()).pathname === "/api/app/team/accounts/reconcile" && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Check account status", exact: true }).click();
+    const reconciledBody = await (await reconciled).json();
+    expect(reconciledBody.outcome).toBe("complete");
+    responses.push(JSON.stringify(reconciledBody));
+    await expect(page.getByRole("status").filter({ hasText: displayName })).toBeVisible();
+    const replay = await page.evaluate(async ({ email, password, displayName, role, key }) => {
+      const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+      const response = await fetch("/api/app/team/accounts", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+        body: JSON.stringify({ email, password, displayName, role, idempotencyKey: key, generation: context.generation }) });
+      return { status: response.status, body: await response.json() };
+    }, { email, password, displayName, role, key: receipt.idempotencyKey });
+    expect(replay.status).toBe(200); expect(replay.body.member.userId).toBe(receipt.member.userId);
+    responses.push(JSON.stringify(replay.body));
+  }
+  await page.reload();
+  for (const account of created) await expect(table.getByRole("rowheader", { name: account.displayName, exact: true })).toBeVisible();
+  const targetContext = await browser.newContext({ baseURL, viewport: page.viewportSize(), colorScheme: "light" });
+  const targetPage = await targetContext.newPage();
+  try {
+    for (const account of created) {
+      await targetPage.goto("/login?returnTo=%2Fsettings%2Fteam");
+      await targetPage.getByLabel("Email", { exact: true }).fill(account.email);
+      await enterPassword(targetPage, password);
+      await targetPage.getByRole("button", { name: "Sign in", exact: true }).click();
+      await expect(targetPage).toHaveURL(/\/settings\/team$/);
+      await expect(targetPage.locator('header button[aria-haspopup="menu"]')).toContainText(account.displayName);
+      const me = await currentMe(targetPage);
+      expect(me.profile.displayName).toBe(account.displayName); expect(me.membership.role).toBe(account.role);
+      if (account.role === "member") {
+        await expect(targetPage.getByRole("button", { name: "Create account", exact: true })).toHaveCount(0);
+        await expect(targetPage.getByRole("button", { name: /Save role for/ })).toHaveCount(0);
+        const denial = await targetPage.evaluate(async ({ email, password }) => {
+          const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+          const response = await fetch("/api/app/team/accounts", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+            body: JSON.stringify({ email, password, displayName: "Denied", role: "owner", idempotencyKey: crypto.randomUUID(), generation: context.generation }) });
+          return { status: response.status, body: await response.json() };
+        }, { email: account.email, password });
+        expect(denial.status).toBe(403); expect(denial.body.code).toBe("forbidden");
+        responses.push(JSON.stringify(denial.body));
+        const row = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: account.displayName, exact: true }) });
+        await row.getByLabel(`Role for ${account.displayName}`, { exact: true }).selectOption("owner");
+        await row.getByRole("button", { name: `Save role for ${account.displayName}`, exact: true }).click();
+        await expect(row.getByRole("cell", { name: "Owner", exact: true })).toBeVisible();
+        await targetPage.reload();
+        await expect(targetPage.getByRole("button", { name: "Create account", exact: true })).toBeVisible();
+        expect((await currentMe(targetPage)).membership.role).toBe("owner");
+        await row.getByLabel(`Role for ${account.displayName}`, { exact: true }).selectOption("member");
+        await row.getByRole("button", { name: `Save role for ${account.displayName}`, exact: true }).click();
+        await expect(row.getByRole("cell", { name: "Member", exact: true })).toBeVisible();
+        await targetPage.reload();
+        await expect(targetPage.getByRole("button", { name: "Create account", exact: true })).toHaveCount(0);
+        expect((await currentMe(targetPage)).membership.role).toBe("member");
+      }
+      await clearBrowserSession(targetContext);
+    }
+    await signIn(targetPage, "member", "/settings/team");
+    expect((await currentMe(targetPage)).profile.userId).toBe(sessionFixture().identities.member.userId);
+  } finally { await clearBrowserSession(targetContext); await targetContext.close(); }
+  const changed = created.find(account => account.role === "member")!;
+  const staleRow = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: changed.displayName, exact: true }) });
+  const externalChange = await page.evaluate(async userId => {
+    const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+    const roster = await (await fetch("/api/app/team", { cache: "no-store" })).json();
+    const revision = roster.items.find((member: { userId: string }) => member.userId === userId).revision;
+    return (await fetch(`/api/app/team/${userId}`, { method: "PATCH", headers: { "content-type": "application/json", "x-csrf-token": context.csrf },
+      body: JSON.stringify({ role: "owner", revision, generation: context.generation }) })).status;
+  }, changed.userId);
+  expect(externalChange).toBe(200);
+  await staleRow.getByLabel(`Role for ${changed.displayName}`, { exact: true }).selectOption("owner");
+  const conflict = page.waitForResponse(response => new URL(response.url()).pathname === `/api/app/team/${changed.userId}` && response.request().method() === "PATCH");
+  await staleRow.getByRole("button", { name: `Save role for ${changed.displayName}`, exact: true }).click();
+  expect((await conflict).status()).toBe(409);
+  const conflictBody = await (await conflict).json();
+  expect(conflictBody.code).toBe("revision_conflict");
+  responses.push(JSON.stringify(conflictBody));
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await expect(staleRow.getByRole("cell", { name: "Owner", exact: true })).toBeVisible();
+  await staleRow.getByLabel(`Role for ${changed.displayName}`, { exact: true }).selectOption("member");
+  await staleRow.getByRole("button", { name: `Save role for ${changed.displayName}`, exact: true }).click();
+  await expect(staleRow.getByRole("cell", { name: "Member", exact: true })).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Search members by name", exact: true });
+  await search.fill(`  ${created[0]!.displayName.toUpperCase()}  `);
+  await expect(table.getByRole("rowheader")).toHaveText([created[0]!.displayName]);
+  await search.fill("");
+  await page.getByRole("button", { name: "Create account", exact: true }).press("Enter");
+  await expect(page.getByLabel("Initial password", { exact: true })).toHaveValue("");
+  await page.getByLabel("Login email", { exact: true }).focus();
+  await expect(page.getByLabel("Login email", { exact: true })).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("team-create-account.png"), fullPage: true });
+  responses.push(await page.evaluate(async () => (await fetch("/api/app/team", { cache: "no-store" })).text()));
+  expect(responses.every(body => !body.includes(password))).toBe(true);
+  await assertBrowserCredentialIsolation(page, responses);
+  expect(await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }).includes("Synthetic-007-browser-password!"))).toBe(false);
+});
+
 test("admitted application is complete, separate from public chrome, and nonindexable", async ({ page }) => {
   await page.goto("/application");
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
@@ -143,7 +273,7 @@ test("cleanup sidebar exposes only useful routes and removes reference-only stor
   const navigation = page.getByRole("navigation", { name: "Application", exact: true }).filter({ visible: true });
   await expect(navigation.getByRole("button")).toHaveCount(0);
   await expect(navigation.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("href", "#main-content");
-  await expect(navigation.getByRole("link", { name: "Team 3", exact: true })).toHaveAttribute("href", "/settings/team");
+  await expect(navigation.getByRole("link", { name: "Team", exact: true })).toHaveAttribute("href", "/settings/team");
   await expect(navigation.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("href", "/settings");
   await expect(page.getByRole("heading", { name: "Canvas storage", exact: true })).toHaveCount(0);
   await expect(page.getByRole("progressbar")).toHaveCount(0);
@@ -238,7 +368,7 @@ test("200% text, reduced motion and long labels preserve usable controls", async
 async function navigateFoundation(page: Page, name: "Dashboard" | "Team" | "Settings") {
   if (page.viewportSize()!.width < 1024) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
   const navigation = page.getByRole("navigation", { name: "Application", exact: true }).filter({ visible: true });
-  await navigation.getByRole("link", { name: name === "Team" ? "Team 3" : name, exact: true }).click();
+  await navigation.getByRole("link", { name, exact: true }).click();
 }
 
 test("sign-in validates accessibly, reports generic invalid credentials and admits the actual owner", { tag: "@signed-out" }, async ({ page }) => {
@@ -286,40 +416,6 @@ test("sign-in validates accessibly, reports generic invalid credentials and admi
   expect((await currentMe(page)).profile.userId).toBe(account.userId);
 });
 
-test("foundation Team search and keyboard tabs show only illustrative accounts and permissions", async ({ page }) => {
-  await navigateFoundation(page, "Team");
-  await expect(page).toHaveURL(/\/settings\/team$/);
-  const users = page.getByRole("tab", { name: "Users", exact: true });
-  const roles = page.getByRole("tab", { name: "Roles", exact: true });
-  await expect(users).toHaveAttribute("aria-selected", "true");
-  const members = page.getByRole("table", { name: "Members", exact: true });
-  await expect(members.getByRole("rowheader")).toContainText(["Jordan Kim", "Alex Rivera", "Maya Chen"]);
-  await expect(members.getByRole("rowheader")).toHaveCount(3);
-  const search = page.getByRole("searchbox", { name: "Search members", exact: true });
-  await search.fill("  MAYA@WORKSPACE.TEST  ");
-  await expect(members.getByRole("rowheader")).toContainText(["Maya Chen"]);
-  await expect(members.getByRole("rowheader")).toHaveCount(1);
-  await search.fill("nobody");
-  await expect(members).toHaveCount(0);
-  await expect(page.getByRole("status")).toContainText("0 members");
-  await page.getByRole("button", { name: "Reset search", exact: true }).press("Enter");
-  await expect(search).toBeFocused();
-  await expect(members.getByRole("rowheader")).toContainText(["Jordan Kim", "Alex Rivera", "Maya Chen"]);
-  await expect(members.getByRole("rowheader")).toHaveCount(3);
-  await users.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(roles).toBeFocused();
-  await expect(roles).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("table", { name: "Illustrative permissions", exact: true })).toBeVisible();
-  await expect(page.getByRole("tabpanel").locator("input")).toHaveCount(0);
-  await page.keyboard.press("Home");
-  await expect(users).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
-  await expect(roles).toBeFocused();
-  await page.keyboard.press("End");
-  await expect(roles).toBeFocused();
-  await users.click();
-});
 
 test("foundation settings are transient and navigation preserves the dashboard", async ({ page }) => {
   await page.evaluate(() => { document.documentElement.dataset.navigationDocument = "application"; });
@@ -407,10 +503,6 @@ test("foundation direct routes retain noindex, readable reflow and keyboard focu
       await expect(field).toBeInViewport();
       expect(await field.evaluate(element => parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(3);
     }
-    if (route === "/settings/team") {
-      await page.getByRole("tab", { name: "Roles", exact: true }).click();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    }
     const moving = await page.locator("body *").evaluateAll(elements => elements.some(element => {
       const style = getComputedStyle(element);
       return style.animationName !== "none" || style.transitionDuration.split(",").some(duration => parseFloat(duration) > 0);
@@ -451,7 +543,7 @@ async function activateInert(page: Page, control: Locator) {
   }
 }
 
-test("sample project, Team and Settings controls remain local and do not create business writes or persistence effects", async ({ page, baseURL }) => {
+test("sample project and Settings controls remain local and do not create business writes or persistence effects", async ({ page, baseURL }) => {
   test.setTimeout(60_000);
   const effects: string[] = [];
   page.on("download", () => effects.push("download"));
@@ -495,13 +587,6 @@ test("sample project, Team and Settings controls remain local and do not create 
   for (const action of await rowActions.all()) await activateInert(page, action);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("table", { name: "Whiteboard projects", exact: true }).locator("tbody th")).toHaveText(initialTitles);
-  await navigateFoundation(page, "Team");
-  const memberActions = page.getByRole("tabpanel").getByRole("button");
-  await expect(memberActions).toHaveCount(8);
-  for (const action of await memberActions.all()) await activateInert(page, action);
-  await expect(page.getByRole("table", { name: "Members", exact: true }).getByRole("rowheader")).toContainText(["Jordan Kim", "Alex Rivera", "Maya Chen"]);
-  await page.getByRole("tab", { name: "Roles", exact: true }).click();
-  for (const name of ["Edit permissions", "Save role"]) await activateInert(page, page.getByRole("button", { name, exact: true }));
   await navigateFoundation(page, "Settings");
   await page.getByRole("textbox", { name: "Display name", exact: true }).fill("Unsaved sample");
   await page.getByRole("textbox", { name: "Email", exact: true }).fill("unsaved@workspace.test");
@@ -1095,7 +1180,7 @@ test("persistent protected navigation keeps chrome and controller through delaye
     await navigateFoundation(page, name);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-    await expect(page.locator("aside").getByRole("link", { name: name === "Team" ? "Team 3" : name, exact: true, includeHidden: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("aside").getByRole("link", { name, exact: true, includeHidden: true })).toHaveAttribute("aria-current", "page");
     if (page.viewportSize()!.width < 1024) {
       await expect(page.getByRole("dialog", { name: "Application navigation" })).not.toBeVisible();
       await expect(page.getByRole("button", { name: "Open sidebar", exact: true })).toBeFocused();
@@ -1301,12 +1386,12 @@ test("navigation indicator waits150ms and a fast completed transition cancels it
   await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
 });
 
-test("fresh sample menus and tab returns avoid reads while stale focus and menus share background verification", { tag: "@display-freshness" }, async ({ page }, info) => {
+test("fresh menus and tab returns avoid admission reads while stale focus and menus share background verification", { tag: "@display-freshness" }, async ({ page }, info) => {
   const identity = (await page.locator('header button[aria-haspopup="menu"]').getAttribute("aria-label"))!;
   const requests: string[] = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith("/api/")) requests.push(path);
+    if (path.startsWith("/api/auth/") || path === "/api/app/me") requests.push(path);
   });
   const starts = await page.evaluate(() => {
     window.__navigationEvidence = { header: document.querySelector("header"), sidebar: document.querySelector("aside"), checking: 0 };

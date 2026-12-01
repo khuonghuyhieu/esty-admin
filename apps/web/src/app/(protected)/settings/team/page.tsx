@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export const metadata: Metadata = {
-  title: { absolute: "SketchPad — Team preview" },
-  description: "Protected workspace with clearly labeled sample users and illustrative roles, not live team administration.",
+  title: { absolute: "SketchPad — Team" },
+  description: "Current workspace members, Owner account creation and role administration.",
   robots: { index: false, follow: false },
 };
 

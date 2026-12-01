@@ -15,6 +15,10 @@ export const migrationManifest = [
   {
     "name": "1794890229976-etsy-connectivity",
     "sha256": "45ab221e19b11735809d23d77d6acb86f7c3a983bf2f40c9905ff9a1b5de4688"
+  },
+  {
+    "name": "1796137200000-team-account-provisioning",
+    "sha256": "9845abadc3fbebe843667e95265089c5d06c4d7cf073cc0dfc5dbe2fa2521b6b"
   }
 ] as const;
 export const expectedMigrations: readonly string[] = migrationManifest.map(entry => entry.name);

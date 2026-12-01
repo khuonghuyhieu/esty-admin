@@ -539,7 +539,8 @@ export function validateEtsyReleasePacket(value: unknown, digest: string, now = 
       || data.browserOrigin !== 'https://app.lovora.us' || !revision.test(String(data.revision)) || !revision.test(String(data.tree))
       || !['sourceDigest', 'artifactDigest', 'runtimeDigest', 'configBundleDigest', 'migrationInputDigest', 'driverDigest', 'nodeDigest', 'cliDigest', 'cliOwnFilesDigest', 'metadataDigest'].every(key => typeof data[key] === 'string' && hex.test(data[key] as string))
       || !/^(?:local|supabase:[a-z]{20})$/.test(String(data.target))
-      || migrationManifest.length !== 4 || data.previousDigest !== manifestDigest(migrationManifest.slice(0, 3))
+      // This historical packet authorizes exactly the four-entry Etsy cutover, not later feature migrations.
+      || !equal(migrationManifest.length, 4) || data.previousDigest !== manifestDigest(migrationManifest.slice(0, 3))
       || data.targetDigest !== manifestDigest(migrationManifest)) stop();
     if (!Array.isArray(data.runtimeKeys) || !equal(data.runtimeKeys, [...new Set(data.runtimeKeys)].sort())
       || data.runtimeKeys.some(key => typeof key !== 'string' || ![...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].includes(key))
