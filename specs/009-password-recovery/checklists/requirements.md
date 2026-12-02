@@ -1,15 +1,12 @@
-# Specification Quality: Password Recovery
+# Specification Quality: Owner-Assisted Member Password Reset
 
-**Planning-only**, not implementation/security acceptance. [Spec](../spec.md) · [plan](../plan.md) · [tasks](../tasks.md).
+Planning checklist for `009-password-recovery`. [Spec](../spec.md) · [Plan](../plan.md) · [Tasks](../tasks.md)
 
-- [x] US1 real request/email/typed verification and US2 password/global revocation/fresh login are complete observable journeys.
-- [x] FR-001–FR-008 and SC-001–SC-003 map to future FE/BE/integration tasks; every implementation box remains unchecked.
-- [x] Current Owner/Member/workspace policy stays unchanged; no membership activation, password store, owner-reset or new Nest password operation.
-- [x] Generic initiation, invalid/expired/replayed/wrong-purpose challenges and explicit provider outcomes have bounded behavior.
-- [x] Password-change and global-revocation acknowledgements remain separate; unknown outcomes and completion-only retry cannot become false success.
-- [x]006 owns the sole cookie/CSRF/generation/callback transport; recovery cannot promote directly to an admitted session.
-- [x] Plan embeds bounded rationale/model/interface/validation sections; actual provider/mail/browser evidence remains future work.
-- [x] Only006 and recovery's own local callback/mail setup are feature prerequisites;007/008 and production SMTP/owner/retention are not local blockers.
-- [x] Exact files, shared-helper serialization and inherited resource lifecycle preserve preview3000/session6634/default `.next` and005 baseline.
+- [x] The approved Team action restricts password reset to a current Owner targeting an existing same-workspace Member. Member actors and Owner targets are denied.
+- [x] Fresh sign-in with the new password preserves the Member's identifier, role and status. The old password and old sessions must fail.
+- [x] The provider operation, target-session invalidation and reconciliation are explicitly open until verified against the pinned Auth fixture. Unknown and partial outcomes cannot claim completion or replay a password write.
+- [x] The app's existing session, transport and audit boundaries cover the new flow. Passwords never enter app storage, logs, audit or responses.
+- [x] FR-009–FR-015 and SC-004–SC-007 map to future implementation and evidence tasks. All execution boxes remain open.
+- [x] The current journey uses Team and ordinary password login. The previous email, SMTP and self-service recovery proposal remains in Git history at `97000fac531308f0a4a13e0eee932260dc868650`.
 
-Final cross-feature link/task/preservation results are in006's planning handoff. No runtime, new reviewer or owner acceptance is inferred from this checklist.
+This checklist covers documentation quality. Runtime and hosted acceptance are pending.
