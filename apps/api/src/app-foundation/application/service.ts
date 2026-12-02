@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { AppFoundationConfig } from '../../config/config.js';
+import type { AppSchemaMode } from '../../config/schema-transition.js';
 import type { components } from '../../generated/api.js';
 import { AppDatabase } from '../adapters/postgres.js';
 import { AuthAdmin } from '../adapters/auth-admin.js';
@@ -56,7 +57,7 @@ export function bootstrapAuditMatches(row: Record<string, unknown> | undefined,
 
 export class AppService {
   constructor(private readonly config: AppFoundationConfig, private readonly database: AppDatabase,
-    private readonly auth: AuthAdmin) {}
+    private readonly auth: AuthAdmin, private readonly schemaMode: AppSchemaMode = 'strict') {}
 
   private async session(client: PoolClient, identity: VerifiedIdentity): Promise<void> {
     const result = await client.query<{ active: boolean }>('SELECT app_private.has_current_session($1::uuid, $2::uuid) AS active',
@@ -192,6 +193,7 @@ export class AppService {
       || input.password.length < 1 || input.password.length > 4096) throw new AppError('invalid_request');
     const reserved = await this.database.transaction(signal, async client => {
       await this.admit(client, identity, 'team.account.create', true);
+      if (this.schemaMode === 'team-schema-bridge') throw new AppError('configuration_unavailable');
       const prior = (await client.query<ProvisioningRow>(`SELECT * FROM app_private.account_provisioning
         WHERE workspace_id=$1 AND idempotency_key=$2`, [this.config.workspaceId, key])).rows[0];
       if (prior) {
@@ -247,6 +249,7 @@ export class AppService {
     try {
       return await this.database.transaction(signal, async client => {
         await this.admit(client, identity, 'team.account.create', true);
+        if (this.schemaMode === 'team-schema-bridge') throw new AppError('configuration_unavailable');
         const attempt = await readAttempt(client);
         if (attempt.state === 'unknown') return { idempotencyKey: key, outcome: 'unknown', member: null };
         if (attempt.state === 'confirmed') {

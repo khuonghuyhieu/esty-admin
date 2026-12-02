@@ -10,7 +10,7 @@ import { migrationFiles, verifyMigrationFiles } from '../scripts/migration-files
 import { fixtureProfile } from '../scripts/app-fixture-profile.mjs';
 import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDigest } from '../src/config/activation-config.js';
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
-import { assertAppManifest, readyHistory } from '../src/config/schema-transition.js';
+import { assertAppManifest, assertTeamTransitionManifest, readyHistory } from '../src/config/schema-transition.js';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
 
@@ -328,6 +328,44 @@ test('retired activation bridge refuses the additive application manifest', () =
     assert.throws(() => parseConfig({ ...bridge, ...changes }));
   }
   assert.equal(parseConfig(appLocal).schemaMode, 'strict');
+});
+
+test('Team schema bridge accepts only exact four/five histories without activating provisioning', () => {
+  const values = { ...appLocal, APP_SCHEMA_MODE: 'team-schema-bridge' };
+  const bridge = parseConfig(values), names = migrationManifest.map(entry => entry.name);
+  assert.equal(bridge.schemaMode, 'team-schema-bridge');
+  assert.equal(bridge.appFoundation?.provisioningKey, undefined);
+  const rows = (history: readonly string[]) => history.map(name => ({ name }));
+  for (const history of [names.slice(0, 4), names]) {
+    assert.equal(readyHistory(rows(history), names, bridge.schemaMode), true);
+  }
+  for (const history of [[], names.slice(0, 3), names.slice(1), [...names, '1796137200001-unexpected'],
+    [names[1]!, names[0]!, ...names.slice(2)], [...names.slice(0, 3), names[4]!],
+    [...names.slice(0, 4), names[3]!]]) {
+    assert.equal(readyHistory(rows(history), names, bridge.schemaMode), false);
+  }
+  assert.equal(readyHistory(rows(names), names.slice(0, 4), bridge.schemaMode), false);
+  assert.equal(readyHistory(rows(names.slice(0, 4)), names, 'strict'), false);
+  assert.equal(readyHistory(rows(names), names, 'strict'), true);
+  assert.equal(readyHistory(rows(names), names.slice(0, 4), 'strict'), false);
+  for (const change of [{ APP_FOUNDATION_ENABLED: 'false' }, { APP_FOUNDATION_ENABLED: undefined },
+    { APP_ACCOUNT_PROVISIONING_KEY: 'synthetic-provisioning' }, { PREVIEW_ACCESS_KEY: undefined }]) {
+    assert.throws(() => parseConfig({ ...values, ...change }), ConfigurationError);
+  }
+  const digest = runtimeConfigDigest(values);
+  assert.equal(parseConfig({ ...values, APP_ACTIVATION_CONFIG_DIGEST: digest }).activationConfigDigest, digest);
+  assert.throws(() => parseConfig({ ...values, APP_SCHEMA_MODE: 'strict', APP_ACTIVATION_CONFIG_DIGEST: digest }));
+});
+
+test('Team transition manifest refuses checksum, order, missing and additional migration drift', () => {
+  assertTeamTransitionManifest();
+  for (const manifest of [
+    migrationManifest.slice(0, 4),
+    [...migrationManifest, { name: '1796137200001-future', sha256: 'f'.repeat(64) }],
+    [migrationManifest[1], migrationManifest[0], ...migrationManifest.slice(2)],
+    ...migrationManifest.map((_, changed) => migrationManifest.map((entry, index) =>
+      index === changed ? { ...entry, sha256: 'f'.repeat(64) } : entry)),
+  ]) assert.throws(() => assertTeamTransitionManifest(manifest));
 });
 
 test('owned fixture profiles reject cross-lane ports and normal-session timeboxing', () => {

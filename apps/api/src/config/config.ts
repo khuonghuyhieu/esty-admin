@@ -3,7 +3,7 @@ import { X509Certificate } from 'node:crypto';
 import { parseEnv } from 'node:util';
 import type { ClientConfig } from 'pg';
 import approvedTarget from '../../config/hosted-target.example.json' with { type: 'json' };
-import { assertActivationManifest, assertAppManifest } from './schema-transition.js';
+import { assertActivationManifest, assertAppManifest, assertTeamTransitionManifest } from './schema-transition.js';
 import type { AppSchemaMode } from './schema-transition.js';
 import { runtimeConfigDigest } from './activation-config.js';
 
@@ -244,10 +244,13 @@ function appFoundationConfig(env: NodeJS.ProcessEnv, hosted: boolean, browserOri
 
 export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const schemaMode = env.APP_SCHEMA_MODE ?? 'strict';
-  if (!['strict', 'activation-bridge'].includes(schemaMode)
-    || (schemaMode === 'activation-bridge' && env.APP_FOUNDATION_ENABLED !== 'false')) {
-    throw new ConfigurationError('APP_SCHEMA_MODE', 'use strict, or activation-bridge with explicitly disabled app routes.');
+  if (!['strict', 'activation-bridge', 'team-schema-bridge'].includes(schemaMode)
+    || (schemaMode === 'activation-bridge' && env.APP_FOUNDATION_ENABLED !== 'false')
+    || (schemaMode === 'team-schema-bridge' && (env.APP_FOUNDATION_ENABLED !== 'true'
+      || env.APP_ACCOUNT_PROVISIONING_KEY !== undefined))) {
+    throw new ConfigurationError('APP_SCHEMA_MODE', 'use strict, activation-bridge without app routes, or team-schema-bridge with app routes and no provisioning authority.');
   }
+  if (schemaMode === 'team-schema-bridge') assertTeamTransitionManifest();
   if (schemaMode === 'activation-bridge') assertActivationManifest();
   if (env.APP_FOUNDATION_ENABLED === 'true') assertAppManifest();
   const runtime = env.API_RUNTIME ?? 'local';

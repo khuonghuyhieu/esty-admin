@@ -806,6 +806,13 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
       await checkHostedHttp(origin, 'https://app.lovora.us', credentials.bearer, async (url, init) => {
         const response = await request(url, { ...init,
           headers: { ...init?.headers, ...(candidate && !activation ? { 'x-vercel-protection-bypass': credentials.bypass } : {}) } });
+        // Transitional ready200 is predecessor compatibility, never evidence that
+        // an ordinary candidate's packaged manifest equals the live DB history.
+        if (response.headers.has('x-app-schema-mode')) {
+          await response.body?.cancel();
+          diagnostics?.reject('configuration-mismatch');
+          throw new Error('Schema transition requires separate installation authority.');
+        }
         if (activation && init?.method !== 'OPTIONS' && ['/health/live', '/health/ready'].includes(new URL(url).pathname)) {
           const authorized = new Headers(init?.headers).get('authorization') === `Bearer ${credentials.bearer}`;
           const expected = activation.phase === 'bridge' ? activation.packet.bridgeConfigDigest : activation.packet.appConfigDigest;

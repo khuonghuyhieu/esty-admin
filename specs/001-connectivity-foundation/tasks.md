@@ -1,5 +1,16 @@
 # Tasks: Connectivity foundation
 
+## PR1 — exact Team schema transition
+
+[Design and gates](plan.md#pr1--exact-team-schema-compatibility-transition). Dedicated `fix/be-team-schema-transition` worktree on published9f25fe6. PR1 labels intentionally avoid the separately frozen T309–T313 identities; none of that lane's tasks is implemented or closed here.
+
+- [x] PR1-A Read frozen T309 evidence, map readiness/Team/provenance/release boundaries, and record the explicit two-history bridge plus the missing SQL-free installation authority before source implementation.
+- [x] PR1-B Implement explicit checksum-pinned `team-schema-bridge` and schema5-only account-operation gating while preserving strict/historical activation and all deployment/migration assets/gates.
+- [x] PR1-C Verify Node24.22.1 compiler, permanent configuration regressions, runtime/release suites and an owned PostgreSQL17 same-candidate HTTP/SQL journey. Retain failing-before/intermediate evidence, exact commands, synthetic-provider limits and the real sidecar/schema4 selection refusal in the plan.
+- [x] PR1-D Freeze source/evidence and return to coordinator `t1j3` for focused Luna/readiness review. No new worker, publication, deployment or automated resumption.
+- [ ] PR1-review Coordinator-owned focused Luna/readiness review; no independent review has run for this increment.
+- [ ] PR1-installation-gate Owner/coordinator decides and separately authorizes the narrowly scoped SQL-free bridge installation authority. Published exact clean Linux artifact, authenticated approval, protected live4/install/final-domain proof and later migration/provisioning remain separate. Current BE Deploy is not eligible on a five-manifest main merely because the bridge is ready on four.
+
 ## BE Actions UX split — source/local tasks
 
 [Approved design](plan.md#be-actions-ux-split--approved-sourcelocal-design). Previous maximum T303; preserve T302 open evidence and T303 historical acceptance. Sequential sole-writer scope, no extra workers or operational permissions.
