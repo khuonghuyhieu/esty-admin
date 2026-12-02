@@ -55,10 +55,11 @@ function firstPredecessor(): HistoricalPredecessor {
   return { id: heldD2.candidate, revision: heldAppPolicy.revision, tree: heldAppPolicy.tree, artifactDigest: heldAppPolicy.artifactDigest,
     sourceDigest: heldAppPolicy.sourceDigest, configDigest: heldD2.configDigest };
 }
-function bindPredecessor(request: ReleaseRequest, expected: HistoricalPredecessor, before: ReleaseRequest['schema']['before']): void {
+function bindPredecessor(request: ReleaseRequest, expected: HistoricalPredecessor, before: ReleaseRequest['schema']['before'], bindIdentity = true): void {
   requireProof(equal(request.schema.before, before) && request.schema.beforeDigest === sha256(JSON.stringify(before)), 'before-schema');
   if (request.migration) requireProof(equal(request.migration.predecessor, { id: expected.id, revision: expected.revision,
     artifactDigest: expected.artifactDigest, configDigest: expected.configDigest }), 'approved-predecessor');
+  if (request.bridge && bindIdentity) requireProof(equal(request.bridge.policy.predecessor, expected), 'approved-bridge-predecessor');
 }
 interface ConsumedHandoff { id: number; predecessor: HistoricalPredecessor; request: ReleaseRequest }
 export interface CompletedRecoveryAdmission {
@@ -86,7 +87,7 @@ async function consumedPredecessor(items: readonly HistoricalItem[], io: Histori
       && p.project === heldAppPolicy.project, 'consumed-request');
     requireProof(marker.predecessorRecord === (previous?.id ?? null), 'consumed-lineage');
     requireProof(equal(marker.predecessor, previous?.predecessor ?? firstPredecessor()), 'consumed-predecessor');
-    if (previous) bindPredecessor(request, previous.predecessor, previous.request.schema.target);
+    if (previous) bindPredecessor(request, previous.predecessor, previous.request.bridge ? previous.request.schema.before : previous.request.schema.target);
     else requireProof(request.schema.beforeDigest === '149cb530551c0f0e2b734c1aa1086eac5615e01ebca152a8203490c8d93200c3'
       && request.migration !== null && equal(request.migration.predecessor, { id: heldD2.candidate, revision: heldAppPolicy.revision,
         artifactDigest: heldAppPolicy.artifactDigest, configDigest: heldD2.configDigest }), 'consumed-origin');
@@ -149,7 +150,7 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
   io: HistoricalIo, signal: AbortSignal): Promise<CompletedRecoveryAdmission | undefined> {
   const pin = completedEtsyRecovery;
   if (!items.some(item => item.entry.id === pin.journal)) return undefined;
-  requireProof(request.mode === 'current-schema-only' && request.migration === null, 'completed-ordinary-only');
+  requireProof(['current-schema-only', 'team-bridge-install'].includes(request.mode) && request.migration === null, 'completed-ordinary-only');
   const { proofIo, recheck } = historicalMetadataReadback(io, signal);
   let position = -1;
   for (const [rawId, recordDigest, statusesDigest] of pin.lineage) {
@@ -177,7 +178,8 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
     && run.head_sha === verified.request.controller.revision && workflow.encoding === 'base64' && typeof workflow.content === 'string'
     && sha256(Buffer.from(workflow.content, 'base64')) === pin.workflowDigest
     && equal([...statuses].reverse().map(row => row.description), verified.descriptions), 'completed-final-binding');
-  bindPredecessor(request, verified.predecessor, verified.request.schema.target);
+  // Completed recovery is a historical origin; the latest consumed successor binds the bridge predecessor below.
+  bindPredecessor(request, verified.predecessor, verified.request.schema.target, !request.bridge);
   return { consumed: { id: pin.journal, request: verified.request, predecessor: verified.predecessor },
     resolved: new Set(pin.lineage.slice(1).map(row => Number(row[0]))), recheck };
 }
@@ -196,7 +198,7 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
   const { proofIo, recheck } = historicalMetadataReadback(io, signal);
   const consumed = await consumedPredecessor(items, proofIo, refused, completed);
   if (consumed) {
-    bindPredecessor(request, consumed.predecessor, consumed.request.schema.target);
+    bindPredecessor(request, consumed.predecessor, consumed.request.bridge ? consumed.request.schema.before : consumed.request.schema.target);
     return { marker: { version: 1, evidenceDigest: historicalHandoffDigest, predecessorRecord: consumed.id,
       predecessor: consumed.predecessor }, recheck, async dispose() {} };
   }

@@ -68,6 +68,237 @@ import { runtimeConfigDigest } from '../src/config/activation-config.js';
 import { historicalHandoffDigest, historicalMetadataReadback, historicalSnapshot, proveHistoricalHandoff,
   proveFailedAuthorization, proveFailedAuthorizations } from '../scripts/historical-release.js';
 import { historicalReleaseEvidence } from '../scripts/historical-release-evidence.js';
+import { bridgeInstallFixture } from './artifact-fixture.js';
+import { bridgeBeforeDigest, bridgePackagedDigest, authenticateBridgeExecution, assertBridgeWindow } from '../scripts/team-bridge-policy.mjs';
+import { bridgePhases, bridgePhaseContext, executeBridgePhase } from '../scripts/team-bridge-install.js';
+import type { BridgePhase } from '../scripts/team-bridge-install.js';
+import { verifyRoutineArtifact } from '../scripts/ci-migrations.js';
+import { bridgeHistoryConfig } from '../scripts/bridge-history.js';
+import type { HistoricalItem, HistoricalIo } from '../scripts/historical-release.js';
+import { officialCli } from '../scripts/ci-delivery.js';
+
+test('Team bridge automatically selects authenticated CI bytes while retaining packaged five and live four', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  const admitted = await authenticateRoutineDelivery({ bundle: f.bundle, transfer: f.transfer, env: f.env, read: f.read });
+  assert.deepEqual(admitted.request, f.request);
+  assert.equal(f.request.schema.targetDigest, bridgePackagedDigest);
+  assert.equal(f.request.schema.beforeDigest, bridgeBeforeDigest);
+  assert.equal(f.request.bridge!.liveAfterDigest, bridgeBeforeDigest);
+  assert.equal(f.request.migration, null);
+  const expectation = { version: 1 as const, requestDigest: sha256(canonical(f.request)) };
+  for (const request of [
+    { ...f.request, schema: { ...f.request.schema, target: f.request.schema.before, targetDigest: bridgeBeforeDigest } },
+    { ...f.request, bridge: { ...f.request.bridge, liveAfterDigest: bridgePackagedDigest } },
+    { ...f.request, producer: f.request.controller },
+    { ...f.request, bridge: { ...f.request.bridge, policy: { ...f.policy, runtimeDigest: '0'.repeat(64) } } },
+    { ...f.request, migration: { packetDigest: '0'.repeat(64) } },
+  ]) assert.throws(() => validateReleaseRequest(request, expectation));
+  assert.throws(() => assertBridgeWindow(f.request.bridge, f.request.bridge!.expires));
+  assert.throws(() => routineContext(f.env, { inputs: { mode: 'team-bridge-install', release_artifact_id: '456' } }));
+  const { workflows: omitted, ...retired } = f.selection;
+  assert.throws(() => validateRoutineSelection({ ...retired, version: 1 }, f.context));
+});
+
+test('Team bridge requires the actual single protected approval and same-run proposed artifact', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  const cases = [
+    (rows: typeof f.records) => { rows['/actions/runs/123/approvals'] = []; },
+    (rows: typeof f.records) => { rows['/actions/runs/123/approvals'][0].state = 'rejected'; },
+    (rows: typeof f.records) => { rows['/environments/be-production'].can_admins_bypass = true; },
+    (rows: typeof f.records) => { rows['/environments/be-production'].protection_rules[0].reviewers = []; },
+    (rows: typeof f.records) => { rows['/actions/runs/123/jobs?filter=all&per_page=100'].jobs[0].conclusion = 'failure'; },
+    (rows: typeof f.records) => { rows['/actions/runs/123/jobs?filter=all&per_page=100'].jobs[1].runner_name = 'another-runner'; },
+    (rows: typeof f.records) => { rows['/actions/runs/123'].run_attempt = 2; },
+    (rows: typeof f.records) => { rows['/actions/runs/123'].head_sha = 'f'.repeat(40); },
+  ];
+  for (const mutate of cases) {
+    const rows = structuredClone(f.records); mutate(rows);
+    await assert.rejects(authenticateBridgeExecution(f.request, f.env, async (path: string) => rows[path], f.source));
+  }
+  f.records[f.runsPath].workflow_runs.push(structuredClone(f.records['/actions/runs/122']));
+  f.records[f.runsPath].total_count++;
+  await assert.rejects(resolveRoutine(f.unresolved, f.read, f.download, f.now));
+});
+
+test('Team bridge binds approval to a configured numeric User reviewer without inferring Team membership', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  const rule = '/environments/be-production', approvals = '/actions/runs/123/approvals';
+  const matching = { type: 'User', reviewer: { id: 9 } };
+  for (const reviewers of [[matching], [{ type: 'Team', reviewer: { id: 9 } },
+    { type: 'User', reviewer: { id: 8 } }, matching]]) {
+    const rows = structuredClone(f.records);
+    rows[rule].protection_rules[0].reviewers = reviewers;
+    const proof = await authenticateBridgeExecution(f.request, f.env, async (path: string) => rows[path], f.source);
+    assert.equal(proof.reviewer, 9);
+  }
+  const cases: Array<{ name: string; reviewers: unknown }> = [
+    { name: 'nonmatching-user', reviewers: [{ type: 'User', reviewer: { id: 8 } }] },
+    { name: 'team-id-is-not-user-membership', reviewers: [{ type: 'Team', reviewer: { id: 9 } }] },
+    { name: 'unmatched-user-with-team', reviewers: [{ type: 'User', reviewer: { id: 8 } }, { type: 'Team', reviewer: { id: 9 } }] },
+    { name: 'string-user-id', reviewers: [{ type: 'User', reviewer: { id: '9' } }] },
+    { name: 'missing-reviewer-identity', reviewers: [{ type: 'User', reviewer: null }] },
+    { name: 'unknown-reviewer-type', reviewers: [{ type: 'Organization', reviewer: { id: 9 } }] },
+    { name: 'nonpositive-id-alongside-match', reviewers: [matching, { type: 'User', reviewer: { id: 0 } }] },
+    { name: 'fractional-id-alongside-match', reviewers: [matching, { type: 'User', reviewer: { id: 9.5 } }] },
+    { name: 'null-entry-alongside-match', reviewers: [matching, null] },
+    { name: 'nonarray-reviewers', reviewers: { type: 'User', reviewer: { id: 9 } } },
+  ];
+  for (const fault of cases) await t.test(fault.name, async () => {
+    const rows = structuredClone(f.records);
+    rows[rule].protection_rules[0].reviewers = fault.reviewers;
+    await assert.rejects(authenticateBridgeExecution(f.request, f.env, async (path: string) => rows[path], f.source), /Team bridge policy/);
+  });
+  for (const malformed of [null, { state: 'approved', user: null, environments: [{ id: 8, name: 'be-production' }] },
+    { state: 'approved', user: { id: '9' }, environments: [{ id: 8, name: 'be-production' }] }]) {
+    const rows = structuredClone(f.records); rows[approvals] = [malformed];
+    await assert.rejects(authenticateBridgeExecution(f.request, f.env, async (path: string) => rows[path], f.source), /Team bridge policy/);
+  }
+  for (const protection_rules of [null, {}]) {
+    const rows = structuredClone(f.records); rows[rule].protection_rules = protection_rules;
+    await assert.rejects(authenticateBridgeExecution(f.request, f.env, async (path: string) => rows[path], f.source), /Team bridge policy/);
+  }
+});
+
+test('Team bridge separates history authority from provider and migration credentials', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  const history = { ...f.env, BE_ROUTINE_ACTION: 'history-before', BE_BRIDGE_HISTORY_INPUTS: '{}' };
+  assert.equal(bridgePhaseContext(history).action, 'history-before');
+  for (const key of ['GITHUB_TOKEN', 'VERCEL_TOKEN', 'BE_PREVIEW_ACCESS_KEY', 'BE_MIGRATION_INPUTS', 'DATABASE_URL', 'PGPASSWORD']) {
+    assert.throws(() => bridgePhaseContext({ ...history, [key]: 'synthetic-forbidden' }));
+  }
+  assert.throws(() => bridgePhaseContext({ ...history, BE_ROUTINE_ACTION: 'create' }));
+  assert.throws(() => bridgeHistoryConfig({ DATABASE_URL: 'postgres://operator:synthetic@localhost/postgres',
+    DATABASE_CA_PEM: rootCertificates[0] }, f.policy));
+  assert.throws(() => bridgeHistoryConfig({ DATABASE_URL: 'postgres://operator:synthetic@localhost/postgres',
+    DATABASE_CA_PEM: rootCertificates[0], APP_ACCOUNT_PROVISIONING_KEY: 'synthetic' }, f.policy));
+  const ca = rootCertificates[0]!;
+  const policy = { ...f.policy, history: { ...f.policy.history, caDigest: sha256(ca) } };
+  const values = { DATABASE_URL: 'postgresql://be_bridge_history.eotmpaliqcxxcotrcols:synthetic@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
+    DATABASE_CA_PEM: ca };
+  const config = bridgeHistoryConfig(values, policy);
+  assert.deepEqual(config.ssl, { ca, rejectUnauthorized: true });
+  assert.equal(config.user, 'be_bridge_history.eotmpaliqcxxcotrcols');
+  for (const url of [values.DATABASE_URL.replace('be_bridge_history.', 'postgres.'),
+    values.DATABASE_URL.replace(':5432/', ':6543/'), values.DATABASE_URL + '?sslmode=disable',
+    values.DATABASE_URL.replace('eotmpaliqcxxcotrcols', 'abcdefghijklmnopqrst')]) {
+    assert.throws(() => bridgeHistoryConfig({ ...values, DATABASE_URL: url }, policy));
+  }
+});
+
+test('Team bridge split CLI can promote only its acknowledged ID once and cannot create again', async t => {
+  const f = await artifactFixture(); t.after(f.dispose);
+  const cliPath = join(f.root, 'vercel/dist/vc.js');
+  await mkdir(dirname(cliPath), { recursive: true });
+  await writeFile(cliPath, 'process.exit(0);\n');
+  const cli = await officialCli(f.artifact, cliPath, 'synthetic-vercel-token', AbortSignal.timeout(10000), undefined, undefined, 'dpl_known');
+  t.after(() => cli.dispose());
+  await assert.rejects(cli.create(), /one-shot/);
+  await assert.rejects(cli.promote('dpl_different'), /one-shot/);
+  const promoted = await cli.promote('dpl_known');
+  assert.equal(promoted.code, 0);
+  await assert.rejects(cli.promote('dpl_known'), /one-shot/);
+});
+
+test('Team bridge accepts only same-ID five-packaged four-live installation and fences uncertain effects', async t => {
+  for (const fault of ['', 'history-five', 'history-missing', 'history-duplicate', 'history-reordered', 'history-unknown',
+    'create-unknown', 'create-known-nonzero', 'promote-unknown', 'receipt-loss',
+    'candidate-wrong', 'bridge-marker-missing', 'archive-drift', 'alias-drift', 'main-drift', 'remote-create-ack', 'final-wrong']) {
+    await t.test(fault || 'accepted', async t => {
+      const f = await bridgeInstallFixture(); t.after(f.dispose);
+      const h = routineProviderFixture(f.artifact, fault, undefined, undefined, f.policy);
+      const approval = { ...h.schema, request: f.request, requestDigest: sha256(canonical(f.request)) };
+      const signal = AbortSignal.timeout(20000);
+      const provider = createProvider(f.artifact, f.request.controller, approval, h.credentials, signal, h.transport);
+      const directory = join(f.root, 'bridge-receipts'), lockDirectory = join(f.root, 'bridge-claims');
+      const history = f.request.schema.before.map(entry => entry.name), observed: string[][] = [];
+      const run = async (phase: BridgePhase, target = directory) => executeBridgePhase({
+        request: f.request, phase, directory: target, lockDirectory, signal, operations: {
+          verify: () => verifyRoutineArtifact(f.artifact, f.request.controller, approval),
+          ...(phase.startsWith('history-') ? { history: async () => {
+            const names = fault === 'history-five' ? f.request.schema.target.map(entry => entry.name)
+              : fault === 'history-missing' ? history.slice(1)
+              : fault === 'history-duplicate' ? [...history.slice(0, 3), history[2]!]
+              : fault === 'history-reordered' ? [history[1]!, history[0]!, ...history.slice(2)]
+              : fault === 'history-unknown' ? [...history.slice(0, 3), 'unapproved-history'] : history;
+            observed.push([...names]); return names;
+          } } : { provider, ...(['create', 'promote'].includes(phase) ? { cli: h.cli } : {}) }),
+        },
+      });
+      const execute = async () => {
+        for (const phase of bridgePhases) {
+          await run(phase);
+          if (phase === 'create' && fault === 'receipt-loss') await rm(join(directory, 'create-ack.json'));
+        }
+      };
+      if (!fault) {
+        await execute();
+        assert.partialDeepStrictEqual(readEvidence(join(directory, 'accepted.json')).value, {
+          deploymentId: 'dpl_candidate', packagedDigest: bridgePackagedDigest, liveDigest: bridgeBeforeDigest, migration: 'not-started' });
+        assert.deepEqual(observed, [history, history, history]);
+        assert.equal(h.statuses[0]?.description, 'accepted:dpl_candidate');
+        assert.deepEqual(h.counts(), { creates: 1, promotions: 1 });
+        await assert.rejects(provider.reserve(), /claim already exists/);
+      } else {
+        await assert.rejects(execute());
+        assert.equal(existsSync(join(directory, 'accepted.json')), false);
+        assert.equal(existsSync(join(directory, 'STOP.json')), true);
+        assert.deepEqual(h.counts(), { creates: fault.startsWith('history-') || fault === 'main-drift' ? 0 : 1,
+          promotions: ['promote-unknown', 'final-wrong'].includes(fault) ? 1 : 0 });
+        if (fault === 'create-known-nonzero' || fault === 'remote-create-ack') {
+          assert.partialDeepStrictEqual(readEvidence(join(directory, 'create-ack.json')).value, { id: 'dpl_candidate' });
+        }
+      }
+      const counts = h.counts();
+      await assert.rejects(run('authorize', join(f.root, 'replacement-directory')));
+      await assert.rejects(run('create'));
+      await assert.rejects(run('promote'));
+      assert.deepEqual(h.counts(), counts);
+      assert.equal(h.statuses.some(row => row.description.startsWith('migration_')), false);
+    });
+  }
+});
+
+test('Team bridge historical successor binds live four rather than packaged five', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  const h = historicalProviderFixture(f.artifact), bridge = structuredClone(f.request);
+  const previous = { id: 'dpl_previous', revision: h.prior.controller.revision, tree: h.prior.controller.tree,
+    artifactDigest: h.prior.artifactDigest, sourceDigest: h.prior.sourceDigest, configDigest: h.prior.configDigest };
+  bridge.bridge!.policy.predecessor = previous;
+  bridge.bridge!.policyDigest = sha256(canonical(bridge.bridge!.policy));
+  const installed = { id: 'dpl_bridge', revision: bridge.controller.revision, tree: bridge.controller.tree,
+    artifactDigest: bridge.artifactDigest, sourceDigest: bridge.sourceDigest, configDigest: bridge.configDigest };
+  const statuses = [{ id: 952, state: 'success', description: 'accepted:dpl_bridge' },
+    { id: 951, state: 'in_progress', description: 'ack:dpl_bridge' }];
+  const io: HistoricalIo = {
+    async read(path) {
+      if (path === '/deployments/950/statuses?per_page=100') return structuredClone(statuses);
+      return (await h.transport(`https://api.github.com/repos/${repository}${path}`,
+        { headers: { authorization: `Bearer ${h.credentials.github}` } })).json();
+    },
+    async download() { throw new Error('Historical bridge handoff must not download another artifact.'); },
+  };
+  const items: HistoricalItem[] = await Promise.all(h.records.map(async entry => {
+    const response = await io.read(`/deployments/${entry.id}/statuses?per_page=100`);
+    assert.ok(Array.isArray(response)); return { entry, status: response[0] };
+  }));
+  items.unshift({ entry: { id: 950, sha: bridge.controller.revision, task: 'deploy:esty-be-ci',
+    environment: 'be-production', production_environment: true, payload: {
+      version: 1, ...bridge.controller, artifact: bridge.artifactDigest, sourceDigest: bridge.sourceDigest,
+      migrationDigest: bridge.schema.targetDigest, project: artifactTarget.project, requestDigest: sha256(canonical(bridge)),
+      configDigest: bridge.configDigest, releaseRequest: bridge, historicalHandoff: {
+        version: 1, evidenceDigest: historicalHandoffDigest, predecessorRecord: 900, predecessor: previous },
+    } }, status: statuses[0]! });
+  const { bridge: omitted, ...base } = bridge;
+  const successor = { ...base, mode: 'versioned-migration' as const, migration: {
+    packetDigest: 'e'.repeat(64), predecessor: { id: installed.id, revision: installed.revision,
+      artifactDigest: installed.artifactDigest, configDigest: installed.configDigest },
+    compatibilityApproval: 'f'.repeat(64), recoveryApproval: 'e'.repeat(64), maintenanceApproval: null } };
+  const proof = await proveHistoricalHandoff(items, successor, io, AbortSignal.timeout(10000));
+  assert.deepEqual(proof.marker.predecessor, installed);
+  assert.equal(proof.marker.predecessorRecord, 950);
+  await assert.rejects(proveHistoricalHandoff(items, { ...successor, schema: { ...successor.schema,
+    before: successor.schema.target, beforeDigest: successor.schema.targetDigest } }, io, AbortSignal.timeout(10000)), /before-schema/);
+});
 
 function heldProductionFixture(replacement: boolean | 'readiness' | 'recovery' = false) {
   const recovery = replacement === 'recovery' ? promoteRecoveryFixture() : undefined;
@@ -443,7 +674,7 @@ test('held continuation admits only the authenticated serialized production job'
       if (fault === 'workflow') f.run.workflow_id = 1;
       if (fault === 'source') f.request.continuation!.operator.workflowDigest = '0'.repeat(64);
       if (fault === 'policy') {
-        const index = f.source.indexOf('group: esty-admin-be-production');
+        const index = f.source.indexOf('group: esty-admin-be-production', f.source.indexOf('\n  production:\n'));
         assert.ok(index >= 0);
         f.source.write('group: esty-admin-be-pr0duction', index);
         f.request.continuation!.operator.workflowDigest = sha256(f.source);

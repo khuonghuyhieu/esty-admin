@@ -1,5 +1,16 @@
 # Tasks: Connectivity foundation
 
+## SQL-free Team bridge installation follow-up
+
+[Current authority and contract](plan.md#sql-free-team-bridge-installation-follow-up). Sole writer on `fix/be-bridge-install`, clean base `c0d8fe77e19ee788cdad8d98075cdba016599e00`. `BI-*` labels preserve PR1 history and the separately frozen T309–T313 task identities.
+
+- [x] BI-A Align Foundation plan/tasks and map existing contracts. Coordinator resolved the authority choices: dedicated history-only role/input; immutable automatic proposal and config commitment with candidate value proof before promotion; hosted health/access/domain/history checks and local legacy-route proof.
+- [x] BI-B Implement the separately typed maintenance-only install under the finalized policy. Automatic immutable proposal, authenticated protected execution, dedicated history worker, durable one-time claims and exact-ID CREATE/PROMOTE are implemented; ordinary delivery/migration/CI/FE boundaries remain unchanged.
+- [x] BI-C Exercise the five-packaged/four-live controlled path and fail-closed cases. Final focused checks34/34 and release suite352/352 passed; emitted Nest/PostgreSQL smoke, staged-operator closure and parsed workflow/shell checks passed. [Actual results, corrected intermediate failures and synthetic/hosted limits](plan.md#actual-local-implementation-verification-and-freeze) are recorded; no hosted proof is inferred.
+- [x] BI-D Record implementation outcomes/limits and freeze scoped hashes for `READY_FOR_FOCUSED_LUNA_REVIEW` to `t1j3`; STOP WRITES without starting review. The earlier blocker-only freeze remains historical evidence, not completion of this resumed increment.
+- [ ] BI-review Coordinator's focused Luna review of freeze `aef69c80...` reported one confirmed P2 (configured reviewer identity), no other actionable findings. The sole writer corrected that finding; compiler, affected bridge/held checks45/45 and emitted admission smoke passed. [Focused closure evidence](plan.md#focused-luna-p2-closure--configured-reviewer-identity). Frozen for coordinator-owned targeted Luna recheck; acceptance remains pending, and this writer starts no reviewer.
+- [ ] BI-operation Separately authorize publication, new checked immutable artifact, actual configuration/history/approval inputs and hosted installation. This local task grants none of those effects.
+
 ## PR1 — exact Team schema transition
 
 [Design and gates](plan.md#pr1--exact-team-schema-compatibility-transition). Dedicated `fix/be-team-schema-transition` worktree on published9f25fe6. PR1 labels intentionally avoid the separately frozen T309–T313 identities; none of that lane's tasks is implemented or closed here.
