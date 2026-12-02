@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Explicit migration, recovery or historical activation only; routine releases use BE Deploy
+        description: Explicit SQL-free Team bridge, migration, recovery or historical activation; routine releases use BE Deploy
         required: true
         default: versioned-migration
         type: choice
@@ -12,6 +12,7 @@ on:
           - versioned-migration
           - etsy-strict-cutover
           - activation
+          - team-bridge-install
       activation_artifact_id:
         description: Exact retained artifact ID for explicit activation only
         required: false
@@ -34,6 +35,184 @@ permissions:
   contents: read
 
 jobs:
+  bridge_candidate:
+    name: Prepare SQL-free Team bridge proposal
+    if: &bridge-eligible >-
+      ${{ github.repository == 'khuonghuyhieu/esty-admin' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'team-bridge-install' &&
+      vars.BE_DELIVERY_ENABLED == 'true' && vars.BE_BRIDGE_INSTALL_ENABLED == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.relay.outputs.artifact-id }}
+      selection_sha: ${{ steps.select.outputs.selection_sha }}
+      request_sha: ${{ steps.consume.outputs.request_sha }}
+    env: &bridge-expectations
+      BE_DELIVERY_ENABLED: ${{ vars.BE_DELIVERY_ENABLED }}
+      BE_DELIVERY_ENVIRONMENT: be-production
+      BE_DELIVERY_MODE: team-bridge-install
+      BE_ROUTINE_SELECTION: bridge-main
+      BE_BRIDGE_INSTALL_ENABLED: ${{ vars.BE_BRIDGE_INSTALL_ENABLED }}
+      BE_BRIDGE_POLICY_JSON: ${{ vars.BE_BRIDGE_POLICY_JSON }}
+    steps:
+      - name: Check out the published controller without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set exact runtime without application installation
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - name: Resolve the unique successful main-push BE CI artifact
+        id: select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node apps/api/scripts/routine-retained.mjs resolve "$RUNNER_TEMP/be-transfer"
+      - name: Freeze the exact packaged-five live-four proposal before approval
+        id: consume
+        env:
+          BE_RELEASE_SELECTION_SHA256: ${{ steps.select.outputs.selection_sha }}
+        run: node apps/api/scripts/routine-retained.mjs consume "$RUNNER_TEMP/be-transfer" "$RUNNER_TEMP/be-consume" "$GITHUB_WORKSPACE"
+      - name: Relay the immutable proposal and verified artifact
+        id: relay
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: be-bridge-relay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/be-transfer/be-release.tar.gz
+            ${{ runner.temp }}/be-transfer/be-release-approval.json
+            ${{ runner.temp }}/be-transfer/selection.json
+            ${{ runner.temp }}/be-transfer/request.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
+
+  bridge_install:
+    name: Install approved SQL-free Team bridge
+    needs: bridge_candidate
+    if: >-
+      ${{ !cancelled() && github.repository == 'khuonghuyhieu/esty-admin' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      github.event_name == 'workflow_dispatch' && inputs.mode == 'team-bridge-install' &&
+      vars.BE_DELIVERY_ENABLED == 'true' && vars.BE_BRIDGE_INSTALL_ENABLED == 'true' &&
+      needs.bridge_candidate.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: be-production
+    concurrency:
+      group: esty-admin-be-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    outputs:
+      accepted: ${{ steps.accept.outcome == 'success' && steps.accept.outputs.accepted == 'true' }}
+    env: *bridge-expectations
+    steps:
+      - name: Check out the same published controller
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set exact runtime without application installation
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - name: Download only the immutable same-run proposal relay
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.bridge_candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/be-transfer
+          merge-multiple: true
+      - name: Reauthenticate checked artifact and immutable approved proposal
+        env: &bridge-public
+          GITHUB_TOKEN: ${{ github.token }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+        run: node apps/api/scripts/routine-retained.mjs consume-relay "$RUNNER_TEMP/be-transfer" "$RUNNER_TEMP/be-consume" "$GITHUB_WORKSPACE"
+      - name: Bootstrap verified public CLI before secrets
+        run: node "$RUNNER_TEMP/be-consume/runner/apps/api/build/scripts/ci-tools.js" "$RUNNER_TEMP/be-tools" "$RUNNER_TEMP/be-tools-diagnostics"
+      - name: Reserve one-time bridge claim and authorize isolated history
+        env:
+          <<: &bridge-provider
+            GITHUB_TOKEN: ${{ github.token }}
+            BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+            BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+            VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+            BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+            VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          BE_ROUTINE_ACTION: authorize
+        run: &bridge-command >-
+          node "$RUNNER_TEMP/be-consume/runner/apps/api/build/scripts/ci-delivery.js"
+          "$RUNNER_TEMP/be-consume" "$RUNNER_TEMP/be-transfer"
+          "$RUNNER_TEMP/be-tools/node_modules/vercel/dist/vc.js" "$RUNNER_TEMP/be-receipts"
+      - name: Read exact four-entry history before CREATE
+        env:
+          <<: &bridge-history
+            BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+            BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+            BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
+          BE_ROUTINE_ACTION: history-before
+        run: *bridge-command
+      - name: Create and attest bridge candidate once without SQL mutation
+        env:
+          <<: *bridge-provider
+          BE_ROUTINE_ACTION: create
+        run: *bridge-command
+      - name: Read exact four-entry history before promotion
+        env:
+          <<: *bridge-history
+          BE_ROUTINE_ACTION: history-candidate
+        run: *bridge-command
+      - name: Verify bridge runtime and promote the same immutable ID once
+        env:
+          <<: *bridge-provider
+          BE_ROUTINE_ACTION: promote
+        run: *bridge-command
+      - name: Read final four-entry history after promotion
+        env:
+          <<: *bridge-history
+          BE_ROUTINE_ACTION: history-final
+        run: *bridge-command
+      - name: Accept exact deployment domain configuration and four-entry history
+        id: accept
+        env:
+          <<: *bridge-provider
+          BE_ROUTINE_ACTION: accept
+        run: *bridge-command
+      - name: Preserve bridge receipts including uncertain effects
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/be-receipts" ]; then
+            entries=(be-receipts)
+            if [ -d "$RUNNER_TEMP/be-bridge-claims" ]; then entries+=(be-bridge-claims); fi
+            tar -czf "$RUNNER_TEMP/be-bridge-receipts.tar.gz" -C "$RUNNER_TEMP" "${entries[@]}"
+            sha256sum "$RUNNER_TEMP/be-bridge-receipts.tar.gz" > "$RUNNER_TEMP/be-bridge-receipts.sha256"
+          fi
+      - name: Retain bridge evidence without private inputs
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: be-bridge-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/be-bridge-receipts.tar.gz
+            ${{ runner.temp }}/be-bridge-receipts.sha256
+            ${{ runner.temp }}/be-release-diagnostics/*-events.jsonl
+            ${{ runner.temp }}/be-release-diagnostics/*-limits.json
+            ${{ runner.temp }}/be-release-diagnostics/*-failure.json
+          if-no-files-found: warn
+          retention-days: 30
+          overwrite: false
+
   routine_retrieval:
     name: Select an approved checked routine bundle
     if: &production-eligible >-
@@ -755,7 +934,7 @@ jobs:
 
   completion:
     name: BE completion
-    needs: [routine_retrieval, production, manual_retrieval, manual_activation]
+    needs: [routine_retrieval, production, manual_retrieval, manual_activation, bridge_candidate, bridge_install]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -765,6 +944,11 @@ jobs:
         env:
           MANUAL_ACTIVATION: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'activation' }}
           MANUAL_ROUTINE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'activation' }}
+          BRIDGE_INSTALL: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'team-bridge-install' }}
+          BRIDGE_ELIGIBLE: *bridge-eligible
+          BRIDGE_CANDIDATE_RESULT: ${{ needs.bridge_candidate.result }}
+          BRIDGE_RESULT: ${{ needs.bridge_install.result }}
+          BRIDGE_ACCEPTED: ${{ needs.bridge_install.outputs.accepted }}
           ROUTINE_RETRIEVAL_RESULT: ${{ needs.routine_retrieval.result }}
           PRODUCTION_ELIGIBLE: *production-eligible
           DELIVERY_RESULT: ${{ needs.production.result }}
@@ -775,7 +959,13 @@ jobs:
         shell: bash
         run: |
           trap 'code=$?; printf "BE completion command ended: exit=%s retrieval=%s production=%s accepted=%s\n" "$code" "$ROUTINE_RETRIEVAL_RESULT" "$DELIVERY_RESULT" "$DELIVERY_ACCEPTED" | tee -a "$GITHUB_STEP_SUMMARY" || true' EXIT
-          if [[ "$MANUAL_ACTIVATION" == true ]]; then
+          if [[ "$BRIDGE_INSTALL" == true ]]; then
+            if [[ "$BRIDGE_ELIGIBLE" != true || "$BRIDGE_CANDIDATE_RESULT" != success || "$BRIDGE_RESULT" != success || "$BRIDGE_ACCEPTED" != true ]]; then
+              printf '%s\n' 'SQL-free Team bridge not accepted; preserve exact effects and reconcile without retry.' >&2
+              exit 1
+            fi
+            message='Exact five-migration bridge artifact accepted on verified four-entry history; no migration was run.'
+          elif [[ "$MANUAL_ACTIVATION" == true ]]; then
             if [[ "$RETRIEVAL_RESULT" != success || "$ACTIVATION_RESULT" != success || "$ACTIVATION_ACCEPTED" != true ]]; then
               printf '%s\n' 'BE activation not accepted: retained retrieval, activation and final BE acceptance must all succeed.' >&2
               exit 1

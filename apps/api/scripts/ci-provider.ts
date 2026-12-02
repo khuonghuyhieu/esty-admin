@@ -22,6 +22,9 @@ import type { EtsyContinuationApproval } from './etsy-release.js';
 import { extractRoutineBundle } from './routine-retained.mjs';
 import { join } from 'node:path';
 import { normalizeManualArchive } from './activation-archive-transport.mjs';
+import { assertBridgeWindow } from './team-bridge-policy.mjs';
+import { activationRuntimeKeys } from '../src/config/activation-config.js';
+import { currentAppMetadata } from './activation-configuration.js';
 
 export const repository = 'khuonghuyhieu/esty-admin';
 export const deploymentId = /^dpl_[A-Za-z0-9]{1,124}$/;
@@ -367,6 +370,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
   if (!/^[a-f0-9]{64}$/.test(credentials.bearer)) throw new Error('Required application secret is absent or invalid.');
   diagnostics?.trace?.event('provider.credentials', 'passed', 'credential-shapes-valid-values-omitted');
   const verify = () => {
+    if (approvedRequest?.bridge) assertBridgeWindow(approvedRequest.bridge);
     if (activation) verifyActivationArtifact(artifact, activation.packet);
     else {
       if (!schema) throw new Error('An approved routine schema is required.');
@@ -490,6 +494,13 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         VERCEL_SCOPE: artifactTarget.scope, VERCEL_TEAM_ID: artifactTarget.owner, REPOSITORY: `https://github.com/${repository}`,
         DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: credentials.bearer, API_ORIGIN: 'https://api.lovora.us',
         BROWSER_ORIGIN: 'https://app.lovora.us' }, artifact, transport, diagnostics?.trace).preflight(signal);
+      if (approvedRequest?.bridge) {
+        const metadata = object(await provider(`/v10/projects/${artifactTarget.project}/env?decrypt=false`));
+        if (!Array.isArray(metadata.envs) || metadata.envs.some((entry: unknown) => object(entry).key === 'APP_ACCOUNT_PROVISIONING_KEY')) {
+          throw new Error('Bridge runtime inventory must exclude provisioning authority.');
+        }
+        currentAppMetadata(metadata, Object.fromEntries([...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].map(key => [key, 'inventory-only'])));
+      }
       return alias();
     },
     async reserve() {
@@ -505,6 +516,9 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
             const entry = object(raw);
             if (!numeric(entry.id) || ids.has(entry.id) || entry.task !== task || entry.environment !== 'be-production') throw new Error('Journal identity differs.');
             ids.add(entry.id);
+            if (approvedRequest?.bridge && entry.payload?.releaseRequest?.mode === 'team-bridge-install') {
+              throw new Error('A Team bridge claim already exists; reconcile it without another install.');
+            }
             if (approvedRequest?.continuation && continuationReplacement(approvedRequest.continuation) && isFailedReplacementReservation(entry)) {
               throw new Error('Failed replacement dispatch has a durable reservation; no replay.');
             }
@@ -527,7 +541,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
                   const status = object(value);
                   if (!['in_progress', 'success', 'error'].includes(status.state)
                     || typeof status.description !== 'string' || status.description.length > 140
-                    || !/^(?:strict:(?:(?:reserved|accepted):[a-f0-9]{64}|(?:history|held-create|pre-sql-check|sql-apply|post-sql-check|promote-only|final-domain-ack):(?:intent|receipt):[a-f0-9]{64}|unresolved)|(?:ack|promoting|accepted|unresolved):dpl_[A-Za-z0-9]{1,124}|migration_(?:intent|committed):[a-f0-9]{64}|create_intent_unknown_until_acknowledged|unresolved_create_identity)$/.test(status.description)) {
+                    || !/^(?:bridge:history-(?:before|candidate|final):(?:intent|receipt):[a-f0-9]{64}|strict:(?:(?:reserved|accepted):[a-f0-9]{64}|(?:history|held-create|pre-sql-check|sql-apply|post-sql-check|promote-only|final-domain-ack):(?:intent|receipt):[a-f0-9]{64}|unresolved)|(?:ack|promoting|accepted|unresolved):dpl_[A-Za-z0-9]{1,124}|migration_(?:intent|committed):[a-f0-9]{64}|create_intent_unknown_until_acknowledged|unresolved_create_identity)$/.test(status.description)) {
                     throw new Error('Unconfirmed retained outcome.');
                   }
                   return status.description as string;
@@ -587,7 +601,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         'A previous delivery outcome is unresolved; owner reconciliation is required.');
       }
       const proofIo = manualGithubIo(credentials.github, signal, transport, diagnostics?.trace);
-      const completed = historical && approvedRequest?.mode === 'current-schema-only'
+      const completed = historical && (approvedRequest?.mode === 'current-schema-only' || approvedRequest?.mode === 'team-bridge-install')
         ? await proveCompletedRecovery(remaining, approvedRequest, proofIo, signal) : undefined;
       const refused = historical && approvedRequest
         ? await proveFailedAuthorizations(remaining, artifact, proofIo, signal, completed) : new Map<number, FailedAuthorizationAdmission>();
@@ -689,7 +703,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         const status = object(raw);
         if (!['in_progress', 'success', 'error'].includes(status.state) || typeof status.description !== 'string'
           || status.description.length > 140
-          || !/^(?:strict:(?:(?:reserved|accepted):[a-f0-9]{64}|(?:history|held-create|pre-sql-check|sql-apply|post-sql-check|promote-only|final-domain-ack):(?:intent|receipt):[a-f0-9]{64}|unresolved)|(?:ack|promoting|accepted|unresolved):dpl_[A-Za-z0-9]{1,124}|migration_(?:intent|committed):[a-f0-9]{64}|create_intent_unknown_until_acknowledged|unresolved_create_identity)$/.test(status.description)) {
+          || !/^(?:bridge:history-(?:before|candidate|final):(?:intent|receipt):[a-f0-9]{64}|strict:(?:(?:reserved|accepted):[a-f0-9]{64}|(?:history|held-create|pre-sql-check|sql-apply|post-sql-check|promote-only|final-domain-ack):(?:intent|receipt):[a-f0-9]{64}|unresolved)|(?:ack|promoting|accepted|unresolved):dpl_[A-Za-z0-9]{1,124}|migration_(?:intent|committed):[a-f0-9]{64}|create_intent_unknown_until_acknowledged|unresolved_create_identity)$/.test(status.description)) {
           throw new Error('Unconfirmed routine journal status.');
         }
         if (status.description.startsWith('ack:')) {
@@ -702,8 +716,15 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         state: statuses.length ? object(statuses[0]).state : 'unconfirmed', acknowledgedIds };
     },
     async compatiblePredecessor() {
-      if (!schema?.migration) throw new Error('A compatible predecessor approval is required.');
-      const expected = schema.migration.packet.predecessor;
+      const bridgePrior = approvedRequest?.bridge?.policy.predecessor;
+      if (!schema?.migration && !bridgePrior) throw new Error('A compatible predecessor approval is required.');
+      const expected = bridgePrior ? { ...bridgePrior, artifact: bridgePrior.artifactDigest } : schema!.migration!.packet.predecessor;
+      if (bridgePrior) {
+        const commit = object(await github(`/commits/${bridgePrior.revision}`));
+        if (commit.sha !== bridgePrior.revision || object(object(commit.commit).tree).sha !== bridgePrior.tree) {
+          throw new Error('Bridge predecessor source identity differs.');
+        }
+      }
       predicate('predecessor.compatible-alias', await alias() === expected.id, 'Compatible predecessor alias differs.');
       const value = object(await provider(`/v13/deployments/${expected.id}`)), meta = object(value.meta);
       if (value.id !== expected.id || value.projectId !== artifactTarget.project || value.ownerId !== artifactTarget.owner
@@ -712,8 +733,12 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         || !Array.isArray(value.regions) || canonical(value.regions) !== canonical(['icn1'])) {
         throw new Error('Approved compatible predecessor identity differs.');
       }
+      if (bridgePrior && meta.sourceDigest !== bridgePrior.sourceDigest) throw new Error('Bridge predecessor source digest differs.');
       await checkHostedHttp('https://api.lovora.us', 'https://app.lovora.us', credentials.bearer, async (url, init) => {
         const response = await request(url, init);
+        if (bridgePrior && response.headers.has('x-app-schema-mode')) {
+          await response.body?.cancel(); throw new Error('Bridge installation requires the approved strict predecessor.');
+        }
         if (init?.method !== 'OPTIONS' && ['/health/live', '/health/ready'].includes(new URL(url).pathname)) {
           const authorized = new Headers(init?.headers).get('authorization') === `Bearer ${credentials.bearer}`;
           diagnostics?.trace?.check('predecessor.runtime-config', response.headers.get('x-activation-config-digest') === (authorized ? expected.configDigest : null),
@@ -808,7 +833,13 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
           headers: { ...init?.headers, ...(candidate && !activation ? { 'x-vercel-protection-bypass': credentials.bypass } : {}) } });
         // Transitional ready200 is predecessor compatibility, never evidence that
         // an ordinary candidate's packaged manifest equals the live DB history.
-        if (response.headers.has('x-app-schema-mode')) {
+        const bridgeHealth = Boolean(approvedRequest?.bridge) && init?.method !== 'OPTIONS'
+          && ['/health/live', '/health/ready'].includes(new URL(url).pathname)
+          && new Headers(init?.headers).get('authorization') === `Bearer ${credentials.bearer}`
+          && response.status !== 401 && response.status !== 403;
+        if (approvedRequest?.bridge
+          ? response.headers.get('x-app-schema-mode') !== (bridgeHealth ? 'team-schema-bridge' : null)
+          : response.headers.has('x-app-schema-mode')) {
           await response.body?.cancel();
           diagnostics?.reject('configuration-mismatch');
           throw new Error('Schema transition requires separate installation authority.');

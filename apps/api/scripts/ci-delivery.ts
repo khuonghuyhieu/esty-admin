@@ -31,10 +31,14 @@ import { emitRoutineResult, routineFailureResult } from './routine-retained.mjs'
 import { ChecksDiagnostics } from './checks-diagnostics.js';
 import { withRoutineDiagnostics } from './routine-retained.mjs';
 import { historicalHandoffDigest } from './historical-release.js';
+import { bridgeBeforeDigest, bridgePackagedDigest, bridgeProposal, bridgeHash, bridgePolicyInput,
+  validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution } from './team-bridge-policy.mjs';
+import { runBridgePhase, bridgePhaseContext } from './team-bridge-install.js';
+import type { BridgeProposal } from './team-bridge-install.js';
 
 export interface ReleaseRequest {
   version: 1;
-  mode: 'current-schema-only' | 'versioned-migration' | 'etsy-strict-cutover';
+  mode: 'current-schema-only' | 'versioned-migration' | 'etsy-strict-cutover' | 'team-bridge-install';
   repository: string;
   target: string;
   controller: RunIdentity;
@@ -47,6 +51,7 @@ export interface ReleaseRequest {
   configDigest: string;
   historicalHandoffDigest: string;
   continuation?: EtsyContinuationApproval;
+  bridge?: BridgeProposal;
   schema: { beforeDigest: string; targetDigest: string; before: Manifest; target: Manifest };
   migration: null | {
     packetDigest: string;
@@ -115,11 +120,12 @@ function releaseRun(value: unknown): void {
 }
 function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   const continuation = value !== null && typeof value === 'object' && Object.hasOwn(value, 'continuation');
+  const bridge = value !== null && typeof value === 'object' && Object.hasOwn(value, 'bridge');
   const data = releaseObject(value, ['version', 'mode', 'repository', 'target', 'controller', 'producer', 'artifactId',
     'artifactDigest', 'sourceDigest', 'archiveDigest', 'operatorDigest', 'configDigest', 'historicalHandoffDigest', 'schema', 'migration',
-    ...(continuation ? ['continuation'] : [])]);
+    ...(continuation ? ['continuation'] : []), ...(bridge ? ['bridge'] : [])]);
   if (data.version !== 1 || data.repository !== repository || !releaseString(data.target, /^supabase:[a-z]{20}$/)
-    || typeof data.mode !== 'string' || !['current-schema-only', 'versioned-migration', 'etsy-strict-cutover'].includes(data.mode)
+    || typeof data.mode !== 'string' || !['current-schema-only', 'versioned-migration', 'etsy-strict-cutover', 'team-bridge-install'].includes(data.mode)
     || !releaseString(data.artifactId, /^[1-9][0-9]{0,19}$/) || data.historicalHandoffDigest !== historicalHandoffDigest
     || ![data.artifactDigest, data.sourceDigest, data.archiveDigest, data.operatorDigest, data.configDigest]
       .every(item => releaseString(item, releaseHex))) releaseRefusal();
@@ -128,7 +134,16 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   releaseManifest(schema.before); releaseManifest(schema.target);
   if (schema.beforeDigest !== manifestDigest(schema.before) || schema.targetDigest !== manifestDigest(schema.target)
     || canonical(schema.before) !== canonical(schema.target.slice(0, schema.before.length))) releaseRefusal();
-  if (data.mode === 'current-schema-only') {
+  if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
+  if (bridge) {
+    const proposal = validateBridgeProposal(data.bridge);
+    if (data.migration !== null || continuation || schema.before.length !== 4 || schema.target.length !== 5
+      || schema.beforeDigest !== bridgeBeforeDigest || schema.targetDigest !== bridgePackagedDigest
+      || data.configDigest !== proposal.policy.runtimeDigest || data.target !== proposal.policy.target
+      || canonical(data.controller) === canonical(data.producer)
+      || (data.controller as RunIdentity).revision !== (data.producer as RunIdentity).revision
+      || (data.controller as RunIdentity).tree !== (data.producer as RunIdentity).tree) releaseRefusal();
+  } else if (data.mode === 'current-schema-only') {
     if (data.migration !== null || canonical(schema.before) !== canonical(schema.target)) releaseRefusal();
   } else {
     const migration = releaseObject(data.migration, ['packetDigest', 'predecessor', 'recoveryApproval', 'compatibilityApproval', 'maintenanceApproval']);
@@ -231,7 +246,7 @@ export function validateReleaseResult(value: unknown): ReleaseResult {
     || (inherited ? effects.create !== 'not-started' || (data.deploymentId !== null && !known)
       : (effects.create === 'ACKed') !== (data.deploymentId !== null))
     || (effects.promotion !== 'not-started' && !known)
-    || (data.request.mode === 'current-schema-only' && effects.migration !== 'not-started')) releaseRefusal();
+    || (['current-schema-only', 'team-bridge-install'].includes(data.request.mode) && effects.migration !== 'not-started')) releaseRefusal();
   if (data.migration !== null) {
     releaseMigration(data.migration, data.request);
     if (effects.migration !== (data.migration.database_outcome === 'unknown' ? 'unknown' : 'ACKed')) releaseRefusal();
@@ -251,7 +266,8 @@ export function validateReleaseResult(value: unknown): ReleaseResult {
       || data.stage !== 'receipt' || data.category !== null || !releaseChoice(data.nextAction, ['run-acceptance', 'none'])
       || proof.deploymentId !== data.deploymentId
       || proof.artifactDigest !== (data.request.continuation ? continuationApplication(data.request.continuation).artifactDigest : data.request.artifactDigest)
-      || proof.configDigest !== data.request.configDigest || proof.schemaDigest !== manifestDigest(data.request.schema.target)
+      || proof.configDigest !== data.request.configDigest
+      || proof.schemaDigest !== (data.request.bridge?.liveAfterDigest ?? manifestDigest(data.request.schema.target))
       || proof.domain !== 'api.lovora.us' || proof.checks !== 'passed'
       || (data.request.migration && (data.migration === null || data.migration.database_outcome !== 'committed'
         || data.migration.reporting !== 'written'))) releaseRefusal();
@@ -528,7 +544,7 @@ export class ReleaseDiagnostics {
       evidence: this.#unconfirmed ? 'unconfirmed' : 'confirmed', proof: { deploymentId: state.deploymentId,
         artifactDigest: this.request.continuation ? continuationApplication(this.request.continuation).artifactDigest : this.request.artifactDigest,
         configDigest: this.request.configDigest,
-        schemaDigest: this.request.schema.targetDigest, domain: 'api.lovora.us', checks: 'passed' } });
+        schemaDigest: this.request.bridge?.liveAfterDigest ?? this.request.schema.targetDigest, domain: 'api.lovora.us', checks: 'passed' } });
   }
 }
 
@@ -542,6 +558,9 @@ export function deliveryContext(env: NodeJS.ProcessEnv, tree: string): RunIdenti
   if (env.BE_DELIVERY_MODE === 'current-schema-only'
     && (env.BE_ROUTINE_SELECTION !== 'dispatch-main' || env.BE_ROUTINE_MAIN_ENABLED !== 'true'
       || env.GITHUB_JOB !== 'production')) throw new Error('Protected main candidate approval is required.');
+  if (env.BE_DELIVERY_MODE === 'team-bridge-install'
+    && (env.BE_ROUTINE_SELECTION !== 'bridge-main' || env.BE_BRIDGE_INSTALL_ENABLED !== 'true'
+      || env.GITHUB_JOB !== 'bridge_install')) releaseRefusal();
   return { revision: env.GITHUB_SHA!, tree, run: env.GITHUB_RUN_ID! };
 }
 
@@ -561,7 +580,15 @@ export async function approvedRoutineRequest(artifact: VerifiedArtifact, selecti
     operatorDigest: approved.operatorDigest, configDigest: controls.configDigest, historicalHandoffDigest,
     schema: { beforeDigest: controls.schemaDigest, targetDigest: controls.schemaDigest,
       before: artifact.manifest.migrations, target: artifact.manifest.migrations }, migration: null };
-  if (controls.mode === 'versioned-migration') {
+  if (controls.mode === 'team-bridge-install') {
+    const policy = bridgePolicyInput(JSON.stringify(packetValue));
+    if (controls.authority !== 'protected-bridge' || bridgeHash(policy) !== controls.packetDigest
+      || policy.runtimeDigest !== controls.configDigest || policy.target !== controls.target) releaseRefusal();
+    request.bridge = bridgeProposal(policy, selected.selectedAt);
+    assertBridgeWindow(request.bridge);
+    request.schema.before = artifact.manifest.migrations.slice(0, 4);
+    request.schema.beforeDigest = bridgeBeforeDigest;
+  } else if (controls.mode === 'versioned-migration') {
     const packet = routinePacket(packetValue, controls.packetDigest, artifact, { ...selected.producer, run: controls.controller.run });
     if (packet.target !== controls.target) releaseRefusal();
     request.schema.before = packet.previous; request.schema.beforeDigest = manifestDigest(packet.previous);
@@ -593,7 +620,8 @@ async function prepareRoutineDelivery(input: { bundle: string; transfer: string;
   const { approval } = verifyRoutineTransfer(input.transfer, selection, context, true);
   const artifact = await verifyRoutineBundle(input.bundle, approval, selection, context, undefined);
   const expected = await approvedRoutineRequest(artifact, selection, approval, context,
-    context.packetDigest === null ? undefined : decodePhaseInput(input.env.BE_MIGRATION_PACKET_JSON));
+    context.packetDigest === null ? undefined : decodePhaseInput(input.env[
+      context.mode === 'team-bridge-install' ? 'BE_BRIDGE_POLICY_JSON' : 'BE_MIGRATION_PACKET_JSON']));
   const request = validateReleaseRequest(readRoutineRequest(input.transfer, input.env.BE_RELEASE_REQUEST_SHA256),
     { version: 1, requestDigest: sha256(canonical(expected)) });
   return { artifact, request, selection, context };
@@ -605,6 +633,10 @@ export async function authenticateRoutineDelivery(input: { bundle: string; trans
       || input.env.GITHUB_JOB !== 'production')) releaseRefusal();
   const prepared = await prepareRoutineDelivery(input);
   await confirmRoutineSelection(prepared.selection, prepared.context, input.read);
+  if (prepared.request.bridge) {
+    await authenticateBridgeExecution(prepared.request, input.env, input.read,
+      readFileSync(join(input.env.GITHUB_WORKSPACE ?? '', '.github/workflows/be-delivery.yml')));
+  }
   return { artifact: prepared.artifact, request: prepared.request };
 }
 export interface DeliveryCli { create(): Promise<CommandResult>; promote(id: string): Promise<CommandResult> }
@@ -763,8 +795,9 @@ export function prebuiltCreateArguments(artifact: VerifiedArtifact, common: stri
 }
 
 export async function officialCli(artifact: VerifiedArtifact, cli: string, token: string, signal: AbortSignal,
-  activation?: ActivationDeliveryContext, diagnostics?: ReleaseDiagnostics): Promise<OfficialCli> {
-  if (!/^[\x21-\x7e]{16,512}$/.test(token) || !cli.endsWith('/vercel/dist/vc.js')) throw new Error('Invalid isolated CLI input.');
+  activation?: ActivationDeliveryContext, diagnostics?: ReleaseDiagnostics, retainedId?: string): Promise<OfficialCli> {
+  if (!/^[\x21-\x7e]{16,512}$/.test(token) || !cli.endsWith('/vercel/dist/vc.js')
+    || (retainedId !== undefined && (activation !== undefined || !deploymentId.test(retainedId)))) throw new Error('Invalid isolated CLI input.');
   if (activation) {
     validateActivationPacket(activation.packet, activation.packetDigest);
     if (!['bridge', 'app'].includes(activation.phase)) throw new Error('Invalid activation phase.');
@@ -777,7 +810,7 @@ export async function officialCli(artifact: VerifiedArtifact, cli: string, token
     await writeFile(join(auth, 'auth.json'), JSON.stringify({ token }), { flag: 'wx', mode: 0o600 });
     await stagePrebuiltOutput(artifact, stage);
     const common = ['--non-interactive', '--cwd', stage, '--global-config', auth, '--scope', artifactTarget.scope];
-    let created = false, promoted = false;
+    let created = retainedId !== undefined, promoted = false;
     return {
       async create() {
         if (created) throw new Error('CLI create is one-shot.'); created = true;
@@ -788,7 +821,7 @@ export async function officialCli(artifact: VerifiedArtifact, cli: string, token
         return command(process.execPath, [cli, ...prebuiltCreateArguments(artifact, common, activation)], stage, env, signal, diagnostics?.trace);
       },
       async promote(id) {
-        if (!created || promoted || !deploymentId.test(id)) throw new Error('CLI promotion is one-shot.'); promoted = true;
+        if (!created || promoted || !deploymentId.test(id) || (retainedId !== undefined && id !== retainedId)) throw new Error('CLI promotion is one-shot.'); promoted = true;
         return command(process.execPath, [cli, 'promote', id, '--timeout', '5m', ...common], stage, env, signal, diagnostics?.trace);
       },
       async dispose() { await removeArtifactTree(root); },
@@ -798,6 +831,7 @@ export async function officialCli(artifact: VerifiedArtifact, cli: string, token
 
 function routinePhaseContext(env: NodeJS.ProcessEnv) {
   const mode = env.BE_DELIVERY_MODE, action = env.BE_ROUTINE_ACTION;
+  if (mode === 'team-bridge-install') return bridgePhaseContext(env);
   if (!['current-schema-only', 'versioned-migration', 'etsy-strict-cutover'].includes(mode ?? '')
     || !['authorize', 'history', 'held', 'migrate', 'deliver', 'reconcile'].includes(action ?? '')
     || (mode === 'current-schema-only' && action !== 'deliver')
@@ -874,7 +908,12 @@ async function executeRoutinePhase(input: RoutinePhaseInput, diagnostics: Releas
   const run = request.controller, schema: RoutineDeliveryApproval = { digest: request.schema.targetDigest,
     configDigest: request.configDigest, requestDigest: sha256(canonical(request)), request };
   if (mode === 'etsy-strict-cutover') {
+    // Existing strict recovery contract remains unchanged.
     await runStrictRoutinePhase({ artifact, request, env, action: action!, cli, directory: reports, signal, diagnostics });
+    return;
+  }
+  if (mode === 'team-bridge-install') {
+    await runBridgePhase({ ...input, diagnostics });
     return;
   }
   if (mode === 'versioned-migration') {
@@ -948,7 +987,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     diagnostics.at('artifact', 'identity-mismatch');
     // SQL-only continuation has no provider credential or authenticated-network call.
     const { artifact: selected, request } = await withRoutineDiagnostics(trace, () => trace.boundary<{ artifact: VerifiedArtifact; request: ReleaseRequest }>('delivery.authenticated-ingress', () =>
-      action === 'migrate' || action === 'history'
+      action === 'migrate' || action === 'history' || action?.startsWith('history-')
         ? prepareRoutineDelivery({ bundle, transfer, env: process.env })
         : authenticateRoutineDelivery({ bundle, transfer, env: process.env, read: githubReader(process.env.GITHUB_TOKEN, signal, fetch, trace) })));
     if (canonical(request) !== canonical(diagnosticRequest)

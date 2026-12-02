@@ -11,6 +11,7 @@ import { stoppedEtsyContinuation as stopped, stoppedReadinessContinuation as rea
   committedEtsyContinuation as committed, failedReplacementDispatch as failedReplacement,
   validateFailedReplacementReceiptArchive, isFailedReplacementReservation, manualGithubIo,
   validateAuthorizationProducerArchive, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
+import { bridgePolicyInput, bridgeHash, bridgePackagedDigest } from './team-bridge-policy.mjs';
 
 const diagnosticContext = new AsyncLocalStorage();
 export function withRoutineDiagnostics(diagnostics, body) { return diagnosticContext.run(diagnostics, body); }
@@ -31,7 +32,7 @@ function observed(name, body) {
 const repository = 'khuonghuyhieu/esty-admin', workflow = '.github/workflows/be-delivery.yml';
 const ciWorkflow = '.github/workflows/be-ci.yml', deployWorkflow = '.github/workflows/be-deploy.yml';
 const hex = /^[a-f0-9]{64}$/, revision = /^[a-f0-9]{40}$/, id = /^[1-9][0-9]{0,15}$/;
-const modes = ['current-schema-only', 'versioned-migration', 'etsy-strict-cutover'];
+const modes = ['current-schema-only', 'versioned-migration', 'etsy-strict-cutover', 'team-bridge-install'];
 const maximumArchive = 64 * 1024 * 1024, maximumExpanded = 250 * 1024 * 1024;
 const hash = value => createHash('sha256').update(value).digest('hex');
 function refuse(reason = 'retained-validation') {
@@ -87,10 +88,12 @@ function root(path) {
 }
 function contextShape(value) {
   const continuation = value && Object.hasOwn(value, 'heldIncident');
-  const automatic = value?.authority === 'protected-main';
+  const automatic = ['protected-main', 'protected-bridge'].includes(value?.authority);
   const context = object(value, ['version', 'controller', 'producerRun', 'artifactId', 'mode', 'approvalDigest', 'configDigest', 'schemaDigest', 'target', 'packetDigest',
     ...(continuation ? ['heldIncident'] : []), ...(automatic ? ['authority'] : [])]);
-  check('context.protected-main-mode', !automatic || (context.mode === 'current-schema-only' && !continuation));
+  check('context.protected-main-mode', !automatic || (!continuation && (context.authority === 'protected-bridge'
+    ? context.mode === 'team-bridge-install' : context.mode === 'current-schema-only')));
+  check('context.bridge-authority', context.mode !== 'team-bridge-install' || context.authority === 'protected-bridge');
   check('context.held-incident', !continuation || (['45106877912', '45539045779', '45578212592', '45646286338'].includes(value.heldIncident) && value.mode === 'etsy-strict-cutover'));
   const controller = object(context.controller, ['revision', 'run']);
   check('context.version', context.version === 1);
@@ -110,19 +113,23 @@ function contextShape(value) {
 }
 /** Resolved identities are accepted only from the independently hashed same-run handoff. */
 export function routineContext(env, event, resolved = undefined) {
-  const automatic = env.BE_ROUTINE_SELECTION === 'dispatch-main';
+  const bridge = env.BE_ROUTINE_SELECTION === 'bridge-main';
+  const automatic = bridge || env.BE_ROUTINE_SELECTION === 'dispatch-main';
   const supplied = object(event).inputs;
   const inputs = automatic ? object(supplied ?? {}) : object(supplied);
-  const mode = automatic ? 'current-schema-only' : inputs.mode;
+  const mode = bridge ? 'team-bridge-install' : automatic ? 'current-schema-only' : inputs.mode;
+  const policy = bridge ? bridgePolicyInput(env.BE_BRIDGE_POLICY_JSON) : undefined;
   for (const [key, expected] of Object.entries({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repository,
     GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '1',
-    GITHUB_WORKFLOW_REF: `${repository}/${automatic ? deployWorkflow : workflow}@refs/heads/main`, BE_DELIVERY_ENABLED: 'true',
+    GITHUB_WORKFLOW_REF: `${repository}/${automatic && !bridge ? deployWorkflow : workflow}@refs/heads/main`, BE_DELIVERY_ENABLED: 'true',
     BE_DELIVERY_ENVIRONMENT: 'be-production' })) {
     check(`context.${key}`, env[key] === expected, { present: env[key] !== undefined, actualContext: env[key], expectedContext: expected });
   }
   if (automatic) {
-    check('context.protected-main-enabled', env.BE_ROUTINE_MAIN_ENABLED === 'true');
-    check('context.no-manual-selectors', Object.keys(inputs).length === 0);
+    check('context.protected-main-enabled', bridge ? env.BE_BRIDGE_INSTALL_ENABLED === 'true' : env.BE_ROUTINE_MAIN_ENABLED === 'true');
+    check('context.no-manual-selectors', bridge
+      ? inputs.mode === mode && Object.entries(inputs).every(([key, value]) => key === 'mode' || value === '' || value === null)
+      : Object.keys(inputs).length === 0);
   } else {
     check('context.controller-sha-binding', env.BE_RELEASE_CONTROLLER_SHA === env.GITHUB_SHA,
       { actualRevision: env.GITHUB_SHA, expectedRevision: env.BE_RELEASE_CONTROLLER_SHA });
@@ -139,9 +146,10 @@ export function routineContext(env, event, resolved = undefined) {
     producerRun: automatic ? resolved?.producerRun ?? null : inputs.release_run_id,
     artifactId: automatic ? resolved?.artifactId ?? null : inputs.release_artifact_id, mode,
     approvalDigest: automatic ? resolved?.approvalDigest ?? null : env.BE_RELEASE_APPROVAL_SHA256,
-    ...(automatic ? { authority: 'protected-main' } : {}), configDigest: env.BE_DELIVERY_CONFIG_SHA256,
-    schemaDigest: env.BE_DELIVERY_SCHEMA_SHA256, target: env.BE_RELEASE_TARGET,
-    packetDigest: mode === 'current-schema-only' ? null : env.BE_MIGRATION_PACKET_SHA256,
+    ...(automatic ? { authority: bridge ? 'protected-bridge' : 'protected-main' } : {}),
+    configDigest: policy?.runtimeDigest ?? env.BE_DELIVERY_CONFIG_SHA256,
+    schemaDigest: bridge ? bridgePackagedDigest : env.BE_DELIVERY_SCHEMA_SHA256, target: policy?.target ?? env.BE_RELEASE_TARGET,
+    packetDigest: bridge ? bridgeHash(policy) : mode === 'current-schema-only' ? null : env.BE_MIGRATION_PACKET_SHA256,
     ...(heldIncident ? { heldIncident } : {}) });
 }
 /** @param {string | undefined} [transfer] */
@@ -149,7 +157,7 @@ export function loadRoutineContext(env, transfer = undefined) {
   const bytes = plainFile(env.GITHUB_EVENT_PATH, 1024 * 1024, 'event-file');
   const event = observed('event-json.parse', () => JSON.parse(bytes.toString('utf8')));
   let resolved;
-  if (env.BE_ROUTINE_SELECTION === 'dispatch-main' && transfer !== undefined) {
+  if (['dispatch-main', 'bridge-main'].includes(env.BE_ROUTINE_SELECTION) && transfer !== undefined) {
     const selected = plainFile(join(root(transfer), 'selection.json'), 65536, 'selection-file');
     check('selection.file-digest', hex.test(env.BE_RELEASE_SELECTION_SHA256 ?? '') && hash(selected) === env.BE_RELEASE_SELECTION_SHA256);
     const value = JSON.parse(selected.toString('utf8'));
@@ -372,10 +380,11 @@ export async function admitHeldProduction(request, env, read, sourceBytes, audit
 // authorize the frozen handoff; CI's sidecar is build provenance, not permission.
 export async function resolveRoutine(context, read, download, now = Date.now()) {
   contextShape(context);
-  check('resolve.unselected-main', context.authority === 'protected-main' && context.producerRun === null);
+  check('resolve.unselected-main', ['protected-main', 'protected-bridge'].includes(context.authority) && context.producerRun === null);
+  const controllerWorkflow = context.authority === 'protected-bridge' ? workflow : deployWorkflow;
   const consumer = runIdentity(await read(`/actions/runs/${context.controller.run}`),
-    context.controller.run, context.controller.revision, true, deployWorkflow);
-  bindWorkflow(consumer, await workflowIdentity(read, deployWorkflow));
+    context.controller.run, context.controller.revision, true, controllerWorkflow);
+  bindWorkflow(consumer, await workflowIdentity(read, controllerWorkflow));
   const producerWorkflow = await workflowIdentity(read, ciWorkflow);
   const listing = object(await read(`/actions/workflows/${producerWorkflow.id}/runs?event=push&branch=main&head_sha=${context.controller.revision}&status=success&per_page=100`));
   check('resolve.complete-runs', Array.isArray(listing.workflow_runs) && listing.total_count === listing.workflow_runs.length
@@ -422,15 +431,16 @@ export async function selectRoutine(context, read, now = Date.now()) {
   check('selection.main-revision', main.sha === context.controller.revision);
   check('selection.main-tree', revision.test(object(object(main.commit).tree).sha ?? ''));
   const tree = main.commit.tree.sha;
-  const automatic = context.authority === 'protected-main';
+  const automatic = ['protected-main', 'protected-bridge'].includes(context.authority);
+  const controllerWorkflow = context.authority === 'protected-main' ? deployWorkflow : workflow;
   const consumer = runIdentity(await read(`/actions/runs/${context.controller.run}`), context.controller.run,
-    context.controller.revision, true, automatic ? deployWorkflow : workflow);
+    context.controller.revision, true, controllerWorkflow);
   const producerData = object(await read(`/actions/runs/${context.producerRun}`));
   // Explicit maintenance retains historical producers; routine main never falls back.
   const producerPath = automatic || [ciWorkflow, `${ciWorkflow}@main`, `${ciWorkflow}@refs/heads/main`].includes(producerData.path)
     ? ciWorkflow : workflow;
   const producer = runIdentity(producerData, context.producerRun, context.controller.revision, false, producerPath);
-  const workflows = { controller: await workflowIdentity(read, automatic ? deployWorkflow : workflow),
+  const workflows = { controller: await workflowIdentity(read, controllerWorkflow),
     producer: await workflowIdentity(read, producerPath) };
   bindWorkflow(consumer, workflows.controller); bindWorkflow(producer, workflows.producer);
   if (producerPath === ciWorkflow) check('selection.push-only', producer.event === 'push');
@@ -460,7 +470,7 @@ export async function selectRoutine(context, read, now = Date.now()) {
 export function validateRoutineSelection(value, context, now = Date.now()) {
   contextShape(context);
   // Version 1 is immutable historical proof data, never a current execution handoff.
-  const historical = value?.version === 1 && context.authority !== 'protected-main';
+  const historical = value?.version === 1 && !['protected-main', 'protected-bridge'].includes(context.authority);
   const selection = object(value, ['version', 'context', 'controllerTree', 'producer', 'checksJobId', 'artifact', 'selectedAt',
     ...(historical ? [] : ['workflows'])]);
   if (!historical) {
@@ -469,7 +479,7 @@ export function validateRoutineSelection(value, context, now = Date.now()) {
       object(identity, ['path', 'id']);
       check('selection.workflow-identity', Number.isSafeInteger(identity.id) && identity.id > 0
         && (kind === 'controller' ? identity.path === (context.authority === 'protected-main' ? deployWorkflow : workflow)
-          : identity.path === ciWorkflow || (context.authority !== 'protected-main' && identity.path === workflow))
+          : identity.path === ciWorkflow || (!['protected-main', 'protected-bridge'].includes(context.authority) && identity.path === workflow))
         && (identity.path !== workflow || identity.id === 404086547));
     }
   }
@@ -672,17 +682,17 @@ async function main(args, env) {
   const [action, transfer, bundle, controller] = args;
   const context = loadRoutineContext(env, action === 'resolve' || action === 'select' ? undefined : transfer);
   check('entry.current-schema-route', context.mode !== 'current-schema-only' || context.authority === 'protected-main');
-  if (context.authority === 'protected-main' && ['resolve', 'consume'].includes(action)) {
-    check('entry.unprivileged-candidate-job', env.GITHUB_JOB === 'routine_candidate');
+  if (['protected-main', 'protected-bridge'].includes(context.authority) && ['resolve', 'consume'].includes(action)) {
+    check('entry.unprivileged-candidate-job', env.GITHUB_JOB === (context.authority === 'protected-bridge' ? 'bridge_candidate' : 'routine_candidate'));
     check('entry.no-production-credentials', ['VERCEL_TOKEN', 'BE_PREVIEW_ACCESS_KEY', 'VERCEL_AUTOMATION_BYPASS_SECRET',
-      'BE_MIGRATION_INPUTS', 'VERCEL_CONFIGURATION_TOKEN', 'ACTIVATION_ROLE_INPUTS', 'ACTIVATION_BOOTSTRAP_INPUTS',
+      'BE_BRIDGE_HISTORY_INPUTS', 'BE_MIGRATION_INPUTS', 'VERCEL_CONFIGURATION_TOKEN', 'ACTIVATION_ROLE_INPUTS', 'ACTIVATION_BOOTSTRAP_INPUTS',
       'ACTIVATION_MIGRATION_INPUTS', 'ACTIVATION_BRIDGE_INPUTS', 'ACTIVATION_APP_INPUTS'].every(key => env[key] === undefined));
   }
   entryStage = 'artifact'; entryCategory = 'identity-mismatch';
   if (['select', 'resolve'].includes(action) && args.length === 2) {
     const io = manualGithubIo(env.GITHUB_TOKEN, AbortSignal.timeout(120000), fetch, diagnosticContext.getStore());
     const resolved = action === 'resolve' ? await resolveRoutine(context, io.read, io.download) : undefined;
-    check('entry.selection-route', Boolean(resolved) === (context.authority === 'protected-main'));
+    check('entry.selection-route', Boolean(resolved) === ['protected-main', 'protected-bridge'].includes(context.authority));
     const selection = resolved?.selection ?? await selectRoutine(context, io.read);
     mkdirSync(transfer, { mode: 0o700 }); root(transfer);
     if (resolved) {
@@ -694,8 +704,8 @@ async function main(args, env) {
     appendFileSync(env.GITHUB_OUTPUT, `artifact_id=${selection.context.artifactId}\nrun_id=${selection.context.producerRun}\nselection_sha=${hash(bytes)}\n`);
   } else if (['consume', 'consume-relay'].includes(action) && args.length === 4) {
     const selection = readRoutineSelection(transfer, env.BE_RELEASE_SELECTION_SHA256, context);
-    if (context.authority === 'protected-main' && action === 'consume-relay') {
-      check('entry.protected-job', env.GITHUB_JOB === 'production');
+    if (['protected-main', 'protected-bridge'].includes(context.authority) && action === 'consume-relay') {
+      check('entry.protected-job', env.GITHUB_JOB === (context.authority === 'protected-bridge' ? 'bridge_install' : 'production'));
       await confirmRoutineSelection(selection, context, githubReader(env.GITHUB_TOKEN, AbortSignal.timeout(120000), fetch, diagnosticContext.getStore()));
     }
     const { approval, archive } = verifyRoutineTransfer(transfer, selection, context, action === 'consume-relay');
@@ -703,11 +713,12 @@ async function main(args, env) {
     const artifact = await verifyRoutineBundle(bundle, approval, selection, context, controller);
     // Import only after the trusted archive, full inventory and controller source matched.
     const { approvedRoutineRequest, validateReleaseRequest } = await import(pathToFileURL(join(bundle, 'runner/apps/api/build/scripts/ci-delivery.js')).href);
+    const packetJson = context.mode === 'team-bridge-install' ? env.BE_BRIDGE_POLICY_JSON : env.BE_MIGRATION_PACKET_JSON;
     check('request.packet-size', context.packetDigest === null
-      || (typeof env.BE_MIGRATION_PACKET_JSON === 'string' && Buffer.byteLength(env.BE_MIGRATION_PACKET_JSON) <= 65536));
+      || (typeof packetJson === 'string' && Buffer.byteLength(packetJson) <= 65536));
     const trace = diagnosticContext.getStore();
     const approve = () => approvedRoutineRequest(artifact, selection, approval, context,
-      context.packetDigest === null ? undefined : observed('request.packet-json', () => JSON.parse(env.BE_MIGRATION_PACKET_JSON)));
+      context.packetDigest === null ? undefined : observed('request.packet-json', () => JSON.parse(packetJson)));
     const request = trace ? await trace.boundary('request.approved-contract', approve) : await approve();
     const bytes = canonical(request) + '\n';
     if (action === 'consume-relay') {
@@ -716,7 +727,7 @@ async function main(args, env) {
       writeFileSync(join(transfer, 'request.json'), bytes, { flag: 'wx', mode: 0o600 });
       check('request.output-channel', Boolean(env.GITHUB_OUTPUT));
       appendFileSync(env.GITHUB_OUTPUT, `request_sha=${hash(bytes)}\n`);
-      if (context.authority === 'protected-main') {
+      if (['protected-main', 'protected-bridge'].includes(context.authority)) {
         check('candidate.summary-channel', Boolean(env.GITHUB_STEP_SUMMARY));
         appendFileSync(env.GITHUB_STEP_SUMMARY, `## Candidate awaiting independent production approval\n\n`
           + `Commit: [${selection.producer.revision}](https://github.com/${repository}/commit/${selection.producer.revision})\n\n`
@@ -725,6 +736,9 @@ async function main(args, env) {
           + `ZIP SHA-256: \`${selection.artifact.zipDigest}\`\n\nArchive SHA-256: \`${approval.archiveDigest}\`\n\n`
           + `Target: \`${context.target}\` / https://api.lovora.us\n\n`
           + `Configuration: \`${context.configDigest}\`\n\nSchema: \`${context.schemaDigest}\`\n\n`
+          + (request.bridge ? `Live before/after: four / \`${request.bridge.liveAfterDigest}\`\n\n`
+            + `Predecessor: \`${request.bridge.policy.predecessor.id}\`\n\nPolicy: \`${request.bridge.policyDigest}\`\n\n`
+            + `Expires: \`${new Date(request.bridge.expires).toISOString()}\`\n\n` : '')
           + `Request SHA-256: \`${hash(bytes)}\`\n\nNo production credentials or SQL capability; this summary is not approval.\n`);
       }
     }

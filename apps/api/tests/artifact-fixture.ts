@@ -21,6 +21,9 @@ import { historicalHandoffDigest } from '../scripts/historical-release.js';
 import { historicalReleaseEvidence } from '../scripts/historical-release-evidence.js';
 import { heldAppPolicy, heldD2 } from '../scripts/activation-held-contract.mjs';
 import { retainedActivation } from '../scripts/activation-retained.mjs';
+import { bridgeProposal, bridgeHistoryRole } from '../scripts/team-bridge-policy.mjs';
+import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
+import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
   const chunks: Buffer[] = [];
   for (const entry of entries) {
@@ -40,20 +43,24 @@ export const routineRuntime = Object.freeze({ ...Object.fromEntries(activationRu
   PREVIEW_ACCESS_KEY: 'c'.repeat(64), ETSY_ENABLED: 'false', APP_ACTIVATION_CONFIG_DIGEST: 'f'.repeat(64) });
 
 export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', afterCreate?: () => Promise<void>,
-  strict?: { packet: EtsyReleasePacket; http?: (url: string, init: RequestInit, predecessor: boolean) => Promise<Response> }) {
+  strict?: { packet: EtsyReleasePacket; http?: (url: string, init: RequestInit, predecessor: boolean) => Promise<Response> },
+  bridge?: BridgeProposal['policy']) {
   const run = { revision: artifact.manifest.source.revision, tree: artifact.manifest.source.tree, run: '123' };
-  const configDigest = runtimeConfigDigest(routineRuntime), schema = {
+  const configDigest = bridge?.runtimeDigest ?? runtimeConfigDigest(routineRuntime), schema = {
     digest: artifact.manifest.migrationDigest, configDigest, requestDigest: sha256('independently-approved-synthetic-request') };
   const credentials = { github: 'synthetic-github-token', vercel: 'synthetic-vercel-token', bearer: 'c'.repeat(64), bypass: 'synthetic-platform-bypass' };
   const archive = tar(artifact.manifest.files.filter(file => file.path.startsWith('.vercel/output/'))
     .map(file => ({ path: file.path, mode: file.mode, content: readArtifactFile(artifact.root, file.path, file) })));
   const uid = createHash('sha1').update(archive).digest('hex'), events: string[] = [], receipts: Record<string, unknown>[] = [];
-  let alias = strict?.packet.predecessor.id ?? 'dpl_previous', creates = 0, promotions = 0, mainReads = 0, reserved = false, sqlDone = false;
+  let alias = bridge?.predecessor.id ?? strict?.packet.predecessor.id ?? 'dpl_previous', creates = 0, promotions = 0, mainReads = 0, reserved = false, sqlDone = false;
   let reservation: { payload: Record<string, unknown> } | undefined;
   const statuses: Array<{ id: number; state: string; description: string }> = [];
   const transport: typeof fetch = async (raw, init) => {
     const url = new URL(String(raw)), path = url.pathname, headers = new Headers(init?.headers), method = init?.method ?? 'GET';
     if (url.hostname === 'api.github.com') {
+      if (bridge && path.endsWith(`/commits/${bridge.predecessor.revision}`)) {
+        return Response.json({ sha: bridge.predecessor.revision, commit: { tree: { sha: bridge.predecessor.tree } } });
+      }
       if (strict && path.endsWith(`/commits/${strict.packet.predecessor.revision}`) && method === 'GET') {
         return Response.json({ sha: strict.packet.predecessor.revision, commit: { tree: { sha: strict.packet.predecessor.tree } } });
       }
@@ -94,6 +101,12 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
       if (path.includes('/domains/')) return Response.json({ name: 'api.lovora.us', projectId: artifactTarget.project, verified: true });
       if (path.includes('/aliases/')) return Response.json({ alias: 'api.lovora.us', projectId: artifactTarget.project,
         deploymentId: fault === 'alias-drift' && creates ? 'dpl_other' : alias });
+      if (bridge && path.includes('/env')) return Response.json({ envs: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].map(key =>
+        ({ id: `env_${key}`, key, type: 'sensitive', target: ['production'] })) });
+      if (bridge && path === `/v13/deployments/${bridge.predecessor.id}`) return Response.json({
+        id: bridge.predecessor.id, projectId: artifactTarget.project, ownerId: artifactTarget.owner,
+        target: 'production', readyState: 'READY', regions: ['icn1'], meta: {
+          sourceCommit: bridge.predecessor.revision, sourceDigest: bridge.predecessor.sourceDigest, artifactSha256: bridge.predecessor.artifactDigest } });
       if (strict && path.includes('/env')) return Response.json({ envs: strict.packet.runtimeKeys.map(key =>
         ({ id: `env_${key}`, key, type: 'sensitive', target: ['production'] })) });
       if (strict && path === `/v13/deployments/${strict.packet.predecessor.id}`) return Response.json({
@@ -117,7 +130,7 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
         data: fault === 'archive-drift' ? Buffer.from('changed').toString('base64') : archive.toString('base64') });
     } else if (['synthetic.vercel.app', 'api.lovora.us'].includes(url.hostname)) {
       const phase = url.hostname === 'synthetic.vercel.app' ? 'candidate'
-        : strict && alias === strict.packet.predecessor.id ? 'predecessor' : 'final';
+        : alias === (bridge?.predecessor.id ?? strict?.packet.predecessor.id) ? 'predecessor' : 'final';
       events.push(`${phase}:${method}:${path}`);
       if (headers.has('x-vercel-protection-bypass') !== (phase === 'candidate')) throw new Error('Synthetic bypass isolation differs.');
       const predecessor = phase === 'predecessor';
@@ -129,8 +142,10 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
         status: 401, headers: fault === 'denial-leak' ? { 'x-activation-config-digest': configDigest } : {} });
       if (path === '/__release_unknown_route') return new Response(null, { status: 404 });
       const actual = fault === `${phase}-etsy-drift` ? runtimeConfigDigest({ ...routineRuntime, ETSY_CLIENT_ID: 'changed-client' })
-        : fault === `${phase}-wrong` ? '0'.repeat(64) : strict ? predecessor ? strict.packet.predecessor.configDigest : strict.packet.runtimeDigest : configDigest;
-      const attestation = fault === `${phase}-missing` ? {} : { 'x-activation-config-digest': actual };
+        : fault === `${phase}-wrong` ? '0'.repeat(64) : bridge ? predecessor ? bridge.predecessor.configDigest : bridge.runtimeDigest
+          : strict ? predecessor ? strict.packet.predecessor.configDigest : strict.packet.runtimeDigest : configDigest;
+      const attestation = fault === `${phase}-missing` ? {} : { 'x-activation-config-digest': actual,
+        ...(bridge && !predecessor && fault !== 'bridge-marker-missing' ? { 'x-app-schema-mode': 'team-schema-bridge' } : {}) };
       if (path === '/health/live') return Response.json({ status: 'ok' }, { headers: attestation });
       if (strict && path === '/health/ready' && (predecessor ? sqlDone : !sqlDone) && fault !== 'unexpected-ready') {
         return Response.json({ status: 'degraded', reason: fault === 'unexpected-503' ? 'database_timeout' : 'migrations_pending' },
@@ -193,14 +208,14 @@ function assertFixturePath(path: string, records: Record<string, unknown>): void
   if (!Object.hasOwn(records, path)) throw new Error('Unexpected synthetic GitHub request; no network fallback.');
 }
 
-export async function routineIngressFixture(configDigest = 'c'.repeat(64), strict = false) {
+export async function routineIngressFixture(configDigest = 'c'.repeat(64), strict: boolean | 'bridge' = false) {
   const sourceRoot = fileURLToPath(new URL('../../../../', import.meta.url));
   const migration = await readFile(new URL('../../migrations/1792972800000-foundation.mjs', import.meta.url), 'utf8');
   const base = await artifactFixture('release', migration), bundle = join(base.root, 'bundle'), transfer = join(base.root, 'transfer');
   await mkdir(bundle); await mkdir(transfer, { mode: 0o700 });
   const build = structuredClone(base.artifact.manifest.build);
   if (strict) {
-    for (const entry of etsyReleaseManifest) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
+    for (const entry of strict === 'bridge' ? migrationManifest : etsyReleaseManifest) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
       join(base.operator, `apps/api/migrations/${entry.name}.mjs`));
     await cp(new URL('../scripts/etsy-release.js', import.meta.url), join(base.operator, 'apps/api/build/scripts/etsy-release.js'));
     const cliRoot = join(base.root, 'tools/vercel');
@@ -212,7 +227,7 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   const files = sourceFiles(sourceRoot);
   const artifact = await assembleArtifact({ raw: base.raw, operator: base.operator, destination: join(bundle, 'artifact'),
     config: base.config, source: { ...base.artifact.manifest.source, repository: 'https://github.com/khuonghuyhieu/esty-admin',
-      files, digest: sha256(canonical(files)) }, migrations: strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations, build });
+      files, digest: sha256(canonical(files)) }, migrations: strict === 'bridge' ? [...migrationManifest] : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations, build });
   await cp(join(artifact.root, 'operator'), join(bundle, 'runner'), { recursive: true });
   const runner = inventory(join(bundle, 'runner'));
   await writeFile(join(bundle, 'receipt.json'), JSON.stringify({ version: 1, revision: artifact.manifest.source.revision,
@@ -265,6 +280,57 @@ export async function dispatchMainFixture() {
   f.env.BE_RELEASE_SELECTION_SHA256 = sha256(selectionBytes);
   return { ...f, event, context: resolved.selection.context, selection: resolved.selection, unresolved,
     zip, download, downloads: () => downloads, runsPath, artifactsPath };
+}
+
+export async function bridgeInstallFixture(runtimeDigest = 'c'.repeat(64)) {
+  const f = await routineIngressFixture(runtimeDigest, 'bridge');
+  const policy = bridgeProposal({ version: 1, kind: 'team-bridge-install', target: 'supabase:eotmpaliqcxxcotrcols',
+    runtimeDigest, predecessor: { id: 'dpl_previous', revision: 'd'.repeat(40), tree: 'e'.repeat(40),
+      sourceDigest: 'f'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: 'b'.repeat(64) },
+    history: { version: 1, role: bridgeHistoryRole, project: 'eotmpaliqcxxcotrcols',
+      host: 'aws-0-ap-northeast-2.pooler.supabase.com', database: 'postgres', port: 5432, caDigest: 'd'.repeat(64) },
+  }, new Date(f.now).toISOString()).policy;
+  Object.assign(f.env, { BE_ROUTINE_SELECTION: 'bridge-main', BE_BRIDGE_INSTALL_ENABLED: 'true',
+    BE_DELIVERY_MODE: 'team-bridge-install', BE_BRIDGE_POLICY_JSON: JSON.stringify(policy), GITHUB_JOB: 'bridge_install',
+    RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_NAME: 'synthetic-bridge-runner' });
+  delete f.env.BE_RELEASE_CONTROLLER_SHA; delete f.env.BE_RELEASE_APPROVAL_SHA256;
+  const event = { inputs: { mode: 'team-bridge-install', activation_artifact_id: '', activation_run_id: '' } };
+  await writeFile(f.env.GITHUB_EVENT_PATH!, JSON.stringify(event), { mode: 0o600 });
+  Object.assign(f.records['/actions/runs/122'], { path: '.github/workflows/be-ci.yml', workflow_id: 901 });
+  f.records['/actions/runs/123'].actor = { id: 7 };
+  const zip = receiptZip([['be-release.tar.gz', f.archive], ['be-release-approval.json', Buffer.from(canonical(f.approval) + '\n')]]);
+  const artifact = f.records['/actions/artifacts/456'];
+  Object.assign(artifact, { digest: `sha256:${sha256(zip)}`, size_in_bytes: zip.length });
+  const runsPath = `/actions/workflows/901/runs?event=push&branch=main&head_sha=${f.env.GITHUB_SHA}&status=success&per_page=100`;
+  f.records[runsPath] = { total_count: 1, workflow_runs: [f.records['/actions/runs/122']] };
+  f.records['/actions/runs/122/artifacts?per_page=100'] = { total_count: 1, artifacts: [artifact] };
+  const download = async (id: number, maximum: number) => {
+    if (id !== 456 || zip.length > maximum) throw new Error('Unexpected synthetic bridge artifact download.');
+    return zip;
+  };
+  const unresolved = routineContext(f.env, event);
+  const resolved = await resolveRoutine(unresolved, f.read, download, f.now);
+  const selection = resolved.selection, selectionBytes = canonical(selection) + '\n';
+  await writeFile(join(f.transfer, 'selection.json'), selectionBytes, { mode: 0o600 });
+  f.env.BE_RELEASE_SELECTION_SHA256 = sha256(selectionBytes);
+  const request = await approvedRoutineRequest(f.artifact, selection, f.approval, selection.context, policy);
+  await writeFile(join(f.transfer, 'request.json'), canonical(request) + '\n', { mode: 0o600 });
+  f.env.BE_RELEASE_REQUEST_SHA256 = sha256(canonical(request) + '\n');
+  const source = readFileSync(join(f.sourceRoot, '.github/workflows/be-delivery.yml'));
+  f.env.GITHUB_WORKSPACE = f.sourceRoot;
+  f.records[`/contents/.github/workflows/be-delivery.yml?ref=${request.controller.revision}`] = {
+    type: 'file', path: '.github/workflows/be-delivery.yml', encoding: 'base64', size: source.length, content: source.toString('base64') };
+  f.records['/environments/be-production'] = { id: 8, name: 'be-production', can_admins_bypass: false,
+    protection_rules: [{ type: 'required_reviewers', prevent_self_review: true, reviewers: [{ type: 'User', reviewer: { id: 9 } }] }] };
+  f.records['/actions/runs/123/approvals'] = [{ state: 'approved', user: { id: 9 }, environments: [{ id: 8, name: 'be-production' }] }];
+  const common = { run_id: 123, run_attempt: 1, head_sha: request.controller.revision };
+  f.records['/actions/runs/123/jobs?filter=all&per_page=100'] = { total_count: 2, jobs: [
+    { ...common, id: 10, name: 'Prepare SQL-free Team bridge proposal', status: 'completed', conclusion: 'success',
+      completed_at: new Date(Math.floor(f.now / 1000) * 1000).toISOString() },
+    { ...common, id: 11, name: 'Install approved SQL-free Team bridge', status: 'in_progress', conclusion: null,
+      runner_name: f.env.RUNNER_NAME, runner_id: 12, started_at: new Date(f.now).toISOString() },
+  ] };
+  return { ...f, policy, request, source, event, unresolved, selection, context: selection.context, download, runsPath };
 }
 
 export async function strictReleaseFixture(configDigest = runtimeConfigDigest(routineRuntime), migrationInputDigest = '1'.repeat(64),

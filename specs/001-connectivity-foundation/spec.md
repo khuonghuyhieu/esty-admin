@@ -1,5 +1,14 @@
 # Feature specification: Connectivity foundation
 
+## SQL-free Team bridge installation follow-up
+
+Owner-authorized plan-first source/local follow-up after PR #18, on `fix/be-bridge-install` at published `c0d8fe77e19ee788cdad8d98075cdba016599e00`. [Current contract, supported-input decisions and verification](plan.md#sql-free-team-bridge-installation-follow-up) supersede PR1's pending implementation decision only, not its operational deployment gate or dated evidence.
+
+- **BI provenance/approval:** One explicitly selected maintenance installation must authenticate the exact normal five-migration main-push BE CI artifact and immutable source/tree/producer/archive/operator inventory. Bind an independently authenticated, expiring proposal to the protected controller/run/environment, exact target, prior alias/deployment/artifact/configuration and proposed bridge runtime digest. No artifact trimming, sidecar self-approval or ordinary BE Deploy exception.
+- **BI history/isolation:** Live ordered history must be exactly the pinned four entries before effects and remain four at final acceptance. Require separately scoped read-only history authority with provider/DB credential isolation; no migration runner, SQL mutation or Team provisioning credential. Ready200 intentionally accepts four or five and cannot replace this evidence.
+- **BI effects/acceptance:** Reuse the exclusive production lock, complete effect scan, durable intent/ACK/reconciliation and same-ID upload/attestation/promotion machinery. Explicitly verify protected bridge marker, runtime digest, readiness/route/access checks and final domain. Unknown effects or any authority/provenance/history/configuration/alias drift stop durably without blind retry. Receipt distinguishes packaged five from live four.
+- **BI proof/gates:** Positive packaged5/live4 local simulation and fail-closed regressions are required before source readiness. Actual provider/configuration/history proof, publication and installation remain separately authorized. Unsupported trust/config/history inputs require a concrete owner decision, never weakened existing guards. Preserve T309–T313, migration paths, CI protections and FE behavior.
+
 ## PR1 — one-time Etsy4 to Team5 compatibility bridge
 
 Owner-authorized source/local scope only, based on published `9f25fe6c982fd5d00a2286f516607d79b4b40b3b`; [design, installation-authority gate and evidence](plan.md#pr1--exact-team-schema-compatibility-transition). This is separate from T309–T313/BE Deploy automation and from Team provisioning activation.
