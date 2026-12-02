@@ -134,7 +134,7 @@ jobs:
           path: ${{ runner.temp }}/be-transfer
           merge-multiple: true
       - name: Reauthenticate checked artifact and immutable approved proposal
-        env: &bridge-public
+        env:
           GITHUB_TOKEN: ${{ github.token }}
           BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
           BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
@@ -143,13 +143,12 @@ jobs:
         run: node "$RUNNER_TEMP/be-consume/runner/apps/api/build/scripts/ci-tools.js" "$RUNNER_TEMP/be-tools" "$RUNNER_TEMP/be-tools-diagnostics"
       - name: Reserve one-time bridge claim and authorize isolated history
         env:
-          <<: &bridge-provider
-            GITHUB_TOKEN: ${{ github.token }}
-            BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
-            BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
-            VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-            BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
-            VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: authorize
         run: &bridge-command >-
           node "$RUNNER_TEMP/be-consume/runner/apps/api/build/scripts/ci-delivery.js"
@@ -157,36 +156,54 @@ jobs:
           "$RUNNER_TEMP/be-tools/node_modules/vercel/dist/vc.js" "$RUNNER_TEMP/be-receipts"
       - name: Read exact four-entry history before CREATE
         env:
-          <<: &bridge-history
-            BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
-            BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
-            BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+          BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
           BE_ROUTINE_ACTION: history-before
         run: *bridge-command
       - name: Create and attest bridge candidate once without SQL mutation
         env:
-          <<: *bridge-provider
+          GITHUB_TOKEN: ${{ github.token }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: create
         run: *bridge-command
       - name: Read exact four-entry history before promotion
         env:
-          <<: *bridge-history
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+          BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
           BE_ROUTINE_ACTION: history-candidate
         run: *bridge-command
       - name: Verify bridge runtime and promote the same immutable ID once
         env:
-          <<: *bridge-provider
+          GITHUB_TOKEN: ${{ github.token }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: promote
         run: *bridge-command
       - name: Read final four-entry history after promotion
         env:
-          <<: *bridge-history
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+          BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
           BE_ROUTINE_ACTION: history-final
         run: *bridge-command
       - name: Accept exact deployment domain configuration and four-entry history
         id: accept
         env:
-          <<: *bridge-provider
+          GITHUB_TOKEN: ${{ github.token }}
+          BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
+          BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: accept
         run: *bridge-command
       - name: Preserve bridge receipts including uncertain effects
@@ -226,7 +243,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    outputs: &routine-outputs
+    outputs:
       artifact_id: ${{ steps.relay.outputs.artifact-id }}
       selection_sha: ${{ steps.select.outputs.selection_sha }}
       request_sha: ${{ steps.consume.outputs.request_sha }}
@@ -243,7 +260,7 @@ jobs:
       BE_DELIVERY_SCHEMA_SHA256: ${{ vars.BE_DELIVERY_SCHEMA_SHA256 }}
       BE_MIGRATION_PACKET_JSON: ${{ vars.BE_MIGRATION_PACKET_JSON }}
       BE_MIGRATION_PACKET_SHA256: ${{ vars.BE_MIGRATION_PACKET_SHA256 }}
-    steps: &routine-retrieval-steps
+    steps:
       - name: Check out the actual published controller without persisted credentials
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -308,7 +325,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: be-retrieval-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: &release-diagnostic-paths |
+          path: |
             ${{ runner.temp }}/be-release-diagnostics/*-events.jsonl
             ${{ runner.temp }}/be-release-diagnostics/*-limits.json
             ${{ runner.temp }}/be-release-diagnostics/*-failure.json
