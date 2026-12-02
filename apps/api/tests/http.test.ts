@@ -466,3 +466,32 @@ test('activation health attests actual bound configuration only after technical 
   assert.equal(error.code, 'not_found');
   assert.match(error.requestId, /^[a-f0-9-]{36}$/);
 });
+
+test('Team bridge health marks transitional readiness only behind technical authorization', async t => {
+  const peer = await silentPeer(); t.after(() => peer.close());
+  for (const mode of ['strict', 'team-schema-bridge']) await t.test(mode, async t => {
+    const key = 'a'.repeat(64);
+    const app = await createApplication(parseConfig({
+      DATABASE_URL: `postgresql://app_runtime:synthetic-only@127.0.0.1:${peer.port}/fixture`,
+      APP_SCHEMA_MODE: mode, APP_FOUNDATION_ENABLED: 'true', APP_WORKSPACE_ID: randomUUID(),
+      APP_AUTH_URL: `http://127.0.0.1:${peer.port}`, APP_AUTH_API_KEY: 'synthetic-key', PREVIEW_ACCESS_KEY: key,
+    }));
+    t.after(() => app.close());
+    t.mock.method(app.get(PostgresProbe), 'check', async () => 'current');
+    await app.listen(0, '127.0.0.1'); const origin = await app.getUrl();
+    for (const path of ['/health/live', '/health/ready']) {
+      const denied = await fetch(origin + path, { headers: { 'X-App-Schema-Mode': 'strict' } });
+      assert.equal(denied.status, 401); assert.equal(denied.headers.get('x-app-schema-mode'), null);
+      await denied.body?.cancel();
+      const accepted = await fetch(origin + path, { headers: { Authorization: `Bearer ${key}`, 'X-App-Schema-Mode': 'strict' } });
+      assert.equal(accepted.status, 200);
+      assert.equal(accepted.headers.get('x-app-schema-mode'), mode === 'strict' ? null : 'team-schema-bridge');
+      await accepted.body?.cancel();
+    }
+    const preflight = await fetch(origin + '/health/ready', { method: 'OPTIONS', headers: {
+      Origin: 'http://127.0.0.1:3000', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization',
+    } });
+    assert.equal(preflight.status, 204); assert.equal(preflight.headers.get('x-app-schema-mode'), null);
+    assert.equal(peer.sockets.size, 0);
+  });
+});

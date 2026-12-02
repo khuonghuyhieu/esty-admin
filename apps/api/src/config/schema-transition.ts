@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expectedMigrations, migrationManifest } from '../generated/migrations.js';
 
-export type AppSchemaMode = 'strict' | 'activation-bridge';
+export type AppSchemaMode = 'strict' | 'activation-bridge' | 'team-schema-bridge';
 export const activationSchema = Object.freeze({
   oldDigest: '243818c0ebe11bc6ea8b12b3224810c88e888b18ec30dd5bfe58394f1f209496',
   targetDigest: '149cb530551c0f0e2b734c1aa1086eac5615e01ebca152a8203490c8d93200c3',
@@ -25,6 +25,24 @@ export function assertAppManifest(manifest: readonly { name: string; sha256: str
     }
   }
 }
+// Independent T309 identities, not an automatically accepted migration prefix.
+export const teamTransitionSchema = Object.freeze({
+  beforeDigest: '1abeceddcc07eadf5b7929ed52a786ec8a807a73568f1e214bfab556c3859540',
+  targetDigest: '0ed318b24125f9355a013da3303bd0c3cc95b78b82d072c59d732dc5b63b0dd1',
+  beforeNames: Object.freeze(expectedMigrations.slice(0, 4)),
+  targetNames: Object.freeze([...expectedMigrations]),
+});
+export function assertTeamTransitionManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
+  if (manifest.length !== 5
+    || createHash('sha256').update(JSON.stringify(manifest)).digest('hex') !== teamTransitionSchema.targetDigest
+    || createHash('sha256').update(JSON.stringify(manifest.slice(0, 4))).digest('hex') !== teamTransitionSchema.beforeDigest) {
+    throw new Error('The exact Team transition migration identity differs.');
+  }
+}
+// Compute once; never hash the compiled manifest on each readiness request.
+const validTeamManifest = (() => {
+  try { assertTeamTransitionManifest(); return true; } catch { return false; }
+})();
 export function exactHistory(history: readonly { name: string }[], expected: readonly string[]): boolean {
   if (history.length !== expected.length) return false;
   for (let index = 0; index < expected.length; index++) if (history[index]!.name !== expected[index]) return false;
@@ -32,6 +50,11 @@ export function exactHistory(history: readonly { name: string }[], expected: rea
 }
 export function readyHistory(history: readonly { name: string }[], expected: readonly string[], mode: AppSchemaMode): boolean {
   if (mode === 'strict') return exactHistory(history, expected);
+  if (mode === 'team-schema-bridge') {
+    if (!validTeamManifest || expected.length !== teamTransitionSchema.targetNames.length
+      || expected.some((name, index) => name !== teamTransitionSchema.targetNames[index])) return false;
+    return exactHistory(history, teamTransitionSchema.beforeNames) || exactHistory(history, teamTransitionSchema.targetNames);
+  }
   assertActivationManifest();
   if (expected.length !== activationSchema.targetNames.length
     || expected.some((name, index) => name !== activationSchema.targetNames[index])) return false;

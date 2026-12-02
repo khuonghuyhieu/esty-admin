@@ -1710,7 +1710,7 @@ test('L2 compatible predecessor keeps its separately approved old config when ca
   packet.predecessor.configDigest = runtimeConfigDigest({ ...routineRuntime, ETSY_CLIENT_ID: 'old-client' });
   const schema = { ...oldSchema, digest: f.artifact.manifest.migrationDigest, configDigest, migration: { packet, digest: sha256(canonical(packet)) } };
   assert.notEqual(configDigest, packet.predecessor.configDigest);
-  for (const actual of [packet.predecessor.configDigest, configDigest]) {
+  for (const actual of [packet.predecessor.configDigest, configDigest]) for (const mode of [undefined, 'team-schema-bridge']) {
     let healthyReads = 0;
     const provider = createProvider(f.artifact, run, schema, credentials, AbortSignal.timeout(10000), async (raw, init) => {
       const url = new URL(String(raw)), headers = new Headers(init?.headers);
@@ -1726,7 +1726,7 @@ test('L2 compatible predecessor keeps its separately approved old config when ca
       if (url.pathname === '/__release_unknown_route') return new Response(null, { status: 404 });
       healthyReads++;
       return Response.json(url.pathname === '/health/live' ? { status: 'ok' } : { status: 'ready', database: 'up', migrations: 'current' },
-        { headers: { 'x-activation-config-digest': actual } });
+        { headers: { 'x-activation-config-digest': actual, ...(mode ? { 'x-app-schema-mode': mode } : {}) } });
     });
     if (actual === packet.predecessor.configDigest) { await provider.compatiblePredecessor(); assert.equal(healthyReads, 2); }
     else { await assert.rejects(provider.compatiblePredecessor()); assert.equal(healthyReads, 1); }
@@ -2990,15 +2990,18 @@ test('candidate metadata rejects source, owner, region and Git rebuild mismatche
 });
 test('candidate bypass is header-only and cannot mask final custom-domain application protection', async t => {
   const f = await fixture(); t.after(f.dispose); const observed: Array<{ url: string; headers: Headers }> = [];
+  let transitionMode: string | undefined;
   const transport: typeof fetch = async (raw, init) => {
     const url = String(raw), headers = new Headers(init?.headers); observed.push({ url, headers });
     if (init?.method === 'OPTIONS') return headers.get('origin') === 'https://app.lovora.us'
       ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.lovora.us' } })
       : Response.json({ status: 'unauthorized' }, { status: 401 });
     if (headers.get('authorization') !== `Bearer ${credentials.bearer}`) return Response.json({ status: 'unauthorized' }, { status: 401 });
-    if (url.endsWith('/health/live')) return Response.json({ status: 'ok' }, { headers: { 'x-activation-config-digest': oldSchema.configDigest } });
+    const attestation = { 'x-activation-config-digest': oldSchema.configDigest,
+      ...(transitionMode === undefined ? {} : { 'x-app-schema-mode': transitionMode }) };
+    if (url.endsWith('/health/live')) return Response.json({ status: 'ok' }, { headers: attestation });
     if (url.endsWith('/health/ready')) return Response.json({ status: 'ready', database: 'up', migrations: 'current' },
-      { headers: { 'x-activation-config-digest': oldSchema.configDigest } });
+      { headers: attestation });
     return new Response(null, { status: 404 });
   };
   const provider = createProvider(f.artifact, run, oldSchema, credentials, AbortSignal.timeout(10000), transport);
@@ -3007,6 +3010,12 @@ test('candidate bypass is header-only and cannot mask final custom-domain applic
   assert.ok(observed.slice(0, 8).every(row => row.headers.get('x-vercel-protection-bypass') === credentials.bypass));
   assert.ok(observed.slice(8).every(row => !row.headers.has('x-vercel-protection-bypass')));
   assert.ok(observed.every(row => !row.url.includes(credentials.bypass) && row.headers.get('authorization') !== `Bearer ${credentials.vercel}`));
+  // Ready200 plus an approved config digest cannot turn transitional readiness
+  // into ordinary current-schema deployment authority, even at the final domain.
+  for (transitionMode of ['team-schema-bridge', 'unknown-transition']) {
+    await assert.rejects(provider.http('https://synthetic.vercel.app', true), /transition.*authority/);
+    await assert.rejects(provider.http('https://api.lovora.us', false), /transition.*authority/);
+  }
   await assert.rejects(checkHostedHttp('https://synthetic.vercel.app', 'https://app.lovora.us', credentials.bearer,
     async () => Response.json({ status: 'ready', database: 'down', migrations: 'pending' })), /contract differs/);
 });

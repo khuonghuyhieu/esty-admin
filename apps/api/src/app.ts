@@ -37,7 +37,7 @@ export function createApplicationModule(config: ApiConfig, requiredMigrations = 
         { provide: AuthVerifier, useFactory: () => new AuthVerifier(config.appFoundation!) },
         { provide: AuthAdmin, useFactory: () => new AuthAdmin(config.appFoundation!) },
         { provide: AppService, inject: [AppDatabase, AuthAdmin],
-          useFactory: (database: AppDatabase, auth: AuthAdmin) => new AppService(config.appFoundation!, database, auth) },
+          useFactory: (database: AppDatabase, auth: AuthAdmin) => new AppService(config.appFoundation!, database, auth, config.schemaMode) },
         AppAuthGuard,
         ...(config.etsy ? [
           { provide: EtsyProvider, useFactory: () => new EtsyProvider(config.etsy!) },
@@ -57,10 +57,11 @@ export function configureApplication(app: INestApplication, config: ApiConfig): 
   if (config.etsy && config.appFoundation) app.use(etsyIngress(config.etsy, app.get(EtsyService), access!));
   if (access) app.use(access);
   if (config.etsy && config.appFoundation) app.use(etsyBodyLimit);
-  if (config.activationConfigDigest) {
+  if (config.activationConfigDigest || config.schemaMode === 'team-schema-bridge') {
     app.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
       if (request.url === '/health/live' || request.url === '/health/ready') {
-        response.setHeader('X-Activation-Config-Digest', config.activationConfigDigest!);
+        if (config.activationConfigDigest) response.setHeader('X-Activation-Config-Digest', config.activationConfigDigest);
+        if (config.schemaMode === 'team-schema-bridge') response.setHeader('X-App-Schema-Mode', config.schemaMode);
       }
       next();
     });

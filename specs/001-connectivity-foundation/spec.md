@@ -1,5 +1,16 @@
 # Feature specification: Connectivity foundation
 
+## PR1 — one-time Etsy4 to Team5 compatibility bridge
+
+Owner-authorized source/local scope only, based on published `9f25fe6c982fd5d00a2286f516607d79b4b40b3b`; [design, installation-authority gate and evidence](plan.md#pr1--exact-team-schema-compatibility-transition). This is separate from T309–T313/BE Deploy automation and from Team provisioning activation.
+
+- Explicit `team-schema-bridge` runtime mode accepts readiness only for the independently pinned exact ordered four-entry Etsy history or exact five-entry Team history. The complete compiled migration manifest and four-entry boundary must match their pinned name/checksum digests. Missing, duplicate, reordered, unexpected or later histories refuse; SQL failures remain failures.
+- Strict remains the default exact-history contract; historical activation modes and deployment gates retain their existing authority/refusals. Keep all five published migration assets unchanged. Runtime name-history checks do not replace checksum/source/artifact provenance.
+- Bridge requires enabled application routes and no account-provisioning authority. Existing authenticated reads/writes must work on both histories. Account create/reconcile remain explicitly unavailable in the bridge after authorization and before schema5-specific SQL, including after migration. Strict5 provisioning/reconciliation semantics remain unchanged.
+- Demonstrate the same local candidate before and after genuine migration5 on owned PostgreSQL17 with Node24.22.1, current readiness, authenticated read/write and independent persistence checks, negative history/error cases and regression evidence.
+- Readiness compatibility alone cannot authorize deploying a five-manifest artifact over live schema4. Preserve existing schema-only rejection. A separately scoped SQL-free bridge-installation authority must bind exact published checked artifact, actual live4, bridge configuration, authenticated approvals, read-only history evidence and existing journal/serialization/same-ID/final-domain checks before any rollout. Until approved and implemented, report `DEPLOYMENT_AUTHORITY_REQUIRED`, not one-click eligibility or production readiness.
+- Protected bridge health emits `X-App-Schema-Mode: team-schema-bridge`. Ordinary candidate/final acceptance rejects transitional health even with ready200 and a matching approved configuration digest; only the separate compatible-predecessor boundary may use the bridge's current HTTP predicate. This is not an installation path. Unauthorized/preflight responses disclose no marker.
+
 ## BE Actions UX split
 
 The owner approved source/local separation of CI, input-free routine deployment and historical maintenance. This supersedes the earlier single-workflow presentation requirements only; [design and rollout](plan.md#be-actions-ux-split--approved-sourcelocal-design) preserve release safety and dated acceptance.
