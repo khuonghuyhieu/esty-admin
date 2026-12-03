@@ -18,6 +18,7 @@ import { validateReleaseRequest, validateReleaseResult } from './ci-delivery.js'
 import type { ChecksDiagnostics } from './checks-diagnostics.js';
 import { verifyCompletedEtsyRecovery } from './etsy-release.js';
 import completedRecoveryReceipt from '../config/completed-etsy-recovery-receipt.json' with { type: 'json' };
+import { bridgeBeforeDigest, bridgePackagedDigest } from './team-bridge-policy.mjs';
 
 export const historicalHandoffDigest = sha256(canonical({ evidence, retention: retainedHistoricalArchive }));
 export interface HistoricalItem { entry: Record<string, unknown>; status: Record<string, unknown> }
@@ -150,7 +151,14 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
   io: HistoricalIo, signal: AbortSignal): Promise<CompletedRecoveryAdmission | undefined> {
   const pin = completedEtsyRecovery;
   if (!items.some(item => item.entry.id === pin.journal)) return undefined;
-  requireProof(['current-schema-only', 'team-bridge-install'].includes(request.mode) && request.migration === null, 'completed-ordinary-only');
+  const versioned = request.mode === 'versioned-migration';
+  requireProof((['current-schema-only', 'team-bridge-install'].includes(request.mode) && request.migration === null)
+    || versioned, 'completed-request-mode');
+  if (versioned) {
+    validateReleaseRequest(request, { version: 1, requestDigest: sha256(canonical(request)) });
+    requireProof(request.target === retainedActivation.target && request.schema.before.length === 4 && request.schema.target.length === 5
+      && request.schema.beforeDigest === bridgeBeforeDigest && request.schema.targetDigest === bridgePackagedDigest, 'completed-bridge-transition');
+  }
   const { proofIo, recheck } = historicalMetadataReadback(io, signal);
   let position = -1;
   for (const [rawId, recordDigest, statusesDigest] of pin.lineage) {
@@ -178,8 +186,10 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
     && run.head_sha === verified.request.controller.revision && workflow.encoding === 'base64' && typeof workflow.content === 'string'
     && sha256(Buffer.from(workflow.content, 'base64')) === pin.workflowDigest
     && equal([...statuses].reverse().map(row => row.description), verified.descriptions), 'completed-final-binding');
-  // Completed recovery is a historical origin; the latest consumed successor binds the bridge predecessor below.
-  bindPredecessor(request, verified.predecessor, verified.request.schema.target, !request.bridge);
+  // The immutable recovery proves the origin, not the migration's current predecessor.
+  // Versioned admission still requires the verified newest bridge in proveHistoricalHandoff.
+  if (versioned) requireProof(equal(request.schema.before, verified.request.schema.target), 'completed-origin-schema');
+  else bindPredecessor(request, verified.predecessor, verified.request.schema.target, !request.bridge);
   return { consumed: { id: pin.journal, request: verified.request, predecessor: verified.predecessor },
     resolved: new Set(pin.lineage.slice(1).map(row => Number(row[0]))), recheck };
 }
@@ -197,6 +207,10 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
   const api = `https://api.github.com/repos/${retention.repository}`;
   const { proofIo, recheck } = historicalMetadataReadback(io, signal);
   const consumed = await consumedPredecessor(items, proofIo, refused, completed);
+  if (completed && request.mode === 'versioned-migration') {
+    requireProof(consumed?.request.mode === 'team-bridge-install' && consumed.request.bridge !== undefined
+      && consumed.request.target === request.target && equal(consumed.request.schema, request.schema), 'completed-bridge-successor');
+  }
   if (consumed) {
     bindPredecessor(request, consumed.predecessor, consumed.request.bridge ? consumed.request.schema.before : consumed.request.schema.target);
     return { marker: { version: 1, evidenceDigest: historicalHandoffDigest, predecessorRecord: consumed.id,
