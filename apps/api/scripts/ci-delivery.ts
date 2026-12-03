@@ -32,7 +32,7 @@ import { ChecksDiagnostics } from './checks-diagnostics.js';
 import { withRoutineDiagnostics } from './routine-retained.mjs';
 import { historicalHandoffDigest } from './historical-release.js';
 import { bridgeBeforeDigest, bridgePackagedDigest, bridgeProposal, bridgeHash, bridgePolicyInput,
-  validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution } from './team-bridge-policy.mjs';
+  validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution, assertBridgeRuntimeSource } from './team-bridge-policy.mjs';
 import { runBridgePhase, bridgePhaseContext } from './team-bridge-install.js';
 import type { BridgeProposal } from './team-bridge-install.js';
 
@@ -581,6 +581,7 @@ export async function approvedRoutineRequest(artifact: VerifiedArtifact, selecti
     schema: { beforeDigest: controls.schemaDigest, targetDigest: controls.schemaDigest,
       before: artifact.manifest.migrations, target: artifact.manifest.migrations }, migration: null };
   if (controls.mode === 'team-bridge-install') {
+    assertBridgeRuntimeSource(artifact.manifest.source.files);
     const policy = bridgePolicyInput(JSON.stringify(packetValue));
     if (controls.authority !== 'protected-bridge' || bridgeHash(policy) !== controls.packetDigest
       || policy.runtimeDigest !== controls.configDigest || policy.target !== controls.target) releaseRefusal();

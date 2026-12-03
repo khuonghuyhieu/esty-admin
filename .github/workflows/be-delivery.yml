@@ -141,7 +141,7 @@ jobs:
         run: node apps/api/scripts/routine-retained.mjs consume-relay "$RUNNER_TEMP/be-transfer" "$RUNNER_TEMP/be-consume" "$GITHUB_WORKSPACE"
       - name: Bootstrap verified public CLI before secrets
         run: node "$RUNNER_TEMP/be-consume/runner/apps/api/build/scripts/ci-tools.js" "$RUNNER_TEMP/be-tools" "$RUNNER_TEMP/be-tools-diagnostics"
-      - name: Reserve one-time bridge claim and authorize isolated history
+      - name: Reserve one-time bridge claim and authorize fixed HTTP history proof
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
@@ -154,11 +154,13 @@ jobs:
           node "$RUNNER_TEMP/be-consume/runner/apps/api/build/scripts/ci-delivery.js"
           "$RUNNER_TEMP/be-consume" "$RUNNER_TEMP/be-transfer"
           "$RUNNER_TEMP/be-tools/node_modules/vercel/dist/vc.js" "$RUNNER_TEMP/be-receipts"
-      - name: Read exact four-entry history before CREATE
+      - name: Attest strict-four predecessor before CREATE
         env:
           BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
           BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
-          BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: history-before
         run: *bridge-command
       - name: Create and attest bridge candidate once without SQL mutation
@@ -171,11 +173,13 @@ jobs:
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: create
         run: *bridge-command
-      - name: Read exact four-entry history before promotion
+      - name: Attest strict-four predecessor before promotion
         env:
           BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
           BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
-          BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: history-candidate
         run: *bridge-command
       - name: Verify bridge runtime and promote the same immutable ID once
@@ -188,11 +192,13 @@ jobs:
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: promote
         run: *bridge-command
-      - name: Read final four-entry history after promotion
+      - name: Attest fixed strict-four predecessor after promotion
         env:
           BE_RELEASE_SELECTION_SHA256: ${{ needs.bridge_candidate.outputs.selection_sha }}
           BE_RELEASE_REQUEST_SHA256: ${{ needs.bridge_candidate.outputs.request_sha }}
-          BE_BRIDGE_HISTORY_INPUTS: ${{ secrets.BE_BRIDGE_HISTORY_INPUTS }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          BE_PREVIEW_ACCESS_KEY: ${{ secrets.BE_PREVIEW_ACCESS_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           BE_ROUTINE_ACTION: history-final
         run: *bridge-command
       - name: Accept exact deployment domain configuration and four-entry history

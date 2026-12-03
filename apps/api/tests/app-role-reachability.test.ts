@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { AppRoleError, inspectAppRoles, inspectPrivateSchemaExposure, observePrivateSchemaExposure } from '../scripts/app-roles.js';
 import type { AppRoleInputs } from '../scripts/app-roles.js';
+import { readBridgeHistory } from '../scripts/bridge-history.js';
 import approvedTarget from '../config/hosted-target.example.json' with { type: 'json' };
 
 test('Task D1 schema exposure reports bounded safe categories without relaxing the existing contract', async t => {
@@ -198,5 +199,113 @@ test('PostgreSQL17 role ACL reachability preserves private policies and sequence
     try { await rejected(true); }
     finally { await admin!.query('REVOKE DELETE ON public.foundation_migrations FROM app_runtime; GRANT USAGE ON SCHEMA public TO PUBLIC'); }
     await inspect(true);
+  });
+  await t.test('Team bridge distinguishes default TEMP from persistent and unexplained routine authority', async t => {
+    const names = ['1792972800000-foundation', '1792972800001-app-foundation',
+      '1792972800002-app-session-check', '1794890229976-etsy-connectivity'];
+    await admin!.query(`CREATE ROLE be_bridge_history LOGIN NOINHERIT;
+      GRANT SELECT ON public.foundation_migrations TO be_bridge_history;
+      INSERT INTO reachability_fixture.sample VALUES (42)`);
+    for (const [index, name] of names.entries()) {
+      await admin!.query('INSERT INTO public.foundation_migrations VALUES ($1,$2)', [index + 1, name]);
+    }
+    const historyConfig = { ...config, user: 'be_bridge_history', options: '-c search_path=pg_catalog' };
+    const authority = { version: 1 as const, role: 'be_bridge_history', database: 'postgres',
+      project: 'eotmpaliqcxxcotrcols', host: 'aws-0-ap-northeast-2.pooler.supabase.com', port: 5432, caDigest: 'a'.repeat(64) };
+    const observe = () => readBridgeHistory(historyConfig, authority, AbortSignal.timeout(10000));
+    const refused = () => assert.rejects(observe(), /Dedicated bridge history authority/);
+    const historyClient = new Client(historyConfig); await historyClient.connect();
+    try {
+      await t.test('default TEMP admits exact4 without allowing persistent writes or other data', async () => {
+        assert.deepEqual((await historyClient.query(`SELECT
+          has_database_privilege(current_user,current_database(),'TEMP') AS temp,
+          has_database_privilege(current_user,current_database(),'CREATE') AS create`)).rows, [{ temp: true, create: false }]);
+        for (const sql of ['CREATE TABLE public.forbidden(value integer)',
+          "INSERT INTO public.foundation_migrations VALUES(5,'forbidden')",
+          'SELECT value FROM reachability_fixture.sample']) {
+          await assert.rejects(historyClient.query(sql), (error: { code?: string }) => error.code === '42501');
+        }
+        assert.deepEqual(await observe(), names);
+      });
+      await t.test('READ ONLY rejects CREATE TEMP but allows DML on a preexisting temporary table', async () => {
+        await historyClient.query('CREATE TEMP TABLE scratch(value integer)');
+        await historyClient.query('BEGIN READ ONLY');
+        try {
+          await historyClient.query('INSERT INTO scratch VALUES(7)');
+          assert.deepEqual((await historyClient.query('SELECT value FROM scratch')).rows, [{ value: 7 }]);
+          await assert.rejects(historyClient.query('CREATE TEMP TABLE forbidden(value integer)'),
+            (error: { code?: string }) => error.code === '25006');
+        } finally { await historyClient.query('ROLLBACK; DROP TABLE scratch'); }
+      });
+      for (const [label, grant, revoke] of [
+        ['database CREATE', 'GRANT CREATE ON DATABASE postgres TO be_bridge_history', 'REVOKE CREATE ON DATABASE postgres FROM be_bridge_history'],
+        ['schema CREATE', 'GRANT CREATE ON SCHEMA public TO be_bridge_history', 'REVOKE CREATE ON SCHEMA public FROM be_bridge_history'],
+        ['history write', 'GRANT INSERT ON public.foundation_migrations TO be_bridge_history', 'REVOKE INSERT ON public.foundation_migrations FROM be_bridge_history'],
+        ['other table', 'GRANT SELECT ON reachability_fixture.sample TO be_bridge_history', 'REVOKE SELECT ON reachability_fixture.sample FROM be_bridge_history'],
+        ['other column', 'GRANT SELECT(value) ON reachability_fixture.sample TO be_bridge_history', 'REVOKE SELECT(value) ON reachability_fixture.sample FROM be_bridge_history'],
+        ['sequence', 'GRANT USAGE ON SEQUENCE reachability_fixture.counter TO be_bridge_history', 'REVOKE USAGE ON SEQUENCE reachability_fixture.counter FROM be_bridge_history'],
+        ['role membership', 'GRANT app_operator TO be_bridge_history', 'REVOKE app_operator FROM be_bridge_history'],
+      ]) await t.test(`${label} remains refused with default TEMP`, async () => {
+        await admin!.query(grant!);
+        try { await refused(); }
+        finally { await admin!.query(revoke!); }
+      });
+      for (const [label, change, restore] of [
+        ['extra', "INSERT INTO public.foundation_migrations VALUES(5,'unexpected')", 'DELETE FROM public.foundation_migrations WHERE id=5'],
+        ['missing', 'DELETE FROM public.foundation_migrations WHERE id=4', `INSERT INTO public.foundation_migrations VALUES(4,'${names[3]}')`],
+        ['duplicate', `UPDATE public.foundation_migrations SET name='${names[0]}' WHERE id=2`, `UPDATE public.foundation_migrations SET name='${names[1]}' WHERE id=2`],
+        ['reordered', 'UPDATE public.foundation_migrations SET id=9 WHERE id=1', 'UPDATE public.foundation_migrations SET id=1 WHERE id=9'],
+      ]) await t.test(`${label} history still refuses`, async () => {
+        await admin!.query(change!);
+        try { await refused(); }
+        finally { await admin!.query(restore!); }
+      });
+      await t.test('reported PUBLIC EXECUTE counts do not establish routine safety', async () => {
+        // Synthetic definitions model grant counts only, never real Supabase routine identities.
+        const counts = { auth: 4, extensions: 54, graphql_public: 1, realtime: 19, storage: 20 };
+        for (const [schema, count] of Object.entries(counts)) {
+          await admin!.query(`CREATE SCHEMA ${schema}`);
+          for (let index = 0; index < count; index++) {
+            const leak = schema === 'auth' && index === 0;
+            await admin!.query(`CREATE FUNCTION ${schema}.synthetic_${index}(${leak ? 'integer,integer' : ''})
+              RETURNS integer LANGUAGE sql ${leak ? 'SECURITY DEFINER SET search_path=pg_catalog' : ''}
+              AS '${leak ? 'SELECT value FROM reachability_fixture.sample LIMIT 1' : 'SELECT 1'}'`);
+          }
+        }
+        const actual = await historyClient.query(`SELECT n.nspname AS schema, count(*)::integer AS count,
+          bool_or(has_schema_privilege(current_user,n.oid,'USAGE')) AS usage
+          FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname = ANY($1) AND has_function_privilege(current_user,p.oid,'EXECUTE')
+          GROUP BY n.nspname`, [Object.keys(counts)]);
+        assert.deepEqual(Object.fromEntries(actual.rows.map(row => [row.schema, row.count])), counts);
+        assert.equal(actual.rows.every(row => row.usage === false), true);
+        await refused();
+        await assert.rejects(historyClient.query('SELECT auth.synthetic_0(1,2)'),
+          (error: { code?: string }) => error.code === '42501');
+        await admin!.query('GRANT USAGE ON SCHEMA auth TO be_bridge_history');
+        try {
+          await historyClient.query('BEGIN READ ONLY');
+          try { assert.deepEqual((await historyClient.query('SELECT auth.synthetic_0(1,2) AS value')).rows, [{ value: 42 }]); }
+          finally { await historyClient.query('ROLLBACK'); }
+          await refused();
+        } finally { await admin!.query('REVOKE USAGE ON SCHEMA auth FROM be_bridge_history'); }
+        // Schema lookup denial is not a blanket barrier to indirect function invocation.
+        await admin!.query('CREATE OPERATOR public.## (LEFTARG=integer, RIGHTARG=integer, FUNCTION=auth.synthetic_0)');
+        await historyClient.query('BEGIN READ ONLY');
+        try { assert.deepEqual((await historyClient.query('SELECT 1 OPERATOR(public.##) 2 AS value')).rows, [{ value: 42 }]); }
+        finally { await historyClient.query('ROLLBACK'); }
+        await refused();
+        await admin!.query('REVOKE EXECUTE ON FUNCTION auth.synthetic_0(integer,integer) FROM PUBLIC');
+        await assert.rejects(historyClient.query('SELECT 1 OPERATOR(public.##) 2'),
+          (error: { code?: string }) => error.code === '42501');
+        await admin!.query('DROP OPERATOR public.## (integer,integer)');
+        for (const schema of Object.keys(counts)) await admin!.query(`DROP SCHEMA ${schema} CASCADE`);
+      });
+      await t.test('restored least-privilege exact4 remains admissible', async () => {
+        assert.deepEqual(await observe(), names);
+        assert.deepEqual((await admin!.query('SELECT name FROM public.foundation_migrations ORDER BY id')).rows.map(row => row.name), names);
+        assert.deepEqual((await admin!.query('SELECT value FROM reachability_fixture.sample')).rows, [{ value: 42 }]);
+      });
+    } finally { await historyClient.end(); }
   });
 });

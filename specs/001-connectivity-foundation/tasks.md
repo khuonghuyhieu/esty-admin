@@ -1,5 +1,22 @@
 # Tasks: Connectivity foundation
 
+## Fixed strict-predecessor HTTP proof cutover
+
+[Approved source/local contract](plan.md#fixed-strict-predecessor-http-history-authority), same branch/base; preserve the earlier TEMP-only increment and all task identities.
+
+- [x] BHH-A Preserve the five-path TEMP freeze; inspect public predecessor source and current startup/configuration closure; document fixed identity and source-enforced same-target binding before code.
+- [x] BHH-B Version2 fixed proof authority replaces all three SQL observation gates with authenticated, fresh immutable-predecessor HTTP attestations and retained typed receipts. The operator retires the SQL history input/entrypoint; approval/effect/migration boundaries remain unchanged.
+- [x] BHH-C Compiler0; existing CI/release/artifact/config1286 passed,0 failed,4 explicitly skipped. Separate emitted same-target startup and real-loopback seven-phase HTTP smokes passed; final cached-witness refusal retained STOP without acceptance/retry. Operator closure, Actionlint and all64 shell blocks passed; non-bridge jobs and bridge approval/serialization/effect controls are unchanged.
+- [x] BHH-D [Actual results, corrected intermediate failures and hosted limits](plan.md#actual-local-verification-and-review-freeze) recorded; task-local `freeze.json` binds exact paths/checks for coordinator `t1j3`: READY_FOR_REVIEW / STOP WRITES. Independent review is coordinator-owned; production setup/dispatch/release and migration5 remain unauthorized.
+
+## Bridge history PUBLIC-default privilege correction
+
+[Bounded contract and proof](plan.md#bridge-history-public-defaults--bounded-privilege-correction), published base `4dc8c8d1d23816d7a565573b49c89937f2085e59`. Preserve all earlier task identities and operational gates.
+
+- [x] BHP-A Inspect current history gates and primary PostgreSQL semantics; distinguish default TEMP from persistent authority without treating routine counts as callable-permission evidence.
+- [x] BHP-B Reproduced the TEMP false rejection and corrected only its conflation with CREATE. Existing owned PostgreSQL regressions prove persistent/data denial, exact4, READ ONLY limits and refusal of reported-count synthetic routines, including indirect SECURITY DEFINER disclosure without schema USAGE.
+- [x] BHP-C Compiler0, owned PostgreSQL43/43 and bridge/held45/45 passed; separate emitted-reader smoke passed and owned fixtures stopped. Recorded the concrete production routine-policy/evidence blocker and frozen source/checks for coordinator `t1j3`: READY_FOR_REVIEW (TEMP-only) / PRODUCTION_BLOCKED / STOP WRITES. No new reviewer, publication, setup or deployment.
+
 ## SQL-free Team bridge installation follow-up
 
 [Current authority and contract](plan.md#sql-free-team-bridge-installation-follow-up). Sole writer on `fix/be-bridge-install`, clean base `c0d8fe77e19ee788cdad8d98075cdba016599e00`. `BI-*` labels preserve PR1 history and the separately frozen T309–T313 task identities.

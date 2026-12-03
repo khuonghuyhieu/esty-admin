@@ -5,8 +5,8 @@ import { canonical, sha256 } from './artifact.js';
 import { readEvidence, writeReleaseEvidence } from './release-journal.js';
 import { privateDirectory } from './private-files.mjs';
 import { assertBridgeWindow, bridgeHash, bridgePolicyInput, validateBridgeProposal } from './team-bridge-policy.mjs';
-import { bridgeHistoryConfig, readBridgeHistory } from './bridge-history.js';
-import type { BridgeHistoryAuthority } from './bridge-history.js';
+import { observeBridgeHttpHistory, validateBridgeHttpObservation } from './bridge-history-proof.js';
+import type { BridgeHttpObservation } from './bridge-history-proof.js';
 import type { ReleaseRequest, ReleaseDiagnostics, RoutinePhaseInput, DeliveryCli } from './ci-delivery.js';
 import type { RoutineProvider } from './ci-provider.js';
 import { officialCli } from './ci-delivery.js';
@@ -14,34 +14,32 @@ import { createProvider } from './ci-provider.js';
 import { verifyRoutineArtifact } from './ci-migrations.js';
 
 export interface BridgeProposal {
-  policy: { version: 1; kind: 'team-bridge-install'; target: string; runtimeDigest: string;
+  policy: { version: 2; kind: 'team-bridge-install'; target: string; runtimeDigest: string;
     predecessor: { id: string; revision: string; tree: string; sourceDigest: string; artifactDigest: string; configDigest: string };
-    history: BridgeHistoryAuthority };
+    history: { version: 1; kind: 'strict-predecessor-http'; origin: string; project: string; host: string; database: string; port: number } };
   policyDigest: string; start: number; expires: number; liveAfterDigest: string;
 }
 export const bridgePhases = ['authorize', 'history-before', 'create', 'history-candidate', 'promote', 'history-final', 'accept'] as const;
 export type BridgePhase = typeof bridgePhases[number];
 function refuse(): never { throw new Error('Team bridge install stopped; retain claims and reconcile without retry.'); }
-const providers = ['GITHUB_TOKEN', 'VERCEL_TOKEN', 'BE_PREVIEW_ACCESS_KEY', 'VERCEL_AUTOMATION_BYPASS_SECRET'];
 export function bridgePhaseContext(env: NodeJS.ProcessEnv): { mode: string; action: string } {
   const action = env.BE_ROUTINE_ACTION ?? '', history = action.startsWith('history-');
   if (env.BE_DELIVERY_MODE !== 'team-bridge-install' || (![...bridgePhases, 'reconcile'].includes(action as BridgePhase))
     || env.BE_ROUTINE_SELECTION !== 'bridge-main' || env.BE_BRIDGE_INSTALL_ENABLED !== 'true'
     || env.GITHUB_JOB !== 'bridge_install'
     || Object.keys(env).some(key => /^(?:BE_MIGRATION_|ACTIVATION_|APP_|DATABASE_|SUPABASE_|PG|VERCEL_CONFIGURATION_TOKEN$)/.test(key))
-    || (history ? providers.some(key => env[key] !== undefined) || !env.BE_BRIDGE_HISTORY_INPUTS
-      : env.BE_BRIDGE_HISTORY_INPUTS !== undefined)) refuse();
+    || env.BE_BRIDGE_HISTORY_INPUTS !== undefined || (history && env.GITHUB_TOKEN !== undefined)) refuse();
   return { mode: 'team-bridge-install', action };
 }
 interface PhaseReceipt { requestDigest: string; phase: BridgePhase; previous: string | null; at: number;
-  id: string | null; history: readonly string[] | null }
+  id: string | null; history: BridgeHttpObservation | null }
 interface Reservation { requestDigest: string; journal: number; predecessor: string }
 interface HistoryGrant { requestDigest: string; journal: number; phase: BridgePhase; previous: string; at: number; authority: string }
 export interface BridgePhaseOperations {
   verify(): void;
   provider?: RoutineProvider;
   cli?: DeliveryCli;
-  history?(): Promise<readonly string[]>;
+  history?(expectedAlias: string): Promise<BridgeHttpObservation>;
   pause?(): Promise<void>;
 }
 export async function executeBridgePhase(input: { request: ReleaseRequest; phase: BridgePhase | 'reconcile'; directory: string;
@@ -78,7 +76,10 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
         || value.requestDigest !== digest || value.phase !== current || value.previous !== previous
         || !Number.isSafeInteger(value.at) || value.at < bridge!.start || value.at > Date.now()) refuse();
       if (current.startsWith('history-')) {
-        if (canonical(value.history) !== canonical(request.schema.before.map(entry => entry.name))) refuse();
+        const expectedAlias = current === 'history-final' ? id! : bridge!.policy.predecessor.id;
+        const proof = validateBridgeHttpObservation(value.history, bridge!.policy, expectedAlias);
+        const issued = authorization(current, value.previous!, false);
+        if (proof.startedAt < issued.at || proof.completedAt > value.at) refuse();
       } else if (value.history !== null) refuse();
       if (bridgePhases.indexOf(current) >= bridgePhases.indexOf('create')) {
         if (!value.id || !/^dpl_[A-Za-z0-9]{1,124}$/.test(value.id) || (id !== null && id !== value.id)) refuse();
@@ -88,7 +89,7 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
     }
     return previous;
   }
-  function finish(previous: string | null, history: readonly string[] | null = null): string {
+  function finish(previous: string | null, history: BridgeHttpObservation | null = null): string {
     verify();
     write(receiptPath(phase as BridgePhase), { requestDigest: digest, phase, previous, at: Date.now(), id, history });
     return read(receiptPath(phase as BridgePhase)).identity.sha256;
@@ -102,7 +103,7 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
   async function grant(next: BridgePhase, previous: string) {
     if (!reservation) refuse();
     const value: HistoryGrant = { requestDigest: digest, journal: reservation.journal, phase: next,
-      previous, at: Date.now(), authority: bridgeHash(bridge!.policy.history) };
+      previous, at: Date.now(), authority: bridge!.policyDigest };
     await record(`bridge:${next}:intent:${bridgeHash(value)}`);
     write(`${next}.authorized.json`, value);
   }
@@ -110,7 +111,7 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
     const value = read(`${current}.authorized.json`).value as HistoryGrant;
     if (canonical(Object.keys(value).sort()) !== canonical(['at', 'authority', 'journal', 'phase', 'previous', 'requestDigest'])
       || value.requestDigest !== digest || value.journal !== reservation?.journal || value.phase !== current
-      || value.previous !== previous || value.authority !== bridgeHash(bridge!.policy.history)
+      || value.previous !== previous || value.authority !== bridge!.policyDigest
       || !Number.isSafeInteger(value.at) || value.at > Date.now() || value.at < bridge!.start
       || (fresh && Date.now() - value.at > 60000)) refuse();
     return value;
@@ -166,11 +167,12 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
     write(`${phase}.intent.json`, { requestDigest: digest, previous });
     if (phase.startsWith('history-')) {
       if (!operations.history || provider || operations.cli) refuse();
-      authorization(phase, previous, true);
+      const issued = authorization(phase, previous, true);
       diagnostics?.at('history', 'history-mismatch');
-      const history = await operations.history();
-      if (canonical(history) !== canonical(request.schema.before.map(entry => entry.name))) refuse();
-      finish(previous, history); return;
+      const expectedAlias = phase === 'history-final' ? id! : bridge.policy.predecessor.id;
+      const observation = validateBridgeHttpObservation(await operations.history(expectedAlias), bridge.policy, expectedAlias);
+      if (observation.startedAt < issued.at || observation.completedAt > Date.now()) refuse();
+      finish(previous, observation); return;
     }
     if (!provider || operations.history) refuse();
     await provider.currentMain(); verify();
@@ -226,8 +228,9 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
     const receipt = finish(previous);
     write('accepted.json', { requestDigest: digest, receipt, deploymentId: id, domain: 'api.lovora.us',
       packagedDigest: request.schema.targetDigest, liveDigest: bridge.liveAfterDigest,
-      history: request.schema.before.map(entry => entry.name), configDigest: request.configDigest,
-      schemaMode: 'team-schema-bridge', migration: 'not-started' });
+      historyProof: { kind: 'strict-predecessor-http', witness: bridge.policy.predecessor.id,
+        receipts: ['history-before', 'history-candidate', 'history-final'].map(current => read(receiptPath(current as BridgePhase)).identity.sha256) },
+      configDigest: request.configDigest, schemaMode: 'team-schema-bridge', migration: 'not-started' });
     await record(`accepted:${id}`, 'success'); diagnostics?.verified();
   } catch (cause) {
     try { if (!existsSync(stop)) write('STOP.json', { requestDigest: digest, phase, id, reconciliationRequired: true }); }
@@ -251,12 +254,9 @@ export async function runBridgePhase(input: RoutinePhaseInput & { diagnostics: R
   let dispose: (() => Promise<void>) | undefined;
   try {
     if (action.startsWith('history-')) {
-      const raw = env.BE_BRIDGE_HISTORY_INPUTS!;
-      if (Buffer.byteLength(raw) > 32768) refuse();
-      let values: unknown;
-      try { values = JSON.parse(raw); } catch { refuse(); }
-      const database = bridgeHistoryConfig(values, request.bridge.policy);
-      operations.history = () => readBridgeHistory(database, request.bridge!.policy.history, signal);
+      operations.history = expectedAlias => observeBridgeHttpHistory(request.bridge!.policy, expectedAlias, {
+        vercel: env.VERCEL_TOKEN ?? '', bearer: env.BE_PREVIEW_ACCESS_KEY ?? '', bypass: env.VERCEL_AUTOMATION_BYPASS_SECRET ?? '',
+      }, signal);
     } else {
       if (JSON.parse(readFileSync(resolve(input.cli, '../../package.json'), 'utf8')).version !== '65.4.0') refuse();
       operations.provider = createProvider(artifact, request.controller, schema, { github: env.GITHUB_TOKEN ?? '',

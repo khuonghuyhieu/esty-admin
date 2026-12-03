@@ -1,5 +1,13 @@
 # Feature specification: Connectivity foundation
 
+## Fixed strict-predecessor HTTP history proof — approved route
+
+The owner-approved [fixed predecessor route](plan.md#fixed-strict-predecessor-http-history-authority) supersedes only BI history authority for this one installation. It must obtain fresh protected exact-four attestations from the independently bound strict-four predecessor before CREATE, before promotion and after promotion, through its immutable deployment URL, never the mutable domain or candidate bridge readiness. Typed HTTP evidence replaces SQL history evidence; no selected-name arrays may be fabricated from health responses.
+
+Pin deployment/source/artifact/config/receipt authority and prove the same Supabase target through reviewed source-enforced configuration invariants and protected runtime commitments. Refuse destination/source/target/config substitution, redirects, stale/cached/invalid responses, unavailable or repointed predecessor and alias drift. Preserve one protected approval, serialized one-shot effects, fresh grants, durable phase receipts, ambiguous outcomes, explicit candidate and final-domain/same-ID checks.
+
+The old role/input setup is not required or a fallback for this route. No blanket routine allowance, database/PUBLIC changes, new endpoint/RPC or general destination allowance. All earlier TEMP-only evidence remains separate. Install the bridge over exact4 and stop; migration5, T310–T313 and actual production execution remain separately authorized.
+
 ## SQL-free Team bridge installation follow-up
 
 Owner-authorized plan-first source/local follow-up after PR #18, on `fix/be-bridge-install` at published `c0d8fe77e19ee788cdad8d98075cdba016599e00`. [Current contract, supported-input decisions and verification](plan.md#sql-free-team-bridge-installation-follow-up) supersede PR1's pending implementation decision only, not its operational deployment gate or dated evidence.
@@ -8,6 +16,8 @@ Owner-authorized plan-first source/local follow-up after PR #18, on `fix/be-brid
 - **BI history/isolation:** Live ordered history must be exactly the pinned four entries before effects and remain four at final acceptance. Require separately scoped read-only history authority with provider/DB credential isolation; no migration runner, SQL mutation or Team provisioning credential. Ready200 intentionally accepts four or five and cannot replace this evidence.
 - **BI effects/acceptance:** Reuse the exclusive production lock, complete effect scan, durable intent/ACK/reconciliation and same-ID upload/attestation/promotion machinery. Explicitly verify protected bridge marker, runtime digest, readiness/route/access checks and final domain. Unknown effects or any authority/provenance/history/configuration/alias drift stop durably without blind retry. Receipt distinguishes packaged five from live four.
 - **BI proof/gates:** Positive packaged5/live4 local simulation and fail-closed regressions are required before source readiness. Actual provider/configuration/history proof, publication and installation remain separately authorized. Unsupported trust/config/history inputs require a concrete owner decision, never weakened existing guards. Preserve T309–T313, migration paths, CI protections and FE behavior.
+
+**PUBLIC-default correction:** Database TEMP alone is not persistent-write authority and may coexist with the fixed fresh-session `BEGIN READ ONLY` history reader; database/schema CREATE and all other current role/privilege/history checks remain enforced. The reader never creates or mutates temporary tables. PUBLIC/default EXECUTE counts are insufficient to authorize unknown noncatalog routines: read-only does not prevent other-data disclosure, and schema lookup denial alone does not prove all indirect calls impossible. [Bounded correction and evidence](plan.md#bridge-history-public-defaults--bounded-privilege-correction) supersede only the historical TEMP-denial assertion, not the separate operational gate.
 
 ## PR1 — one-time Etsy4 to Team5 compatibility bridge
 

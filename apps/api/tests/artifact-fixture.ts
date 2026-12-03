@@ -21,7 +21,7 @@ import { historicalHandoffDigest } from '../scripts/historical-release.js';
 import { historicalReleaseEvidence } from '../scripts/historical-release-evidence.js';
 import { heldAppPolicy, heldD2 } from '../scripts/activation-held-contract.mjs';
 import { retainedActivation } from '../scripts/activation-retained.mjs';
-import { bridgeProposal, bridgeHistoryRole } from '../scripts/team-bridge-policy.mjs';
+import { bridgeProposal, bridgeHttpAuthority, bridgeWitness } from '../scripts/team-bridge-policy.mjs';
 import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
@@ -55,8 +55,10 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
   let alias = bridge?.predecessor.id ?? strict?.packet.predecessor.id ?? 'dpl_previous', creates = 0, promotions = 0, mainReads = 0, reserved = false, sqlDone = false;
   let reservation: { payload: Record<string, unknown> } | undefined;
   const statuses: Array<{ id: number; state: string; description: string }> = [];
-  const transport: typeof fetch = async (raw, init) => {
+  const requests: Array<{ url: string; method: string; headers: Headers; redirect?: RequestInit['redirect']; cache?: RequestInit['cache'] }> = [];
+  const respond: typeof fetch = async (raw, init) => {
     const url = new URL(String(raw)), path = url.pathname, headers = new Headers(init?.headers), method = init?.method ?? 'GET';
+    requests.push({ url: url.href, method, headers, redirect: init?.redirect, cache: init?.cache });
     if (url.hostname === 'api.github.com') {
       if (bridge && path.endsWith(`/commits/${bridge.predecessor.revision}`)) {
         return Response.json({ sha: bridge.predecessor.revision, commit: { tree: { sha: bridge.predecessor.tree } } });
@@ -103,10 +105,16 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
         deploymentId: fault === 'alias-drift' && creates ? 'dpl_other' : alias });
       if (bridge && path.includes('/env')) return Response.json({ envs: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].map(key =>
         ({ id: `env_${key}`, key, type: 'sensitive', target: ['production'] })) });
-      if (bridge && path === `/v13/deployments/${bridge.predecessor.id}`) return Response.json({
-        id: bridge.predecessor.id, projectId: artifactTarget.project, ownerId: artifactTarget.owner,
-        target: 'production', readyState: 'READY', regions: ['icn1'], meta: {
-          sourceCommit: bridge.predecessor.revision, sourceDigest: bridge.predecessor.sourceDigest, artifactSha256: bridge.predecessor.artifactDigest } });
+      if (bridge && [`/v13/deployments/${bridge.predecessor.id}`, `/v13/deployments/${new URL(bridgeWitness.origin).hostname}`].includes(path)) {
+        if (fault === 'witness-retired' || (fault === 'witness-retired-final' && promotions)) return Response.json({}, { status: 404 });
+        return Response.json({
+          id: fault === 'witness-identity' || (fault === 'witness-repoint' && events.includes('witness:GET:/health/ready')) ? 'dpl_other' : bridge.predecessor.id,
+          url: fault === 'witness-url' ? 'unapproved.vercel.app' : new URL(bridgeWitness.origin).hostname,
+          projectId: fault === 'witness-project' ? 'other-project' : artifactTarget.project, ownerId: artifactTarget.owner,
+          target: 'production', readyState: 'READY', regions: ['icn1'], meta: {
+            sourceCommit: fault === 'witness-source' ? '0'.repeat(40) : bridge.predecessor.revision,
+            sourceDigest: bridge.predecessor.sourceDigest, artifactSha256: bridge.predecessor.artifactDigest } });
+      }
       if (strict && path.includes('/env')) return Response.json({ envs: strict.packet.runtimeKeys.map(key =>
         ({ id: `env_${key}`, key, type: 'sensitive', target: ['production'] })) });
       if (strict && path === `/v13/deployments/${strict.packet.predecessor.id}`) return Response.json({
@@ -128,6 +136,23 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
       }
       if (path === `/v8/deployments/dpl_candidate/files/${uid}`) return Response.json({
         data: fault === 'archive-drift' ? Buffer.from('changed').toString('base64') : archive.toString('base64') });
+    } else if (bridge && url.origin === bridgeWitness.origin) {
+      events.push(`witness:${method}:${path}`);
+      if (method !== 'GET' || path !== '/health/ready' || url.search
+        || headers.get('authorization') !== `Bearer ${credentials.bearer}`
+        || headers.get('x-vercel-protection-bypass') !== credentials.bypass) throw new Error('Synthetic fixed witness authority differs.');
+      const attestation = new Headers({ 'x-activation-config-digest': bridge.predecessor.configDigest,
+        'x-vercel-cache': 'BYPASS', 'cache-control': 'public, max-age=0, must-revalidate', date: new Date().toUTCString() });
+      if (fault === 'witness-config') attestation.set('x-activation-config-digest', '0'.repeat(64));
+      if (fault === 'witness-marker') attestation.set('x-app-schema-mode', 'team-schema-bridge');
+      if (fault === 'witness-cache' || (fault === 'witness-cache-final' && promotions)) attestation.set('x-vercel-cache', 'HIT');
+      if (fault === 'witness-age') attestation.set('age', '1');
+      if (fault === 'witness-cache-control') attestation.set('cache-control', 'public, max-age=3600');
+      if (fault === 'witness-stale') attestation.set('date', new Date(Date.now() - 60000).toUTCString());
+      if (fault === 'witness-date-missing') attestation.delete('date');
+      const body = fault === 'witness-body' ? { status: 'ready', database: 'up', migrations: 'current', extra: true }
+        : { status: 'ready', database: 'up', migrations: 'current' };
+      return Response.json(body, { headers: attestation, status: fault === 'witness-status' ? 503 : fault === 'witness-redirect' ? 302 : 200 });
     } else if (['synthetic.vercel.app', 'api.lovora.us'].includes(url.hostname)) {
       const phase = url.hostname === 'synthetic.vercel.app' ? 'candidate'
         : alias === (bridge?.predecessor.id ?? strict?.packet.predecessor.id) ? 'predecessor' : 'final';
@@ -157,6 +182,11 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
     }
     throw new Error('Unexpected synthetic request; no network fallback.');
   };
+  const transport: typeof fetch = async (raw, init) => {
+    const response = await respond(raw, init);
+    if (!response.url) Object.defineProperty(response, 'url', { value: String(raw) });
+    return response;
+  };
   const cli = {
     async create() {
       creates++; events.push('create'); await afterCreate?.();
@@ -169,7 +199,7 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
       return { code: fault === 'promote-unknown' ? 1 : 0, stdout: 'synthetic-secret-canary', aborted: false };
     },
   };
-  return { run, schema, credentials, transport, cli, events, receipts, statuses,
+  return { run, schema, credentials, transport, cli, events, receipts, statuses, requests,
     setFault(value: string) { fault = value; }, committed() { sqlDone = true; },
     receipt(event: Record<string, unknown>) { receipts.push(structuredClone(event)); events.push(`receipt:${event.phase}`); },
     counts: () => ({ creates, promotions }), reservation: () => reservation };
@@ -284,11 +314,10 @@ export async function dispatchMainFixture() {
 
 export async function bridgeInstallFixture(runtimeDigest = 'c'.repeat(64)) {
   const f = await routineIngressFixture(runtimeDigest, 'bridge');
-  const policy = bridgeProposal({ version: 1, kind: 'team-bridge-install', target: 'supabase:eotmpaliqcxxcotrcols',
-    runtimeDigest, predecessor: { id: 'dpl_previous', revision: 'd'.repeat(40), tree: 'e'.repeat(40),
-      sourceDigest: 'f'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: 'b'.repeat(64) },
-    history: { version: 1, role: bridgeHistoryRole, project: 'eotmpaliqcxxcotrcols',
-      host: 'aws-0-ap-northeast-2.pooler.supabase.com', database: 'postgres', port: 5432, caDigest: 'd'.repeat(64) },
+  const policy = bridgeProposal({ version: 2, kind: 'team-bridge-install', target: 'supabase:eotmpaliqcxxcotrcols',
+    runtimeDigest, predecessor: { id: bridgeWitness.id, revision: bridgeWitness.revision, tree: bridgeWitness.tree,
+      sourceDigest: 'f'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: bridgeWitness.configDigest },
+    history: { ...bridgeHttpAuthority },
   }, new Date(f.now).toISOString()).policy;
   Object.assign(f.env, { BE_ROUTINE_SELECTION: 'bridge-main', BE_BRIDGE_INSTALL_ENABLED: 'true',
     BE_DELIVERY_MODE: 'team-bridge-install', BE_BRIDGE_POLICY_JSON: JSON.stringify(policy), GITHUB_JOB: 'bridge_install',

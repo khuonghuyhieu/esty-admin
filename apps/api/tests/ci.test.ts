@@ -69,11 +69,12 @@ import { historicalHandoffDigest, historicalMetadataReadback, historicalSnapshot
   proveFailedAuthorization, proveFailedAuthorizations } from '../scripts/historical-release.js';
 import { historicalReleaseEvidence } from '../scripts/historical-release-evidence.js';
 import { bridgeInstallFixture } from './artifact-fixture.js';
-import { bridgeBeforeDigest, bridgePackagedDigest, authenticateBridgeExecution, assertBridgeWindow } from '../scripts/team-bridge-policy.mjs';
+import { bridgeBeforeDigest, bridgePackagedDigest, bridgeWitness, assertBridgeRuntimeSource, authenticateBridgeExecution, assertBridgeWindow } from '../scripts/team-bridge-policy.mjs';
 import { bridgePhases, bridgePhaseContext, executeBridgePhase } from '../scripts/team-bridge-install.js';
 import type { BridgePhase } from '../scripts/team-bridge-install.js';
 import { verifyRoutineArtifact } from '../scripts/ci-migrations.js';
-import { bridgeHistoryConfig } from '../scripts/bridge-history.js';
+import { observeBridgeHttpHistory, validateBridgeHttpObservation } from '../scripts/bridge-history-proof.js';
+import type { BridgeHttpObservation } from '../scripts/bridge-history-proof.js';
 import type { HistoricalItem, HistoricalIo } from '../scripts/historical-release.js';
 import { officialCli } from '../scripts/ci-delivery.js';
 
@@ -159,29 +160,62 @@ test('Team bridge binds approval to a configured numeric User reviewer without i
   }
 });
 
-test('Team bridge separates history authority from provider and migration credentials', async t => {
+test('Team bridge HTTP history phase refuses SQL and GitHub mutation credentials', async t => {
   const f = await bridgeInstallFixture(); t.after(f.dispose);
-  const history = { ...f.env, BE_ROUTINE_ACTION: 'history-before', BE_BRIDGE_HISTORY_INPUTS: '{}' };
+  const history = { ...f.env, BE_ROUTINE_ACTION: 'history-before',
+    VERCEL_TOKEN: 'synthetic-vercel-token', BE_PREVIEW_ACCESS_KEY: 'c'.repeat(64), VERCEL_AUTOMATION_BYPASS_SECRET: 'synthetic-platform-bypass' };
   assert.equal(bridgePhaseContext(history).action, 'history-before');
-  for (const key of ['GITHUB_TOKEN', 'VERCEL_TOKEN', 'BE_PREVIEW_ACCESS_KEY', 'BE_MIGRATION_INPUTS', 'DATABASE_URL', 'PGPASSWORD']) {
+  for (const key of ['GITHUB_TOKEN', 'BE_BRIDGE_HISTORY_INPUTS', 'BE_MIGRATION_INPUTS', 'DATABASE_URL', 'PGPASSWORD']) {
     assert.throws(() => bridgePhaseContext({ ...history, [key]: 'synthetic-forbidden' }));
   }
-  assert.throws(() => bridgePhaseContext({ ...history, BE_ROUTINE_ACTION: 'create' }));
-  assert.throws(() => bridgeHistoryConfig({ DATABASE_URL: 'postgres://operator:synthetic@localhost/postgres',
-    DATABASE_CA_PEM: rootCertificates[0] }, f.policy));
-  assert.throws(() => bridgeHistoryConfig({ DATABASE_URL: 'postgres://operator:synthetic@localhost/postgres',
-    DATABASE_CA_PEM: rootCertificates[0], APP_ACCOUNT_PROVISIONING_KEY: 'synthetic' }, f.policy));
-  const ca = rootCertificates[0]!;
-  const policy = { ...f.policy, history: { ...f.policy.history, caDigest: sha256(ca) } };
-  const values = { DATABASE_URL: 'postgresql://be_bridge_history.eotmpaliqcxxcotrcols:synthetic@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
-    DATABASE_CA_PEM: ca };
-  const config = bridgeHistoryConfig(values, policy);
-  assert.deepEqual(config.ssl, { ca, rejectUnauthorized: true });
-  assert.equal(config.user, 'be_bridge_history.eotmpaliqcxxcotrcols');
-  for (const url of [values.DATABASE_URL.replace('be_bridge_history.', 'postgres.'),
-    values.DATABASE_URL.replace(':5432/', ':6543/'), values.DATABASE_URL + '?sslmode=disable',
-    values.DATABASE_URL.replace('eotmpaliqcxxcotrcols', 'abcdefghijklmnopqrst')]) {
-    assert.throws(() => bridgeHistoryConfig({ ...values, DATABASE_URL: url }, policy));
+});
+
+test('Team bridge immutable witness authenticates destinations, source and fresh uncached exact-four semantics', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  for (const fault of ['', 'witness-identity', 'witness-project', 'witness-source', 'witness-url', 'witness-repoint',
+    'witness-retired', 'witness-status', 'witness-redirect', 'witness-config', 'witness-marker', 'witness-body',
+    'witness-cache', 'witness-age', 'witness-cache-control', 'witness-stale', 'witness-date-missing']) {
+    await t.test(fault || 'accepted', async () => {
+      const h = routineProviderFixture(f.artifact, fault, undefined, undefined, f.policy);
+      const work = () => observeBridgeHttpHistory(f.policy, f.policy.predecessor.id, h.credentials, AbortSignal.timeout(10000), h.transport);
+      if (fault) await assert.rejects(work());
+      else {
+        const proof = await work();
+        assert.partialDeepStrictEqual(proof, { kind: 'strict-predecessor-http', witness: f.policy.predecessor,
+          origin: bridgeWitness.origin, historyDigest: bridgeBeforeDigest, expectedAlias: f.policy.predecessor.id,
+          response: { status: 200, cache: 'BYPASS', body: { status: 'ready', database: 'up', migrations: 'current' } } });
+        assert.equal(h.requests.filter(request => request.url === `${bridgeWitness.origin}/health/ready`).length, 1);
+        assert.equal(h.requests.filter(request => new URL(request.url).pathname === `/v13/deployments/${new URL(bridgeWitness.origin).hostname}`).length, 2);
+        assert.throws(() => validateBridgeHttpObservation({ ...proof, historyDigest: bridgePackagedDigest }, f.policy, f.policy.predecessor.id));
+        assert.throws(() => validateBridgeHttpObservation({ ...proof, kind: 'sql-select' }, f.policy, f.policy.predecessor.id));
+      }
+      for (const request of h.requests) {
+        const url = new URL(request.url), provider = url.origin === 'https://api.vercel.com';
+        assert.equal(request.method, 'GET'); assert.equal(request.redirect, 'error'); assert.equal(request.cache, 'no-store');
+        assert.equal(request.headers.get('authorization'), `Bearer ${provider ? h.credentials.vercel : h.credentials.bearer}`);
+        assert.equal(request.headers.get('x-vercel-protection-bypass'), provider ? null : h.credentials.bypass);
+        if (!provider) assert.equal(url.href, `${bridgeWitness.origin}/health/ready`);
+      }
+      if (['witness-identity', 'witness-project', 'witness-source', 'witness-url', 'witness-retired'].includes(fault)) {
+        assert.equal(h.events.includes('witness:GET:/health/ready'), false);
+      }
+      assert.deepEqual(h.counts(), { creates: 0, promotions: 0 });
+    });
+  }
+  for (const key of ['origin', 'project', 'host', 'database', 'port']) {
+    const policy = structuredClone(f.policy); Object.assign(policy.history, { [key]: 'unapproved' });
+    let calls = 0;
+    await assert.rejects(observeBridgeHttpHistory(policy, f.policy.predecessor.id,
+      { vercel: 'synthetic-vercel-token', bearer: 'c'.repeat(64), bypass: 'synthetic-platform-bypass' },
+      AbortSignal.timeout(10000), async () => { calls++; throw new Error('Transport must not be reached'); }));
+    assert.equal(calls, 0);
+  }
+  assertBridgeRuntimeSource(f.artifact.manifest.source.files);
+  for (const path of ['apps/api/config/hosted-target.example.json', 'apps/api/src/config/config.ts',
+    'apps/api/src/app.ts', 'apps/api/src/main.ts', 'package-lock.json']) {
+    const files = structuredClone(f.artifact.manifest.source.files);
+    files.find(file => file.path === path)!.sha256 = '0'.repeat(64);
+    assert.throws(() => assertBridgeRuntimeSource(files));
   }
 });
 
@@ -200,9 +234,10 @@ test('Team bridge split CLI can promote only its acknowledged ID once and cannot
 });
 
 test('Team bridge accepts only same-ID five-packaged four-live installation and fences uncertain effects', async t => {
-  for (const fault of ['', 'history-five', 'history-missing', 'history-duplicate', 'history-reordered', 'history-unknown',
+  for (const fault of ['', 'witness-status', 'witness-body', 'witness-cache', 'witness-retired',
     'create-unknown', 'create-known-nonzero', 'promote-unknown', 'receipt-loss',
-    'candidate-wrong', 'bridge-marker-missing', 'archive-drift', 'alias-drift', 'main-drift', 'remote-create-ack', 'final-wrong']) {
+    'candidate-wrong', 'bridge-marker-missing', 'archive-drift', 'alias-drift', 'main-drift', 'remote-create-ack', 'final-wrong',
+    'witness-retired-final', 'witness-cache-final']) {
     await t.test(fault || 'accepted', async t => {
       const f = await bridgeInstallFixture(); t.after(f.dispose);
       const h = routineProviderFixture(f.artifact, fault, undefined, undefined, f.policy);
@@ -210,17 +245,13 @@ test('Team bridge accepts only same-ID five-packaged four-live installation and 
       const signal = AbortSignal.timeout(20000);
       const provider = createProvider(f.artifact, f.request.controller, approval, h.credentials, signal, h.transport);
       const directory = join(f.root, 'bridge-receipts'), lockDirectory = join(f.root, 'bridge-claims');
-      const history = f.request.schema.before.map(entry => entry.name), observed: string[][] = [];
+      const observed: BridgeHttpObservation[] = [];
       const run = async (phase: BridgePhase, target = directory) => executeBridgePhase({
         request: f.request, phase, directory: target, lockDirectory, signal, operations: {
           verify: () => verifyRoutineArtifact(f.artifact, f.request.controller, approval),
-          ...(phase.startsWith('history-') ? { history: async () => {
-            const names = fault === 'history-five' ? f.request.schema.target.map(entry => entry.name)
-              : fault === 'history-missing' ? history.slice(1)
-              : fault === 'history-duplicate' ? [...history.slice(0, 3), history[2]!]
-              : fault === 'history-reordered' ? [history[1]!, history[0]!, ...history.slice(2)]
-              : fault === 'history-unknown' ? [...history.slice(0, 3), 'unapproved-history'] : history;
-            observed.push([...names]); return names;
+          ...(phase.startsWith('history-') ? { history: async (expectedAlias: string) => {
+            const proof = await observeBridgeHttpHistory(f.policy, expectedAlias, h.credentials, signal, h.transport);
+            observed.push(proof); return proof;
           } } : { provider, ...(['create', 'promote'].includes(phase) ? { cli: h.cli } : {}) }),
         },
       });
@@ -234,7 +265,13 @@ test('Team bridge accepts only same-ID five-packaged four-live installation and 
         await execute();
         assert.partialDeepStrictEqual(readEvidence(join(directory, 'accepted.json')).value, {
           deploymentId: 'dpl_candidate', packagedDigest: bridgePackagedDigest, liveDigest: bridgeBeforeDigest, migration: 'not-started' });
-        assert.deepEqual(observed, [history, history, history]);
+        assert.deepEqual(observed.map(proof => [proof.witness.id, proof.expectedAlias, proof.historyDigest]), [
+          [bridgeWitness.id, bridgeWitness.id, bridgeBeforeDigest], [bridgeWitness.id, bridgeWitness.id, bridgeBeforeDigest],
+          [bridgeWitness.id, 'dpl_candidate', bridgeBeforeDigest],
+        ]);
+        const acceptance = readEvidence(join(directory, 'accepted.json')).value as Record<string, unknown>;
+        assert.equal(Object.hasOwn(acceptance, 'history'), false);
+        assert.partialDeepStrictEqual(acceptance.historyProof, { kind: 'strict-predecessor-http', witness: bridgeWitness.id });
         assert.equal(h.statuses[0]?.description, 'accepted:dpl_candidate');
         assert.deepEqual(h.counts(), { creates: 1, promotions: 1 });
         await assert.rejects(provider.reserve(), /claim already exists/);
@@ -242,8 +279,8 @@ test('Team bridge accepts only same-ID five-packaged four-live installation and 
         await assert.rejects(execute());
         assert.equal(existsSync(join(directory, 'accepted.json')), false);
         assert.equal(existsSync(join(directory, 'STOP.json')), true);
-        assert.deepEqual(h.counts(), { creates: fault.startsWith('history-') || fault === 'main-drift' ? 0 : 1,
-          promotions: ['promote-unknown', 'final-wrong'].includes(fault) ? 1 : 0 });
+        assert.deepEqual(h.counts(), { creates: (fault.startsWith('witness-') && !fault.endsWith('-final')) || fault === 'main-drift' ? 0 : 1,
+          promotions: ['promote-unknown', 'final-wrong', 'witness-retired-final', 'witness-cache-final'].includes(fault) ? 1 : 0 });
         if (fault === 'create-known-nonzero' || fault === 'remote-create-ack') {
           assert.partialDeepStrictEqual(readEvidence(join(directory, 'create-ack.json')).value, { id: 'dpl_candidate' });
         }
@@ -261,10 +298,15 @@ test('Team bridge accepts only same-ID five-packaged four-live installation and 
 test('Team bridge historical successor binds live four rather than packaged five', async t => {
   const f = await bridgeInstallFixture(); t.after(f.dispose);
   const h = historicalProviderFixture(f.artifact), bridge = structuredClone(f.request);
-  const previous = { id: 'dpl_previous', revision: h.prior.controller.revision, tree: h.prior.controller.tree,
-    artifactDigest: h.prior.artifactDigest, sourceDigest: h.prior.sourceDigest, configDigest: h.prior.configDigest };
-  bridge.bridge!.policy.predecessor = previous;
-  bridge.bridge!.policyDigest = sha256(canonical(bridge.bridge!.policy));
+  const previous = bridge.bridge!.policy.predecessor;
+  Object.assign(h.prior, { controller: { ...h.prior.controller, revision: previous.revision, tree: previous.tree },
+    producer: { ...h.prior.producer, revision: previous.revision, tree: previous.tree },
+    artifactDigest: previous.artifactDigest, sourceDigest: previous.sourceDigest, configDigest: previous.configDigest });
+  const consumed = h.records[0]!;
+  consumed.sha = previous.revision;
+  Object.assign(consumed.payload, { ...h.prior.controller, artifact: previous.artifactDigest,
+    sourceDigest: previous.sourceDigest, configDigest: previous.configDigest,
+    requestDigest: sha256(canonical(h.prior)), releaseRequest: h.prior });
   const installed = { id: 'dpl_bridge', revision: bridge.controller.revision, tree: bridge.controller.tree,
     artifactDigest: bridge.artifactDigest, sourceDigest: bridge.sourceDigest, configDigest: bridge.configDigest };
   const statuses = [{ id: 952, state: 'success', description: 'accepted:dpl_bridge' },
@@ -272,6 +314,9 @@ test('Team bridge historical successor binds live four rather than packaged five
   const io: HistoricalIo = {
     async read(path) {
       if (path === '/deployments/950/statuses?per_page=100') return structuredClone(statuses);
+      if (path === '/deployments/900/statuses?per_page=100') return [
+        { id: 901, state: 'success', description: `strict:accepted:${'2'.repeat(64)}` },
+        { id: 899, state: 'in_progress', description: `ack:${previous.id}` }];
       return (await h.transport(`https://api.github.com/repos/${repository}${path}`,
         { headers: { authorization: `Bearer ${h.credentials.github}` } })).json();
     },

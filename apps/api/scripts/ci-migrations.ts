@@ -22,6 +22,7 @@ import { admitHeldProduction, heldRunnerPaths } from './routine-retained.mjs';
 import { githubReader } from './activation-retained.mjs';
 import { manualGithubIo } from './activation-preflight-disposition.mjs';
 import { readFileSync } from 'node:fs';
+import { assertBridgeRuntimeSource } from './team-bridge-policy.mjs';
 
 function writeObserved(diagnostics: ReleaseDiagnostics | undefined, path: string, value: unknown): void {
   if (diagnostics) diagnostics.observe(() => writeReleaseEvidence(path, value));
@@ -68,10 +69,11 @@ export function routinePacket(value: unknown, digest: string, artifact: Verified
   verifyRoutineArtifact(artifact, run, { digest: manifestDigest(packet.migrations) });
   return packet;
 }
-export function verifyRoutineArtifact(artifact: VerifiedArtifact, run: RunIdentity, schema: RoutineSchema): void {
+export function verifyRoutineArtifact(artifact: VerifiedArtifact, run: RunIdentity, schema: RoutineSchema & { request?: ReleaseRequest }): void {
   const actual = verifyArtifact(artifact.root, artifact.digest, { revision: run.revision,
     migrationDigest: approvedSchema(schema.digest), repository: 'https://github.com/khuonghuyhieu/esty-admin', release: true });
   if (actual.manifest.source.tree !== run.tree) refuse();
+  if (schema.request?.bridge) assertBridgeRuntimeSource(actual.manifest.source.files);
   if (schema.migration) routinePacket(schema.migration.packet, schema.migration.digest, artifact, run);
 }
 interface Authorization { version: 1; packetDigest: string; artifact: string; run: RunIdentity; journal: number; predecessor: string;
