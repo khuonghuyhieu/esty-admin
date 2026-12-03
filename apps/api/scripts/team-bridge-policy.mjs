@@ -4,6 +4,24 @@ import { canonical } from './activation-retained.mjs';
 export const bridgeBeforeDigest = '1abeceddcc07eadf5b7929ed52a786ec8a807a73568f1e214bfab556c3859540';
 export const bridgePackagedDigest = '0ed318b24125f9355a013da3303bd0c3cc95b78b82d072c59d732dc5b63b0dd1';
 export const bridgeHistoryRole = 'be_bridge_history';
+export const bridgeWitness = Object.freeze({
+  id: 'dpl_EY8tJ5nhtQpeVhmUx4mskSUy9wbJ',
+  origin: 'https://esty-admin-apra6sxq1-khuonghuyhieu0705s-projects.vercel.app',
+  revision: '9905a9b85202c070667f9fa8130257d7c2ec8a5c',
+  tree: '69ccaed39550c433f22d9a95312e4bec258e3b42',
+  configDigest: '2735b4ec8d3d26b9a5e14f81954c25729159b96b62bc6d508754d7b4f337064a',
+});
+export const bridgeHttpAuthority = Object.freeze({
+  version: 1, kind: 'strict-predecessor-http', origin: bridgeWitness.origin,
+  project: 'eotmpaliqcxxcotrcols', host: 'aws-0-ap-northeast-2.pooler.supabase.com', database: 'postgres', port: 5432,
+});
+// This one-time route cannot silently follow application/configuration/dependency changes.
+export function assertBridgeRuntimeSource(files) {
+  const singles = ['package.json', 'package-lock.json', 'apps/api/package.json', 'apps/api/tsconfig.json', 'apps/api/vercel.json'];
+  const runtime = Object.fromEntries(files.filter(file => file.path.startsWith('apps/api/src/')
+    || file.path.startsWith('apps/api/config/') || singles.includes(file.path)).map(file => [file.path, file.sha256]));
+  if (bridgeHash(runtime) !== '52584253730164a1017bd004154884e69d4a83403e78f9133f5fcd3ad6d77ec4') refuse();
+}
 const hex = /^[a-f0-9]{64}$/, revision = /^[a-f0-9]{40}$/;
 export const bridgeHash = value => createHash('sha256').update(canonical(value)).digest('hex');
 function refuse() { throw new Error('Team bridge policy requires exact independent one-time authority.'); }
@@ -16,15 +34,15 @@ function object(value, keys) {
 export function validateBridgePolicy(value) {
   const policy = object(value, ['version', 'kind', 'target', 'runtimeDigest', 'predecessor', 'history']);
   const prior = object(policy.predecessor, ['id', 'revision', 'tree', 'sourceDigest', 'artifactDigest', 'configDigest']);
-  const history = object(policy.history, ['version', 'role', 'project', 'host', 'database', 'port', 'caDigest']);
-  if (policy.version !== 1 || policy.kind !== 'team-bridge-install'
+  const history = object(policy.history, Object.keys(bridgeHttpAuthority));
+  if (policy.version !== 2 || policy.kind !== 'team-bridge-install'
     || policy.target !== 'supabase:eotmpaliqcxxcotrcols' || !hex.test(policy.runtimeDigest ?? '')
     || !/^dpl_[A-Za-z0-9]{1,124}$/.test(prior.id ?? '') || !revision.test(prior.revision ?? '') || !revision.test(prior.tree ?? '')
     || ![prior.sourceDigest, prior.artifactDigest, prior.configDigest].every(value => typeof value === 'string' && hex.test(value))
     || policy.runtimeDigest === prior.configDigest
-    || history.version !== 1 || history.role !== bridgeHistoryRole || history.project !== 'eotmpaliqcxxcotrcols'
-    || history.host !== 'aws-0-ap-northeast-2.pooler.supabase.com' || history.database !== 'postgres'
-    || history.port !== 5432 || !hex.test(history.caDigest ?? '')) refuse();
+    || prior.id !== bridgeWitness.id || prior.revision !== bridgeWitness.revision || prior.tree !== bridgeWitness.tree
+    || prior.configDigest !== bridgeWitness.configDigest
+    || canonical(history) !== canonical(bridgeHttpAuthority)) refuse();
   return JSON.parse(canonical(policy));
 }
 export function bridgePolicyInput(raw) {

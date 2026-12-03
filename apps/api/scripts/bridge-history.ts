@@ -1,33 +1,13 @@
 import { Client } from 'pg';
 import type { ClientConfig } from 'pg';
-import { X509Certificate, createHash } from 'node:crypto';
-import { bridgeHistoryRole, validateBridgePolicy } from './team-bridge-policy.mjs';
+import { bridgeHistoryRole } from './team-bridge-policy.mjs';
 import { teamTransitionSchema } from '../src/config/schema-transition.js';
 
 export interface BridgeHistoryAuthority {
   version: 1; role: string; project: string; host: string; database: string; port: number; caDigest: string;
 }
 function refuse(): never { throw new Error('Dedicated bridge history authority or exact four-entry history differs.'); }
-export function bridgeHistoryConfig(value: unknown, policy: unknown): ClientConfig {
-  const authority = validateBridgePolicy(policy).history as BridgeHistoryAuthority;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) refuse();
-  const input = value as Record<string, unknown>;
-  if (Object.keys(input).length !== 2 || typeof input.DATABASE_URL !== 'string' || typeof input.DATABASE_CA_PEM !== 'string'
-    || input.DATABASE_URL.length > 8192 || input.DATABASE_CA_PEM.length > 16384
-    || createHash('sha256').update(input.DATABASE_CA_PEM).digest('hex') !== authority.caDigest) refuse();
-  let url: URL;
-  try { new X509Certificate(input.DATABASE_CA_PEM); url = new URL(input.DATABASE_URL); }
-  catch { refuse(); }
-  if (url.protocol !== 'postgresql:' || url.hostname !== authority.host || Number(url.port) !== authority.port
-    || url.pathname !== `/${authority.database}` || url.search || url.hash || !url.password
-    || decodeURIComponent(url.username) !== `${bridgeHistoryRole}.${authority.project}`) refuse();
-  return { host: authority.host, port: authority.port, database: authority.database,
-    user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
-    ssl: { ca: input.DATABASE_CA_PEM, rejectUnauthorized: true },
-    application_name: 'esty-team-bridge-history', options: '-c search_path=pg_catalog',
-    connectionTimeoutMillis: 5000, statement_timeout: 10000, query_timeout: 12000, lock_timeout: 5000 };
-}
-// Fixed catalog/SELECT statements only. There is deliberately no runner, arbitrary SQL or provider capability.
+// Retained direct-reader privilege regression; the HTTP installation route has no SQL authority.
 export async function readBridgeHistory(database: ClientConfig, authority: BridgeHistoryAuthority, signal: AbortSignal): Promise<readonly string[]> {
   const client = new Client({ ...database, connectionTimeoutMillis: 5000, statement_timeout: 10000,
     query_timeout: 12000, lock_timeout: 5000 });
@@ -46,9 +26,11 @@ export async function readBridgeHistory(database: ClientConfig, authority: Bridg
     if (identity.rows.length !== 1 || authority.role !== bridgeHistoryRole || row.role !== authority.role
       || row.session_role !== authority.role || row.database !== authority.database || row.read_only !== 'on'
       || ['rolsuper', 'rolinherit', 'rolcreaterole', 'rolcreatedb', 'rolreplication', 'rolbypassrls', 'member'].some(key => row[key] !== false)) refuse();
+    // PUBLIC TEMP is not persistent-write authority. This fresh read-only transaction cannot
+    // CREATE even temporary tables; fixed qualified queries never use preexisting temp objects.
     const privileges = await client.query(`SELECT
       has_database_privilege(current_user, current_database(), 'CONNECT') AS connect,
-      has_database_privilege(current_user, current_database(), 'CREATE,TEMP') AS database_write,
+      has_database_privilege(current_user, current_database(), 'CREATE') AS database_write,
       has_table_privilege(current_user, 'public.foundation_migrations', 'SELECT') AS history_select,
       EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE has_schema_privilege(current_user, n.oid, 'CREATE')) AS schema_write,
       EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
