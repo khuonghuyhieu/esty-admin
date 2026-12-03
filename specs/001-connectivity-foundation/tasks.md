@@ -1,5 +1,14 @@
 # Tasks: Connectivity foundation
 
+## Completed recovery to Team bridge migration handoff
+
+[Scoped diagnosis and contract](plan.md#completed-recovery-origin-behind-the-team-bridge-migration), branch `fix/be-migration-bridge-handoff`, base `feb23ac8d0b3aa85b4c843e6bff689e35072e2be`. Preserve previous task IDs and evidence.
+
+- [x] BMH-A Inspect the completed-origin mode gate, failed-authorization path and latest consumed predecessor/live-schema binding; record the reported no-effect incident and bounded design.
+- [x] BMH-B Reproduced `authorization-reviewed-source` with0 journal/SQL/CREATE/promotion; minimally admitted only exact reviewed recovery origin plus fully verified newest accepted Team bridge/live4/exact-next5 with normal guards unchanged.
+- [x] BMH-C Compiler0; CI865 passed/4 existing conditional skips; corrected full release379/379; final affected27/27 after fixture-only refinements. Separate emitted authorization/no-effect/replay/late-readback smoke passed with no external requests or SQL.
+- [x] BMH-D [Actual results, intermediate fixture failures and operational limits](plan.md#local-diagnosis-verification-and-frozen-handoff) recorded; six-path `freeze.json` and checks handed to coordinator `t1j3`: READY_FOR_REVIEW / STOP WRITES. Production migration remains pending separate review/publication/live approval.
+
 ## Fixed strict-predecessor HTTP proof cutover
 
 [Approved source/local contract](plan.md#fixed-strict-predecessor-http-history-authority), same branch/base; preserve the earlier TEMP-only increment and all task identities.

@@ -601,7 +601,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         'A previous delivery outcome is unresolved; owner reconciliation is required.');
       }
       const proofIo = manualGithubIo(credentials.github, signal, transport, diagnostics?.trace);
-      const completed = historical && (approvedRequest?.mode === 'current-schema-only' || approvedRequest?.mode === 'team-bridge-install')
+      const completed = historical && approvedRequest && ['current-schema-only', 'team-bridge-install', 'versioned-migration'].includes(approvedRequest.mode)
         ? await proveCompletedRecovery(remaining, approvedRequest, proofIo, signal) : undefined;
       const refused = historical && approvedRequest
         ? await proveFailedAuthorizations(remaining, artifact, proofIo, signal, completed) : new Map<number, FailedAuthorizationAdmission>();

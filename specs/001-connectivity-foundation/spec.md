@@ -1,5 +1,11 @@
 # Feature specification: Connectivity foundation
 
+## Versioned4→5 migration after completed recovery and accepted bridge
+
+The [scoped historical correction](plan.md#completed-recovery-origin-behind-the-team-bridge-migration) may recognize the exact independently verified completed Etsy recovery as a historical origin for a versioned request. It must not identify that old origin as the current migration predecessor. Admission additionally requires the fully verified newest accepted Team bridge successor, matching target, exact pinned live-four/packaged-five transition and the migration's independently approved predecessor identity.
+
+All immutable recovery evidence, complete historical chain, failed-authorization proof, current source/configuration/alias, protected execution, approval and migration/effect guards remain mandatory. Unknown, unresolved, missing, stale or substituted history refuses before reservation/effects. No broad migration-mode forgiveness, status-only admission, dropped rows, live journal rewrite or automatic replay. Source/local verification does not complete the owner's pending production migration.
+
 ## Fixed strict-predecessor HTTP history proof — approved route
 
 The owner-approved [fixed predecessor route](plan.md#fixed-strict-predecessor-http-history-authority) supersedes only BI history authority for this one installation. It must obtain fresh protected exact-four attestations from the independently bound strict-four predecessor before CREATE, before promotion and after promotion, through its immutable deployment URL, never the mutable domain or candidate bridge readiness. Typed HTTP evidence replaces SQL history evidence; no selected-name arrays may be fabricated from health responses.

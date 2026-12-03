@@ -9,7 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { assertSourceApproval } from '../scripts/release-core.js';
 import { parseDeployConfig, vercelDeployment } from '../scripts/vercel-deploy.js';
 import { artifactFixture, fileTree, routineIngressFixture, routineRuntime, strictReleaseFixture, heldContinuationFixture, replacementContinuationFixture, readinessContinuationFixture, promoteRecoveryFixture, failedReplacementFixture, tar } from './artifact-fixture.js';
-import { historicalProviderFixture } from './artifact-fixture.js';
+import { historicalProviderFixture, bridgeInstallFixture } from './artifact-fixture.js';
 import { gunzipSync } from 'node:zlib';
 import completedRecoverySnapshot from './completed-recovery-fixture.json' with { type: 'json' };
 import completedRecoveryReceipt from '../config/completed-etsy-recovery-receipt.json' with { type: 'json' };
@@ -25,7 +25,7 @@ import { bounded } from '../scripts/bounded.js';
 import { etsyReleaseManifest, etsyReleasePhases, etsyProviderOperations, runEtsyReleasePhase, validateEtsyReleasePacket, heldContinuationPhases,
   heldEtsyIncident, etsyReplacement, etsyReadinessReplacement, continuationCandidate, continuationClaimKey,
   validateEtsyContinuationApproval, verifyHeldEtsyReceipts, verifyStoppedEtsyContinuation, verifyStoppedReadinessContinuation,
-  verifyCommittedEtsyContinuation, promoteRecoveryPhases } from '../scripts/etsy-release.js';
+  verifyCommittedEtsyContinuation, promoteRecoveryPhases, verifyCompletedEtsyRecovery } from '../scripts/etsy-release.js';
 import type { EtsyReleaseOperations, EtsyReleasePacket, EtsyReleasePhase, HeldContinuationPhase } from '../scripts/etsy-release.js';
 import { stoppedEtsyContinuation, stoppedReadinessContinuation, committedEtsyContinuation, completedEtsyRecovery, failedReplacementDispatch, matchesPinnedHistoricalRun } from '../scripts/activation-preflight-disposition.mjs';
 import { activationRuntimeKeys, runtimeConfigDigest } from '../src/config/activation-config.js';
@@ -37,6 +37,9 @@ import { migrationManifest } from '../src/generated/migrations.js';
 import { readEvidence } from '../scripts/release-journal.js';
 import { ReleaseDiagnostics, ReleaseOutcome, approvedRoutineRequest, validateReleaseRequest, validateReleaseResult, deliver } from '../scripts/ci-delivery.js';
 import { historicalHandoffDigest, proveCompletedRecovery, proveFailedAuthorizations, proveHistoricalHandoff } from '../scripts/historical-release.js';
+import type { ReleaseRequest } from '../scripts/ci-delivery.js';
+import { authorizeRoutineMigration } from '../scripts/ci-migrations.js';
+import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import { rootCertificates } from 'node:tls';
 import approvedTarget from '../config/hosted-target.example.json' with { type: 'json' };
 
@@ -153,6 +156,144 @@ function completedRecoveryFixture(artifact: VerifiedArtifact, fault = '') {
   };
   return { ...h, transport, data, effects, reads };
 }
+
+function completedBridgeMigrationFixture(f: { artifact: VerifiedArtifact; policy: BridgeProposal['policy']; request: ReleaseRequest }, fault = '') {
+  const h = completedRecoveryFixture(f.artifact, fault), origin = verifyCompletedEtsyRecovery(Buffer.from(completedRecoveryReceipt.zipBase64, 'base64'));
+  const prior = f.policy.predecessor, before = f.request.schema.before;
+  const strict: ReleaseRequest = { ...h.request, controller: { revision: prior.revision, tree: prior.tree, run: '122' },
+    producer: { revision: prior.revision, tree: prior.tree, run: '121' },
+    artifactDigest: prior.artifactDigest, sourceDigest: prior.sourceDigest, configDigest: prior.configDigest,
+    schema: { before, target: before, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(before) } };
+  const bridge = structuredClone(f.request); bridge.controller.run = '124';
+  const installed = { id: 'dpl_bridge', revision: bridge.controller.revision, tree: bridge.controller.tree,
+    artifactDigest: bridge.artifactDigest, sourceDigest: bridge.sourceDigest, configDigest: bridge.configDigest };
+  const append = (id: number, request: ReleaseRequest, deployment: string, previousId: number, previous: typeof installed) => {
+    const entry = { id, sha: request.controller.revision, task: 'deploy:esty-be-ci', environment: 'be-production',
+      production_environment: true, payload: { version: 1, ...request.controller, artifact: request.artifactDigest,
+        sourceDigest: request.sourceDigest, migrationDigest: request.schema.targetDigest, project: artifactTarget.project,
+        requestDigest: sha256(canonical(request)), configDigest: request.configDigest, releaseRequest: request,
+        historicalHandoff: { version: 1, evidenceDigest: historicalHandoffDigest, predecessorRecord: previousId, predecessor: previous } } };
+    h.data.journals.unshift(entry);
+    h.data.records[`/deployments/${id}/statuses?per_page=100`] = [
+      { id: id + 2, state: 'success', description: `accepted:${deployment}` },
+      { id: id + 1, state: 'in_progress', description: `ack:${deployment}` }];
+    return entry;
+  };
+  append(9000000101, strict, prior.id, completedEtsyRecovery.journal, origin.predecessor);
+  const bridgeEntry = append(9000000102, bridge, installed.id, 9000000101, prior);
+  if (fault === 'bridge-missing') h.data.journals.shift();
+  if (fault === 'bridge-fork') bridgeEntry.payload.historicalHandoff.predecessorRecord = completedEtsyRecovery.journal;
+  if (fault === 'bridge-unresolved') h.data.records['/deployments/9000000102/statuses?per_page=100'][0].state = 'in_progress';
+  if (fault === 'bridge-ack') h.data.records['/deployments/9000000102/statuses?per_page=100'][1].description = 'ack:dpl_other';
+  if (fault === 'newest-nonbridge') {
+    const next = { ...strict, controller: { ...strict.controller, run: '126' } };
+    append(9000000103, next, 'dpl_newer', 9000000102, installed);
+  }
+  h.run.run = '125';
+  const packet = { version: 1 as const, revision: h.run.revision, tree: h.run.tree, target: f.request.target,
+    previous: before, migrations: f.request.schema.target, migrationInputDigest: sha256('synthetic-migration-input'),
+    predecessor: { id: installed.id, revision: installed.revision, artifact: installed.artifactDigest, configDigest: installed.configDigest },
+    compatibilityApproval: sha256('synthetic-compatibility-approval'), recoveryApproval: sha256('synthetic-recovery-approval') };
+  const { bridge: omitted, ...base } = f.request;
+  const request: ReleaseRequest = { ...base, mode: 'versioned-migration', controller: h.run, configDigest: 'd'.repeat(64),
+    migration: { packetDigest: sha256(canonical(packet)), predecessor: { id: installed.id, revision: installed.revision,
+      artifactDigest: installed.artifactDigest, configDigest: installed.configDigest },
+      compatibilityApproval: packet.compatibilityApproval, recoveryApproval: packet.recoveryApproval, maintenanceApproval: null } };
+  if (fault === 'origin-as-predecessor') request.migration!.predecessor = { id: origin.predecessor.id,
+    revision: origin.predecessor.revision, artifactDigest: origin.predecessor.artifactDigest, configDigest: origin.predecessor.configDigest };
+  if (fault === 'target') request.target = 'supabase:abcdefghijklmnopqrst';
+  if (fault === 'before-packaged-five') request.schema = { ...request.schema, before: request.schema.target, beforeDigest: request.schema.targetDigest };
+  if (fault === 'next-suffix') {
+    const target = [...request.schema.target, { name: '1793577600000-unapproved-next', sha256: 'e'.repeat(64) }];
+    request.schema = { ...request.schema, target, targetDigest: manifestDigest(target) };
+  }
+  if (fault === 'approval') request.migration!.compatibilityApproval = null;
+  const schema = { ...h.schema, configDigest: request.configDigest, request, requestDigest: sha256(canonical(request)),
+    migration: { packet, digest: sha256(canonical(packet)) } };
+  let bridgeHttpAtScan: number | undefined;
+  const transport: typeof fetch = async (raw, init) => {
+    const url = new URL(String(raw));
+    if (url.hostname === 'api.github.com' && url.pathname.endsWith(`/commits/${installed.revision}`)) {
+      return Response.json({ sha: installed.revision, commit: { tree: { sha: fault === 'bridge-source' ? '0'.repeat(40) : installed.tree } } });
+    }
+    if (url.hostname === 'api.vercel.com' && url.pathname === `/v13/deployments/${installed.id}`) {
+      return Response.json({ id: installed.id, projectId: fault === 'bridge-project' ? 'other-project' : artifactTarget.project,
+        ownerId: artifactTarget.owner, target: 'production', readyState: 'READY', regions: ['icn1'],
+        meta: { sourceCommit: installed.revision, sourceDigest: installed.sourceDigest,
+          artifactSha256: fault === 'bridge-artifact' ? '0'.repeat(64) : installed.artifactDigest } });
+    }
+    const response = await h.transport(raw, init);
+    if (url.hostname === 'api.github.com' && url.pathname.endsWith('/deployments/9000000102/statuses')) {
+      bridgeHttpAtScan ??= h.effects.predecessorHttp;
+      if (fault === 'bridge-history-drift' && h.effects.predecessorHttp > bridgeHttpAtScan) {
+        const statuses = await response.json() as Array<{ id: number }>;
+        statuses[0]!.id++; return Response.json(statuses);
+      }
+    }
+    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.lovora.us') {
+      const alias = await response.json() as { deploymentId: string };
+      if (alias.deploymentId === origin.predecessor.id) alias.deploymentId = installed.id;
+      return Response.json(alias);
+    }
+    if (url.hostname === 'api.lovora.us' && response.headers.has('x-activation-config-digest')) {
+      response.headers.set('x-activation-config-digest', fault === 'runtime' ? '0'.repeat(64) : installed.configDigest);
+      response.headers.set('x-app-schema-mode', 'team-schema-bridge');
+    }
+    return response;
+  };
+  return { ...h, request, schema, transport, installed, bridgeEntry };
+}
+
+test('versioned migration retains completed recovery only as origin behind the newest accepted live-four bridge', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  const { Client, Pool } = await import('pg'); let sql = 0;
+  const noSql = () => { sql++; throw new Error('Historical migration reservation cannot open SQL'); };
+  t.mock.method(Client.prototype, 'connect', noSql); t.mock.method(Pool.prototype, 'connect', noSql);
+  const h = completedBridgeMigrationFixture(f), signal = AbortSignal.timeout(30000);
+  const provider = createProvider(f.artifact, h.run, h.schema, h.credentials, signal, h.transport);
+  await authorizeRoutineMigration({ artifact: f.artifact, run: h.run, schema: h.schema, provider,
+    directory: join(f.root, 'migration-authorization') });
+  const payload = h.reservation()!.payload;
+  assert.deepEqual(payload.historicalHandoff, { version: 1, evidenceDigest: historicalHandoffDigest,
+    predecessorRecord: h.bridgeEntry.id, predecessor: h.installed });
+  assert.equal(payload.noEffectDispositions, undefined);
+  assert.deepEqual((payload.releaseRequest as ReleaseRequest).schema.before, etsyReleaseManifest);
+  assert.equal((payload.releaseRequest as ReleaseRequest).schema.target.length, 5);
+  assert.equal(h.statuses[0]!.description, `migration_intent:${h.schema.migration.digest}`);
+  assert.partialDeepStrictEqual(readEvidence(join(f.root, 'migration-authorization/migration-authorized.json')).value,
+    { predecessor: h.installed.id, journal: 44, packetDigest: h.schema.migration.digest });
+  assert.deepEqual(h.counts(), { creates: 0, promotions: 0 }); assert.equal(sql, 0);
+  assert.equal(h.effects.posts, 2); assert.equal(h.effects.artifactReads, 0);
+});
+
+test('versioned recovery handoff refuses unproven bridge origin or authority before reservation effects', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  for (const fault of ['bridge-missing', 'bridge-fork', 'bridge-unresolved', 'bridge-ack', 'newest-nonbridge',
+    'origin-as-predecessor', 'target', 'before-packaged-five', 'next-suffix', 'approval', 'bridge-source',
+    'bridge-project', 'bridge-artifact', 'missing:8064470721', 'missing:8062283972', 'unknown', 'duplicate',
+    'run', 'jobs', 'workflow', 'history-drift', 'bridge-history-drift', 'alias-drift', 'runtime', 'main']) await t.test(fault, async () => {
+    const h = completedBridgeMigrationFixture(f, fault);
+    if (fault === 'target' || fault === 'next-suffix') {
+      const items = h.data.journals.map((entry: { id: number }) => ({ entry,
+        status: h.data.records[`/deployments/${entry.id}/statuses?per_page=100`][0] }));
+      let proofReads = 0;
+      await assert.rejects(proveCompletedRecovery(items, h.request, {
+        async read() { proofReads++; throw new Error('Unexpected historical read'); },
+        async download() { proofReads++; throw new Error('Unexpected historical download'); },
+      }, AbortSignal.timeout(30000)));
+      assert.equal(proofReads, 0);
+    }
+    await assert.rejects(async () => {
+      const provider = createProvider(f.artifact, h.run, h.schema, h.credentials, AbortSignal.timeout(30000), h.transport);
+      if (fault === 'bridge-history-drift') await authorizeRoutineMigration({ artifact: f.artifact,
+        run: h.run, schema: h.schema, provider, directory: join(f.root, 'late-history-refusal') });
+      else await provider.reserve();
+    });
+    if (fault === 'bridge-history-drift') assert.deepEqual(fs.readdirSync(join(f.root, 'late-history-refusal')), ['migration-reserving.json']);
+    assert.equal(h.reservation(), undefined); assert.equal(h.effects.posts, 0);
+    assert.deepEqual(h.counts(), { creates: 0, promotions: 0 });
+  });
+});
 
 test('ordinary release and follow-on retain genuine recovery authority after Actions receipt expiry or removal', async t => {
   t.mock.method(Date, 'now', () => Date.parse('2027-01-26T00:00:00Z'));
