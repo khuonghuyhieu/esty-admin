@@ -4,7 +4,7 @@ import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, rea
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { canonical, githubReader } from './activation-retained.mjs';
+import { canonical, githubReader, retainedActivation } from './activation-retained.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { tmpdir, userInfo } from 'node:os';
 import { stoppedEtsyContinuation as stopped, stoppedReadinessContinuation as readinessStopped,
@@ -89,11 +89,15 @@ function root(path) {
 function contextShape(value) {
   const continuation = value && Object.hasOwn(value, 'heldIncident');
   const automatic = ['protected-main', 'protected-bridge'].includes(value?.authority);
+  const provisioning = value && Object.hasOwn(value, 'accountProvisioning');
   const context = object(value, ['version', 'controller', 'producerRun', 'artifactId', 'mode', 'approvalDigest', 'configDigest', 'schemaDigest', 'target', 'packetDigest',
-    ...(continuation ? ['heldIncident'] : []), ...(automatic ? ['authority'] : [])]);
+    ...(continuation ? ['heldIncident'] : []), ...(automatic ? ['authority'] : []), ...(provisioning ? ['accountProvisioning'] : [])]);
   check('context.protected-main-mode', !automatic || (!continuation && (context.authority === 'protected-bridge'
     ? context.mode === 'team-bridge-install' : context.mode === 'current-schema-only')));
   check('context.bridge-authority', context.mode !== 'team-bridge-install' || context.authority === 'protected-bridge');
+  check('context.account-provisioning', !provisioning || (context.accountProvisioning === 'hosted-v1'
+    && context.authority === 'protected-main' && context.mode === 'current-schema-only'
+    && context.schemaDigest === bridgePackagedDigest && context.target === retainedActivation.target));
   check('context.held-incident', !continuation || (['45106877912', '45539045779', '45578212592', '45646286338'].includes(value.heldIncident) && value.mode === 'etsy-strict-cutover'));
   const controller = object(context.controller, ['revision', 'run']);
   check('context.version', context.version === 1);
@@ -142,11 +146,14 @@ export function routineContext(env, event, resolved = undefined) {
   const heldIncident = inputs.held_incident ?? '';
   check('context.held-selector', ['', '45106877912', '45539045779', '45578212592', '45646286338'].includes(heldIncident)
     && heldIncident === (env.BE_HELD_INCIDENT ?? '') && (heldIncident === '' || inputs.mode === 'etsy-strict-cutover'));
+  const provisioning = env.BE_ACCOUNT_PROVISIONING_MODE;
+  check('context.account-provisioning-mode', provisioning === undefined || provisioning === '' || provisioning === 'hosted-v1');
   return contextShape({ version: 1, controller: { revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID },
     producerRun: automatic ? resolved?.producerRun ?? null : inputs.release_run_id,
     artifactId: automatic ? resolved?.artifactId ?? null : inputs.release_artifact_id, mode,
     approvalDigest: automatic ? resolved?.approvalDigest ?? null : env.BE_RELEASE_APPROVAL_SHA256,
     ...(automatic ? { authority: bridge ? 'protected-bridge' : 'protected-main' } : {}),
+    ...(provisioning === 'hosted-v1' ? { accountProvisioning: provisioning } : {}),
     configDigest: policy?.runtimeDigest ?? env.BE_DELIVERY_CONFIG_SHA256,
     schemaDigest: bridge ? bridgePackagedDigest : env.BE_DELIVERY_SCHEMA_SHA256, target: policy?.target ?? env.BE_RELEASE_TARGET,
     packetDigest: bridge ? bridgeHash(policy) : mode === 'current-schema-only' ? null : env.BE_MIGRATION_PACKET_SHA256,
@@ -736,6 +743,7 @@ async function main(args, env) {
           + `ZIP SHA-256: \`${selection.artifact.zipDigest}\`\n\nArchive SHA-256: \`${approval.archiveDigest}\`\n\n`
           + `Target: \`${context.target}\` / https://api.lovora.us\n\n`
           + `Configuration: \`${context.configDigest}\`\n\nSchema: \`${context.schemaDigest}\`\n\n`
+          + `Account provisioning: \`${request.accountProvisioning ?? 'off'}\` (explicit privileged runtime intent)\n\n`
           + (request.bridge ? `Live before/after: four / \`${request.bridge.liveAfterDigest}\`\n\n`
             + `Predecessor: \`${request.bridge.policy.predecessor.id}\`\n\nPolicy: \`${request.bridge.policyDigest}\`\n\n`
             + `Expires: \`${new Date(request.bridge.expires).toISOString()}\`\n\n` : '')

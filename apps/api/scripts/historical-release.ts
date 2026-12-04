@@ -151,6 +151,12 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
   io: HistoricalIo, signal: AbortSignal): Promise<CompletedRecoveryAdmission | undefined> {
   const pin = completedEtsyRecovery;
   if (!items.some(item => item.entry.id === pin.journal)) return undefined;
+  const currentTeam = request.mode === 'current-schema-only'
+    && request.schema.beforeDigest === bridgePackagedDigest && request.schema.targetDigest === bridgePackagedDigest;
+  if (currentTeam) {
+    validateReleaseRequest(request, { version: 1, requestDigest: sha256(canonical(request)) });
+    requireProof(request.target === retainedActivation.target, 'completed-team-target');
+  }
   const versioned = request.mode === 'versioned-migration';
   requireProof((['current-schema-only', 'team-bridge-install'].includes(request.mode) && request.migration === null)
     || versioned, 'completed-request-mode');
@@ -186,10 +192,10 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
     && run.head_sha === verified.request.controller.revision && workflow.encoding === 'base64' && typeof workflow.content === 'string'
     && sha256(Buffer.from(workflow.content, 'base64')) === pin.workflowDigest
     && equal([...statuses].reverse().map(row => row.description), verified.descriptions), 'completed-final-binding');
-  // The immutable recovery proves the origin, not the migration's current predecessor.
-  // Versioned admission still requires the verified newest bridge in proveHistoricalHandoff.
+  // Recovery proves the origin, not a later migration/current-five predecessor.
+  // The full consumed chain must bind the newest accepted live schema below.
   if (versioned) requireProof(equal(request.schema.before, verified.request.schema.target), 'completed-origin-schema');
-  else bindPredecessor(request, verified.predecessor, verified.request.schema.target, !request.bridge);
+  else if (!currentTeam) bindPredecessor(request, verified.predecessor, verified.request.schema.target, !request.bridge);
   return { consumed: { id: pin.journal, request: verified.request, predecessor: verified.predecessor },
     resolved: new Set(pin.lineage.slice(1).map(row => Number(row[0]))), recheck };
 }
@@ -210,6 +216,10 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
   if (completed && request.mode === 'versioned-migration') {
     requireProof(consumed?.request.mode === 'team-bridge-install' && consumed.request.bridge !== undefined
       && consumed.request.target === request.target && equal(consumed.request.schema, request.schema), 'completed-bridge-successor');
+  }
+  if (completed && request.mode === 'current-schema-only' && request.schema.beforeDigest === bridgePackagedDigest) {
+    requireProof(consumed !== undefined && consumed.id !== completed.consumed.id && !consumed.request.bridge
+      && consumed.request.schema.targetDigest === bridgePackagedDigest, 'completed-team-successor');
   }
   if (consumed) {
     bindPredecessor(request, consumed.predecessor, consumed.request.bridge ? consumed.request.schema.before : consumed.request.schema.target);

@@ -408,6 +408,58 @@ test('app-enabled local HTTP enforces both credential boundaries before DB and k
   assert.equal(app.get(PostgresProbe).pool.totalCount, 0);
 });
 
+test('hosted Team health discloses raw-value-bound authority only behind application bearer protection', async t => {
+  const { Client, Pool } = await import('pg');
+  let sql = 0;
+  const noSql = () => { sql++; throw new Error('No database transport is permitted by this isolated health test'); };
+  t.mock.method(Client.prototype, 'connect', noSql); t.mock.method(Pool.prototype, 'connect', noSql);
+  const values = {
+    API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: 'strict',
+    SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: 'aws-0-ap-northeast-2.pooler.supabase.com',
+    SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'app_runtime.eotmpaliqcxxcotrcols',
+    DATABASE_URL: 'postgresql://app_runtime.eotmpaliqcxxcotrcols:synthetic-only@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
+    BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: 'a'.repeat(64),
+    APP_FOUNDATION_ENABLED: 'true', APP_WORKSPACE_ID: randomUUID(),
+    APP_AUTH_URL: 'https://eotmpaliqcxxcotrcols.supabase.co/auth/v1', APP_AUTH_API_KEY: 'sb_publishable_owned_fixture',
+    APP_EMAIL_ENABLED: 'false', APP_RETENTION_POLICY_ID: 'owned-fixture',
+    APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_health_canary',
+  };
+  const digest = runtimeConfigDigest(values);
+  const app = await createApplication(parseConfig({ ...values, APP_ACTIVATION_CONFIG_DIGEST: digest }));
+  t.after(() => app.close());
+  const readiness = t.mock.method(app.get(PostgresProbe), 'check', async () => 'current' as const);
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl(), headers = { Authorization: `Bearer ${values.PREVIEW_ACCESS_KEY}` };
+  for (const path of ['/health/live', '/health/ready']) {
+    const denied = await fetch(origin + path, { headers: { 'X-App-Account-Provisioning': 'hosted-v1' } });
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.get('x-app-account-provisioning'), null);
+    assert.equal(denied.headers.get('x-activation-config-digest'), null);
+    await denied.arrayBuffer();
+  }
+  assert.equal(readiness.mock.callCount(), 0);
+  for (const path of ['/health/live', '/health/ready']) {
+    const response = await fetch(origin + path, { headers });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('x-app-account-provisioning'), 'hosted-v1');
+    assert.equal(response.headers.get('x-activation-config-digest'), digest);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.doesNotMatch(JSON.stringify([...response.headers]) + await response.text(), /sb_secret_|owned_health_canary/);
+  }
+  for (const [path, init, status] of [
+    ['/health/live', { method: 'OPTIONS', headers: { Origin: values.BROWSER_ORIGIN, 'Access-Control-Request-Method': 'GET' } }, 204],
+    ['/unknown-team-route', { headers }, 404],
+  ] as const) {
+    const response = await fetch(origin + path, init);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('x-app-account-provisioning'), null);
+    assert.equal(response.headers.get('x-activation-config-digest'), null);
+    await response.arrayBuffer();
+  }
+  assert.equal(readiness.mock.callCount(), 1);
+  assert.equal(sql, 0);
+});
+
 test('activation health attests actual bound configuration only after technical authorization', async t => {
   const peer = await silentPeer();
   t.after(() => peer.close());

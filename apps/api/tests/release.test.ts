@@ -172,6 +172,7 @@ function completedBridgeMigrationFixture(f: { artifact: VerifiedArtifact; policy
       production_environment: true, payload: { version: 1, ...request.controller, artifact: request.artifactDigest,
         sourceDigest: request.sourceDigest, migrationDigest: request.schema.targetDigest, project: artifactTarget.project,
         requestDigest: sha256(canonical(request)), configDigest: request.configDigest, releaseRequest: request,
+        ...(request.migration ? { migrationPacket: request.migration.packetDigest } : {}),
         historicalHandoff: { version: 1, evidenceDigest: historicalHandoffDigest, predecessorRecord: previousId, predecessor: previous } } };
     h.data.journals.unshift(entry);
     h.data.records[`/deployments/${id}/statuses?per_page=100`] = [
@@ -241,7 +242,7 @@ function completedBridgeMigrationFixture(f: { artifact: VerifiedArtifact; policy
     }
     return response;
   };
-  return { ...h, request, schema, transport, installed, bridgeEntry };
+  return { ...h, request, schema, transport, installed, bridgeEntry, append };
 }
 
 test('versioned migration retains completed recovery only as origin behind the newest accepted live-four bridge', async t => {
@@ -290,6 +291,67 @@ test('versioned recovery handoff refuses unproven bridge origin or authority bef
       else await provider.reserve();
     });
     if (fault === 'bridge-history-drift') assert.deepEqual(fs.readdirSync(join(f.root, 'late-history-refusal')), ['migration-reserving.json']);
+    assert.equal(h.reservation(), undefined); assert.equal(h.effects.posts, 0);
+    assert.deepEqual(h.counts(), { creates: 0, promotions: 0 });
+  });
+});
+
+function completedTeamReleaseFixture(f: Parameters<typeof completedBridgeMigrationFixture>[0], fault = '') {
+  const h = completedBridgeMigrationFixture(f, fault), migrated = {
+    id: 'dpl_teamfive', revision: h.run.revision, tree: h.run.tree,
+    artifactDigest: h.request.artifactDigest, sourceDigest: h.request.sourceDigest, configDigest: h.request.configDigest,
+  };
+  const accepted = h.append(9000000103, structuredClone(h.request), migrated.id, h.bridgeEntry.id, h.installed);
+  if (fault === 'migration-missing') h.data.journals.shift();
+  if (fault === 'migration-fork') accepted.payload.historicalHandoff.predecessorRecord = completedEtsyRecovery.journal;
+  if (fault === 'migration-unresolved') h.data.records['/deployments/9000000103/statuses?per_page=100'][0].state = 'in_progress';
+  if (fault === 'migration-ack') h.data.records['/deployments/9000000103/statuses?per_page=100'][1].description = 'ack:dpl_other';
+  h.run.run = '127';
+  const request: ReleaseRequest = { ...h.request, mode: 'current-schema-only', controller: h.run, migration: null,
+    schema: { before: f.request.schema.target, target: f.request.schema.target,
+      beforeDigest: f.request.schema.targetDigest, targetDigest: f.request.schema.targetDigest } };
+  const schema = { digest: request.schema.targetDigest, configDigest: request.configDigest,
+    request, requestDigest: sha256(canonical(request)) };
+  const transport: typeof fetch = async (raw, init) => {
+    const url = new URL(String(raw));
+    if (url.hostname === 'api.vercel.com' && url.pathname === `/v13/deployments/${migrated.id}`) {
+      return Response.json({ id: migrated.id, projectId: artifactTarget.project, ownerId: artifactTarget.owner,
+        target: 'production', readyState: 'READY', regions: ['icn1'], meta: { sourceCommit: migrated.revision,
+          sourceDigest: migrated.sourceDigest, artifactSha256: migrated.artifactDigest } });
+    }
+    const response = await h.transport(raw, init);
+    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.lovora.us') {
+      const alias = await response.json() as { deploymentId: string };
+      if (alias.deploymentId === h.installed.id) alias.deploymentId = migrated.id;
+      return Response.json(alias);
+    }
+    if (url.hostname === 'api.lovora.us' && response.headers.has('x-activation-config-digest')) {
+      response.headers.delete('x-app-schema-mode');
+      response.headers.set('x-activation-config-digest', migrated.configDigest);
+    }
+    return response;
+  };
+  return { ...h, request, schema, transport, migrated, accepted };
+}
+
+test('post-five current release binds the accepted migration successor, not the four-entry recovery origin', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  const h = completedTeamReleaseFixture(f);
+  const provider = createProvider(f.artifact, h.run, h.schema, h.credentials, AbortSignal.timeout(30000), h.transport);
+  assert.equal(await provider.reserve(), 44);
+  assert.deepEqual(h.reservation()!.payload.historicalHandoff, { version: 1, evidenceDigest: historicalHandoffDigest,
+    predecessorRecord: h.accepted.id, predecessor: h.migrated });
+  assert.deepEqual(h.counts(), { creates: 0, promotions: 0 });
+  assert.equal(h.effects.posts, 1);
+});
+
+test('post-five current release refuses missing, forked or unresolved transition before reservation', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  for (const fault of ['migration-missing', 'migration-fork', 'migration-unresolved', 'migration-ack',
+    'bridge-missing', 'bridge-fork', 'missing:8064470721', 'history-drift', 'alias-drift']) await t.test(fault, async () => {
+    const h = completedTeamReleaseFixture(f, fault);
+    await assert.rejects(createProvider(f.artifact, h.run, h.schema, h.credentials,
+      AbortSignal.timeout(30000), h.transport).reserve());
     assert.equal(h.reservation(), undefined); assert.equal(h.effects.posts, 0);
     assert.deepEqual(h.counts(), { creates: 0, promotions: 0 });
   });

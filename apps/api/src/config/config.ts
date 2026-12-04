@@ -107,6 +107,7 @@ export interface ApiConfig {
   previewAccessKey?: string;
   appFoundation?: AppFoundationConfig;
   activationConfigDigest?: string;
+  accountProvisioning?: 'hosted-v1';
   etsy?: EtsyConfig;
 }
 
@@ -260,6 +261,19 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
     throw new ConfigurationError('API_RUNTIME', 'select explicit local or vercel mode; retired provider fields are forbidden.');
   }
   const hosted = runtime !== 'local';
+  const provisioningMode = env.APP_ACCOUNT_PROVISIONING_MODE;
+  if (provisioningMode !== undefined) {
+    if (provisioningMode !== 'hosted-v1' || !hosted || env.VERCEL_ENV !== 'production'
+      || schemaMode !== 'strict' || env.APP_FOUNDATION_ENABLED !== 'true'
+      || env.APP_EMAIL_ENABLED !== 'false' || env.APP_AUTH_ADMIN_KEY !== undefined
+      || !/^sb_secret_[A-Za-z0-9_-]+$/.test(env.APP_ACCOUNT_PROVISIONING_KEY ?? '')
+      || env.APP_ACTIVATION_CONFIG_DIGEST === undefined) {
+      throw new ConfigurationError('APP_ACCOUNT_PROVISIONING_MODE', 'hosted-v1 requires strict production application configuration, a separate secret key and actual-value attestation; invitation authority is forbidden.');
+    }
+    assertTeamTransitionManifest();
+  } else if (hosted && env.APP_ACCOUNT_PROVISIONING_KEY !== undefined) {
+    throw new ConfigurationError('APP_ACCOUNT_PROVISIONING_KEY', 'hosted account authority requires the explicitly attested provisioning mode.');
+  }
   if (runtime === 'vercel' && env.VERCEL !== '1') {
     throw new ConfigurationError('VERCEL', 'hosted API mode requires the Vercel runtime marker.');
   }
@@ -311,7 +325,7 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
   let activationConfigDigest: string | undefined;
   if (env.APP_ACTIVATION_CONFIG_DIGEST !== undefined) {
     if ((!hosted && !appFoundation && schemaMode !== 'activation-bridge') || env.APP_AUTH_ADMIN_KEY !== undefined
-      || env.APP_ACCOUNT_PROVISIONING_KEY !== undefined
+      || (env.APP_ACCOUNT_PROVISIONING_KEY !== undefined && provisioningMode !== 'hosted-v1')
       || !/^[a-f0-9]{64}$/.test(env.APP_ACTIVATION_CONFIG_DIGEST)
       || runtimeConfigDigest(env) !== env.APP_ACTIVATION_CONFIG_DIGEST) {
       throw new ConfigurationError('APP_ACTIVATION_CONFIG_DIGEST', 'bind the exact protected runtime inputs without privileged Auth authority.');
@@ -322,6 +336,7 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
     ...(appFoundation ? { appFoundation } : {}),
     ...(etsy ? { etsy } : {}),
     ...(activationConfigDigest ? { activationConfigDigest } : {}),
+    ...(provisioningMode === 'hosted-v1' ? { accountProvisioning: provisioningMode } : {}),
     ...(runtime === 'vercel' || appFoundation || schemaMode === 'activation-bridge' ? { previewAccessKey: env.PREVIEW_ACCESS_KEY } : {}) };
 }
 

@@ -831,6 +831,28 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
       await checkHostedHttp(origin, 'https://app.lovora.us', credentials.bearer, async (url, init) => {
         const response = await request(url, { ...init,
           headers: { ...init?.headers, ...(candidate && !activation ? { 'x-vercel-protection-bypass': credentials.bypass } : {}) } });
+        const provisioningHealth = init?.method !== 'OPTIONS' && ['/health/live', '/health/ready'].includes(new URL(url).pathname)
+          && new Headers(init?.headers).get('authorization') === `Bearer ${credentials.bearer}`
+          && response.status !== 401 && response.status !== 403;
+        if (response.headers.get('x-app-account-provisioning') !==
+          (provisioningHealth ? approvedRequest?.accountProvisioning ?? null : null)) {
+          await response.body?.cancel();
+          diagnostics?.reject('configuration-mismatch');
+          throw new Error('Account provisioning requires matching independent release authority.');
+        }
+        if (provisioningHealth && approvedRequest?.accountProvisioning === 'hosted-v1') {
+          const policy = response.headers.get('cache-control');
+          const directives = policy && policy.length <= 256 ? policy.toLowerCase().split(',').map(part => part.trim()) : [];
+          // Use the existing history-proof's closed directive vocabulary, without public caching.
+          if (!directives.includes('private') || !directives.includes('no-store')
+            || new Set(directives).size !== directives.length
+            || !directives.every(part => part === 'private' || part === 'no-store' || part === 'no-cache'
+              || part === 'max-age=0' || part === 'must-revalidate')) {
+            await response.body?.cancel();
+            diagnostics?.reject('configuration-mismatch');
+            throw new Error('Account provisioning health requires private, no-store cache protection.');
+          }
+        }
         // Transitional ready200 is predecessor compatibility, never evidence that
         // an ordinary candidate's packaged manifest equals the live DB history.
         const bridgeHealth = Boolean(approvedRequest?.bridge) && init?.method !== 'OPTIONS'

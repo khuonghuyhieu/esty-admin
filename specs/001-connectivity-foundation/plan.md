@@ -1,5 +1,14 @@
 # Implementation plan: Connectivity foundation
 
+## Team hosted provisioning after accepted migration five
+
+The owner selected `fix/team-provisioning-hosted` at authenticated base `7922a06da1dd694f155893bd573051a50121f35f` for source/local enablement of the existing 007 journey. [Feature007's canonical design and proof plan](../007-team-invitations/plan.md#hosted-provisioning-after-migration-five--sourcelocal-increment) owns the runtime opt-in, raw-value commitment, protected health marker, apikey-only secret-key transport and independent intent in the existing BE Deploy flow. No new workflow, migration, FE change or weakened privileged-credential/approval boundary is authorized.
+
+Foundation's necessary prerequisite is the current-schema-only exact-five handoff after the completed recovery and fully accepted migration successor: prove immutable origin and the entire consumed chain, then bind the newest accepted five-entry predecessor, never the old four-entry origin. Preserve historical rows, failed-authorization evidence, target/source/configuration/alias, unknown-effect refusal and all effect guards. Prior evidence below remains historical. GitHub run47149215622 metadata is successful; live DB/provider state and hosted provisioning were not inspected. This increment stops at coordinator-owned review without publication or live actions.
+
+**Current local handoff:** the exact-five origin-binding refusal was reproduced, corrected and covered by the complete config/HTTP/CI/release/artifact run (1364 pass, zero fail, four existing conditional skips). Emitted runtime/release smoke and real isolated 007 API/production-browser journeys also passed. [Feature007's actual receipt and shortest owner checklist](../007-team-invitations/plan.md#actual-checks-and-failure-disclosure) records failures, native-versus-synthetic limits, cleanup and the exact freeze. SOURCE_FROZEN / READY_FOR_REVIEW; coordinator review and all hosted actions remain separate authorization gates.
+
+
 ## Completed recovery origin behind the Team bridge migration
 
 **Source/local authority.** Coordinator `t1j3` assigned the sole writer to clean `fix/be-migration-bridge-handoff` at published `feb23ac8d0b3aa85b4c843e6bff689e35072e2be`; branch/base and clean state were observed locally. The owner requested the minimal verified historical-handoff correction for the ongoing4→5 migration, not another operational attempt. Preserve all historical evidence and ordinary/bridge/Etsy contracts. No private input, live DB/provider/settings write, dispatch/replay, publication, additional worker/worktree or reviewer is authorized.

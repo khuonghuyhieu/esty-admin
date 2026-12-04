@@ -1,5 +1,10 @@
 # Feature specification: Connectivity foundation
 
+## Explicit Team provisioning release contract
+
+The owner-authorized [feature007 hosted increment](../007-team-invitations/plan.md#hosted-provisioning-after-migration-five--sourcelocal-increment) permits a separately attested exact-five current-schema-only production configuration through the existing protected-main BE Deploy path. A supplied digest alone is not value proof: startup must bind the actual privileged key and explicit mode, and protected candidate/final HTTP proof must match independently approved release intent. Historical activation, bridge, migration and off requests gain no provisioning authority. Preserve the complete accepted post-migration lineage, approval/effect guards, secret boundaries and all earlier evidence. Source/local readiness does not authorize deployment or establish hosted account creation.
+
+
 ## Versioned4→5 migration after completed recovery and accepted bridge
 
 The [scoped historical correction](plan.md#completed-recovery-origin-behind-the-team-bridge-migration) may recognize the exact independently verified completed Etsy recovery as a historical origin for a versioned request. It must not identify that old origin as the current migration predecessor. Admission additionally requires the fully verified newest accepted Team bridge successor, matching target, exact pinned live-four/packaged-five transition and the migration's independently approved predecessor identity.

@@ -20,7 +20,7 @@ import { activationSchema } from '../src/config/schema-transition.js';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { confirmRoutineSelection, loadRoutineContext, readRoutineRequest, readRoutineSelection, routineApproval,
   validateRoutineSelection, verifyRoutineBundle, verifyRoutineTransfer } from './routine-retained.mjs';
-import { githubReader } from './activation-retained.mjs';
+import { githubReader, retainedActivation } from './activation-retained.mjs';
 import { heldEtsyIncident, continuationCandidate, continuationApplication, continuationIncident,
   validateEtsyContinuationApproval, validateEtsyReleasePacket } from './etsy-release.js';
 import type { EtsyContinuationApproval } from './etsy-release.js';
@@ -50,6 +50,7 @@ export interface ReleaseRequest {
   operatorDigest: string;
   configDigest: string;
   historicalHandoffDigest: string;
+  accountProvisioning?: 'hosted-v1';
   continuation?: EtsyContinuationApproval;
   bridge?: BridgeProposal;
   schema: { beforeDigest: string; targetDigest: string; before: Manifest; target: Manifest };
@@ -121,9 +122,10 @@ function releaseRun(value: unknown): void {
 function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   const continuation = value !== null && typeof value === 'object' && Object.hasOwn(value, 'continuation');
   const bridge = value !== null && typeof value === 'object' && Object.hasOwn(value, 'bridge');
+  const provisioning = value !== null && typeof value === 'object' && Object.hasOwn(value, 'accountProvisioning');
   const data = releaseObject(value, ['version', 'mode', 'repository', 'target', 'controller', 'producer', 'artifactId',
     'artifactDigest', 'sourceDigest', 'archiveDigest', 'operatorDigest', 'configDigest', 'historicalHandoffDigest', 'schema', 'migration',
-    ...(continuation ? ['continuation'] : []), ...(bridge ? ['bridge'] : [])]);
+    ...(continuation ? ['continuation'] : []), ...(bridge ? ['bridge'] : []), ...(provisioning ? ['accountProvisioning'] : [])]);
   if (data.version !== 1 || data.repository !== repository || !releaseString(data.target, /^supabase:[a-z]{20}$/)
     || typeof data.mode !== 'string' || !['current-schema-only', 'versioned-migration', 'etsy-strict-cutover', 'team-bridge-install'].includes(data.mode)
     || !releaseString(data.artifactId, /^[1-9][0-9]{0,19}$/) || data.historicalHandoffDigest !== historicalHandoffDigest
@@ -134,6 +136,9 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   releaseManifest(schema.before); releaseManifest(schema.target);
   if (schema.beforeDigest !== manifestDigest(schema.before) || schema.targetDigest !== manifestDigest(schema.target)
     || canonical(schema.before) !== canonical(schema.target.slice(0, schema.before.length))) releaseRefusal();
+  if (provisioning && (data.accountProvisioning !== 'hosted-v1' || data.mode !== 'current-schema-only'
+    || schema.beforeDigest !== bridgePackagedDigest || schema.targetDigest !== bridgePackagedDigest
+    || data.target !== retainedActivation.target)) releaseRefusal();
   if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
   if (bridge) {
     const proposal = validateBridgeProposal(data.bridge);
@@ -578,6 +583,7 @@ export async function approvedRoutineRequest(artifact: VerifiedArtifact, selecti
     controller: { ...controls.controller, tree: selected.controllerTree }, producer: selected.producer, artifactId: controls.artifactId,
     artifactDigest: approved.artifactDigest, sourceDigest: approved.sourceDigest, archiveDigest: approved.archiveDigest,
     operatorDigest: approved.operatorDigest, configDigest: controls.configDigest, historicalHandoffDigest,
+    ...(controls.accountProvisioning === 'hosted-v1' ? { accountProvisioning: 'hosted-v1' } : {}),
     schema: { beforeDigest: controls.schemaDigest, targetDigest: controls.schemaDigest,
       before: artifact.manifest.migrations, target: artifact.manifest.migrations }, migration: null };
   if (controls.mode === 'team-bridge-install') {
