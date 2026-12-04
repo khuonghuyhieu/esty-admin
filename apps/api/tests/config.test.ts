@@ -10,6 +10,7 @@ import { migrationFiles, verifyMigrationFiles } from '../scripts/migration-files
 import { fixtureProfile } from '../scripts/app-fixture-profile.mjs';
 import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDigest } from '../src/config/activation-config.js';
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
+import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
 import { assertAppManifest, assertTeamTransitionManifest, readyHistory } from '../src/config/schema-transition.js';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
@@ -436,6 +437,81 @@ function setupInput() {
   return { backupPolicy: 'synthetic-backup-policy', runtime: Object.fromEntries(
     Object.entries(setupRuntime()).filter(([, value]) => value !== undefined)) };
 }
+
+test('hosted Team authority binds the raw secret and explicit strict-five production opt-in', () => {
+  const runtime = setupInput().runtime, legacy = runtimeConfigDigest(runtime);
+  const values = { ...runtime, VERCEL: '1', VERCEL_ENV: 'production',
+    APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_provisioning_canary' };
+  const digest = runtimeConfigDigest(values), bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: digest };
+  const config = parseConfig(bound);
+  assert.equal(config.accountProvisioning, 'hosted-v1');
+  assert.equal(config.appFoundation?.provisioningKey, values.APP_ACCOUNT_PROVISIONING_KEY);
+  assert.equal(config.appFoundation?.adminKey, undefined);
+  assert.equal(config.appFoundation?.emailEnabled, false);
+  assert.notEqual(digest, legacy);
+  assert.notEqual(runtimeConfigDigest({ ...values, APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_changed_canary' }), digest);
+  assert.equal(parseConfig({ ...runtime, VERCEL: '1', APP_ACTIVATION_CONFIG_DIGEST: legacy }).accountProvisioning, undefined);
+  for (const changes of [
+    { APP_ACCOUNT_PROVISIONING_MODE: undefined }, { APP_ACCOUNT_PROVISIONING_MODE: '' },
+    { APP_ACCOUNT_PROVISIONING_MODE: 'false' }, { APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v2' },
+    { APP_ACCOUNT_PROVISIONING_KEY: undefined }, { APP_ACCOUNT_PROVISIONING_KEY: '' },
+    { APP_ACCOUNT_PROVISIONING_KEY: 'sb_publishable_public_canary' }, { APP_ACCOUNT_PROVISIONING_KEY: 'legacy.jwt.canary' },
+    { APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_invalid canary' }, { APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_' },
+    { APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_changed_canary' },
+    { APP_ACTIVATION_CONFIG_DIGEST: undefined }, { APP_ACTIVATION_CONFIG_DIGEST: legacy },
+    { APP_ACTIVATION_CONFIG_DIGEST: 'malformed' }, { VERCEL_ENV: undefined }, { VERCEL_ENV: 'preview' },
+    { API_RUNTIME: 'local' }, { APP_SCHEMA_MODE: 'team-schema-bridge' }, { APP_SCHEMA_MODE: 'activation-bridge' },
+    { APP_FOUNDATION_ENABLED: 'false' }, { APP_EMAIL_ENABLED: 'true' },
+    { APP_AUTH_ADMIN_KEY: 'sb_secret_invitation_canary' }, { APP_OPERATOR_AUTH_KEY: 'sb_secret_operator_canary' },
+  ]) assert.throws(() => parseConfig({ ...bound, ...changes }), error => {
+    assert.ok(error instanceof ConfigurationError);
+    assert.doesNotMatch(error.message, /canary|sb_secret_|sb_publishable_|legacy\.jwt/);
+    return true;
+  });
+  assert.throws(() => parseConfig({ ...runtime, VERCEL: '1',
+    APP_ACCOUNT_PROVISIONING_KEY: values.APP_ACCOUNT_PROVISIONING_KEY }), ConfigurationError);
+  assert.throws(() => parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }), ConfigurationError);
+});
+
+test('Team offline preparation validates actual input without authority injection or credential fallback', () => {
+  const input = { runtime: setupInput().runtime, provisioningKey: 'sb_secret_provisioning_canary' };
+  const original = JSON.stringify(input), prepared = prepareTeamProvisioningConfiguration(input);
+  assert.equal(JSON.stringify(input), original);
+  assert.equal(prepared.state, 'OWNER_INPUT_PENDING');
+  assert.equal(prepared.runtime.APP_ACCOUNT_PROVISIONING_KEY, input.provisioningKey);
+  assert.equal(prepared.release.BE_ACCOUNT_PROVISIONING_MODE, 'hosted-v1');
+  assert.equal(prepared.release.BE_DELIVERY_CONFIG_SHA256, runtimeConfigDigest(prepared.runtime));
+  assert.equal(parseConfig({ ...prepared.runtime, VERCEL: '1', VERCEL_ENV: 'production' }).accountProvisioning, 'hosted-v1');
+  assert.equal(JSON.stringify(prepared.release).includes(input.provisioningKey), false);
+  for (const value of [
+    { runtime: input.runtime }, { ...input, provisioningKey: 'sb_publishable_public_canary' },
+    { ...input, runtime: { ...input.runtime, APP_AUTH_ADMIN_KEY: 'sb_secret_invitation_canary' } },
+    { ...input, runtime: { ...input.runtime, APP_ACTIVATION_CONFIG_DIGEST: '0'.repeat(64) } },
+    { ...input, runtime: { ...input.runtime, APP_EMAIL_ENABLED: 'true' } },
+    { ...input, runtime: { ...input.runtime, APP_SCHEMA_MODE: 'team-schema-bridge' } },
+    { ...input, runtime: { ...input.runtime, VERCEL_TOKEN: 'private_canary' } },
+  ]) assert.throws(() => prepareTeamProvisioningConfiguration(value), error => {
+    assert.ok(error instanceof TeamProvisioningSetupError);
+    assert.doesNotMatch(error.stack ?? '', /canary/); return true;
+  });
+});
+
+test('Team preparation writes a new private output and never overwrites an original', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'team-setup-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'prepared.json'), input = { runtime: setupInput().runtime, provisioningKey: 'sb_secret_owned_fixture' };
+  saveTeamProvisioningConfiguration(input, path);
+  const bytes = await readFile(path);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(bytes.toString()), prepareTeamProvisioningConfiguration(input));
+  assert.throws(() => saveTeamProvisioningConfiguration({ ...input, provisioningKey: 'sb_secret_other_fixture' }, path), TeamProvisioningSetupError);
+  assert.deepEqual(await readFile(path), bytes);
+  const noninteractive = spawnSync(process.execPath, [new URL('../scripts/team-provisioning-setup.js', import.meta.url).pathname,
+    'prepare', join(directory, 'not-created.json')], { env: {}, encoding: 'utf8' });
+  assert.equal(noninteractive.status, 1);
+  assert.doesNotMatch(noninteractive.stdout + noninteractive.stderr, /sb_secret_|canary| at /);
+  await assert.rejects(stat(join(directory, 'not-created.json')));
+});
 test('Etsy setup binds every explicit field while preserving absent-key legacy digest', () => {
   const legacy = Object.fromEntries([...activationBaseKeys, ...activationAppKeys].sort()
     .flatMap(key => hosted[key as keyof typeof hosted] === undefined ? [] : [[key, hosted[key as keyof typeof hosted]]]));

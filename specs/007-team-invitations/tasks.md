@@ -4,6 +4,21 @@
 
 T001–T016 belong to the superseded email-invitation plan. Their original wording and checkbox history remain at Git revision `97000fac531308f0a4a13e0eee932260dc868650`. New tasks begin at T017.
 
+## Hosted provisioning increment — source/local only
+
+[Approved scope, contracts and proof plan](plan.md#hosted-provisioning-after-migration-five--sourcelocal-increment), clean base `7922a06da1dd694f155893bd573051a50121f35f`. Preserve T017–T029 as historical local evidence.
+
+- [x] T030 Map the current configuration/transport/release boundary, verify official secret-key header guidance and record the bounded plan before source changes.
+- [x] T031 Implement explicit exact-five hosted runtime opt-in, actual-value commitment/protected marker, secret-safe offline preparation and apikey-only secret-key account creation; preserve local and historical no-authority paths.
+- [x] T032 Carry independent provisioning intent through the existing protected-main release and require matching candidate/final proof. Correct only the proven post-five historical current-predecessor prerequisite; keep complete lineage and no-effect refusals.
+- [x] T033 Run affected config, transport, HTTP, release and packaging regressions plus emitted runtime/release smoke; record exact failures/results and secret-safe negative evidence.
+- [x] T034 Exercise existing isolated real 007 account creation for both roles, new login, Owner-session preservation and Member denial, including existing web functional/browser acceptance. Distinguish native Auth from synthetic hosted-gateway transport.
+- [x] T035 Record the shortest safe future owner setup, exact source/check freeze and limitations; hand back SOURCE_FROZEN / READY_FOR_REVIEW without publication, provider actions or starting review.
+- [ ] T036 Separately authorized coordinator review, publication/new checked artifact, protected release and actual hosted Team acceptance. This operational gate is not completed by local tests or this writer's freeze.
+
+Current local evidence and the owner checklist are in the plan's hosted-increment receipt. T030–T035 are source/local completion only; the new independent review and every hosted operational gate remain T036, unchecked.
+
+
 ## Phase 1 — Foundation and interfaces
 
 - [x] T017 Confirm the implementation grant and shared file/fixture ownership in `specs/007-team-invitations/plan.md`. Validate supported admin create, account confirmation, identifier matching, correlation/reconciliation and credential boundaries against the pinned Auth fixture before depending on them. Record outcomes and approved retention/reconciliation constraints. **FR-010–FR-012, FR-014–FR-015; SC-004, SC-006–SC-007.**

@@ -2,6 +2,13 @@
 
 **Feature**: `007-team-invitations` · **Status**: Account-creation scope approved by owner on 2026-11-30. Documentation only. Implementation and acceptance are pending.
 
+## Hosted provisioning increment
+
+The owner authorized source/local preparation of the existing Team account-creation journey for production after migration five. The [hosted provisioning plan](plan.md#hosted-provisioning-after-migration-five--sourcelocal-increment) supersedes only the earlier hosted configuration stop: explicit protected release intent and actual-value runtime attestation are required before privileged account authority is enabled. Historical activation, bridge and off paths remain without that authority; `APP_AUTH_ADMIN_KEY` stays prohibited in the activated runtime. Preserve every Owner/Member, session, duplicate/unknown-outcome and secret boundary below. No new schema, FE behavior or production operation is authorized by this increment.
+
+Current execution status: T030–T035 are implemented and verified locally; see the plan's actual receipt and owner checklist. The earlier approval/status wording is historical. This increment is READY_FOR_REVIEW, not reviewed or deployed; T036 and actual hosted acceptance remain open.
+
+
 ## Scope and historical baseline
 
 An active Owner opens **Team → Create account**, provisions a colleague, and manages current team roles. This replaces email invitations and recipient acceptance for feature 007. The original invitation spec, plan, task IDs T001–T016, and checklist are preserved in Git revision `97000fac531308f0a4a13e0eee932260dc868650`. Existing evidence for those behaviors remains historical.

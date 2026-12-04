@@ -805,7 +805,7 @@ test('007 real Auth account provisioning and current role administration', {
 test('007 Auth result binding and safe rejection never disclose provider bodies', async t => {
   const peer = await syntheticAuthPeer();
   t.after(() => peer.close());
-  const adapter = new AuthAdmin({ ...peer.config, provisioningKey: 'synthetic007-provisioning' });
+  const adapter = new AuthAdmin({ ...peer.config, provisioningKey: 'sb_secret_synthetic007_canary' });
   const input = { email: 'synthetic007@example.test', password: 'Password-007-provider-canary!', userId: randomUUID(), correlation: randomUUID() };
   const confirmed = { id: input.userId, email: input.email, email_confirmed_at: new Date(0).toISOString(),
     is_anonymous: false, app_metadata: { team_provisioning: input.correlation } };
@@ -816,9 +816,16 @@ test('007 Auth result binding and safe rejection never disclose provider bodies'
   }
   peer.state.accountBody = JSON.stringify(confirmed);
   assert.deepEqual(await adapter.createAccount(input, new AbortController().signal), { outcome: 'confirmed', userId: input.userId });
+  assert.equal(peer.state.accountApiKey, 'sb_secret_synthetic007_canary');
+  assert.equal(peer.state.accountAuthorization, undefined, 'Secret API keys are not bearer JWTs');
+  const legacy = new AuthAdmin({ ...peer.config, provisioningKey: 'synthetic007-legacy' });
+  assert.deepEqual(await legacy.createAccount(input, new AbortController().signal), { outcome: 'confirmed', userId: input.userId });
+  assert.equal(peer.state.accountApiKey, 'synthetic007-legacy');
+  assert.equal(peer.state.accountAuthorization, 'Bearer synthetic007-legacy');
   for (const [status, code, expected] of [
     [422, 'email_exists', { outcome: 'rejected', code: 'account_conflict' }],
     [422, 'weak_password', { outcome: 'rejected', code: 'invalid_request' }],
+    [401, 'invalid_api_key', { outcome: 'rejected', code: 'configuration_unavailable' }],
     [403, 'not_admin', { outcome: 'rejected', code: 'configuration_unavailable' }],
     [500, 'unexpected_failure', { outcome: 'unknown' }],
     [422, 'unknown_provider_code', { outcome: 'unknown' }],
@@ -828,5 +835,8 @@ test('007 Auth result binding and safe rejection never disclose provider bodies'
     const result = await adapter.createAccount(input, new AbortController().signal);
     assert.deepEqual(result, expected);
     assert.equal(JSON.stringify(result).includes(input.password), false);
+    assert.equal(peer.state.accountApiKey, 'sb_secret_synthetic007_canary');
+    assert.equal(peer.state.accountAuthorization, undefined);
+    assert.equal(JSON.stringify(result).includes('sb_secret_synthetic007_canary'), false);
   }
 });

@@ -21,9 +21,10 @@ import { historicalHandoffDigest } from '../scripts/historical-release.js';
 import { historicalReleaseEvidence } from '../scripts/historical-release-evidence.js';
 import { heldAppPolicy, heldD2 } from '../scripts/activation-held-contract.mjs';
 import { retainedActivation } from '../scripts/activation-retained.mjs';
-import { bridgeProposal, bridgeHttpAuthority, bridgeWitness } from '../scripts/team-bridge-policy.mjs';
+import { bridgeProposal, bridgeHttpAuthority, bridgeWitness, assertBridgeRuntimeSource } from '../scripts/team-bridge-policy.mjs';
 import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
+import bridgeRuntimeSnapshot from './team-bridge-runtime-fixture.json' with { type: 'json' };
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
   const chunks: Buffer[] = [];
   for (const entry of entries) {
@@ -238,14 +239,37 @@ function assertFixturePath(path: string, records: Record<string, unknown>): void
   if (!Object.hasOwn(records, path)) throw new Error('Unexpected synthetic GitHub request; no network fallback.');
 }
 
-export async function routineIngressFixture(configDigest = 'c'.repeat(64), strict: boolean | 'bridge' = false) {
-  const sourceRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+export async function routineIngressFixture(configDigest = 'c'.repeat(64), strict: boolean | 'bridge' | 'team' = false) {
+  const currentSource = fileURLToPath(new URL('../../../../', import.meta.url));
+  let sourceRoot = currentSource;
   const migration = await readFile(new URL('../../migrations/1792972800000-foundation.mjs', import.meta.url), 'utf8');
   const base = await artifactFixture('release', migration), bundle = join(base.root, 'bundle'), transfer = join(base.root, 'transfer');
   await mkdir(bundle); await mkdir(transfer, { mode: 0o700 });
+  if (strict === 'bridge') {
+    // Preserve the one-time public runtime identity instead of repinning it to new privileged source.
+    // Operator/controller transport remains synthetic, as in the other release fixtures.
+    const retained = JSON.parse(gunzipSync(Buffer.from(bridgeRuntimeSnapshot.data, 'base64'),
+      { maxOutputLength: 1048576 }).toString('utf8')) as Array<{ path: string; mode: number; content: string }>;
+    const singles = new Set(['package.json', 'package-lock.json', 'apps/api/package.json', 'apps/api/tsconfig.json', 'apps/api/vercel.json']);
+    const runtime = (path: string) => path.startsWith('apps/api/src/') || path.startsWith('apps/api/config/') || singles.has(path);
+    if (retained.some(file => !runtime(file.path) || file.path.split('/').some(part => !part || part === '.' || part === '..')
+      || ![0o644, 0o755].includes(file.mode))) throw new Error('Invalid retained public bridge fixture path.');
+    assertBridgeRuntimeSource(retained.map(file => ({ path: file.path, sha256: sha256(file.content) })));
+    sourceRoot = join(base.root, 'historical-source');
+    for (const file of sourceFiles(currentSource).filter(file => !runtime(file.path))) {
+      const destination = join(sourceRoot, file.path);
+      await mkdir(dirname(destination), { recursive: true }); await cp(join(currentSource, file.path), destination);
+    }
+    for (const file of retained) {
+      const destination = join(sourceRoot, file.path);
+      await mkdir(dirname(destination), { recursive: true }); await writeFile(destination, file.content, { mode: file.mode });
+    }
+    await mkdir(join(sourceRoot, '.github'), { recursive: true });
+    await cp(join(currentSource, '.github/workflows'), join(sourceRoot, '.github/workflows'), { recursive: true });
+  }
   const build = structuredClone(base.artifact.manifest.build);
   if (strict) {
-    for (const entry of strict === 'bridge' ? migrationManifest : etsyReleaseManifest) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
+    for (const entry of strict === 'bridge' || strict === 'team' ? migrationManifest : etsyReleaseManifest) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
       join(base.operator, `apps/api/migrations/${entry.name}.mjs`));
     await cp(new URL('../scripts/etsy-release.js', import.meta.url), join(base.operator, 'apps/api/build/scripts/etsy-release.js'));
     const cliRoot = join(base.root, 'tools/vercel');
@@ -257,7 +281,7 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   const files = sourceFiles(sourceRoot);
   const artifact = await assembleArtifact({ raw: base.raw, operator: base.operator, destination: join(bundle, 'artifact'),
     config: base.config, source: { ...base.artifact.manifest.source, repository: 'https://github.com/khuonghuyhieu/esty-admin',
-      files, digest: sha256(canonical(files)) }, migrations: strict === 'bridge' ? [...migrationManifest] : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations, build });
+      files, digest: sha256(canonical(files)) }, migrations: strict === 'bridge' || strict === 'team' ? [...migrationManifest] : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations, build });
   await cp(join(artifact.root, 'operator'), join(bundle, 'runner'), { recursive: true });
   const runner = inventory(join(bundle, 'runner'));
   await writeFile(join(bundle, 'receipt.json'), JSON.stringify({ version: 1, revision: artifact.manifest.source.revision,
@@ -281,10 +305,13 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   return { ...metadata, artifact, sourceRoot, bundle, transfer, selection, approval, archive, root: base.root, dispose: base.dispose };
 }
 
-export async function dispatchMainFixture() {
-  const f = await routineIngressFixture(runtimeConfigDigest(routineRuntime));
+export async function dispatchMainFixture(provisioning = false) {
+  const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture' } : routineRuntime;
+  const f = await routineIngressFixture(runtimeConfigDigest(runtime), provisioning ? 'team' : false);
   Object.assign(f.env, { BE_ROUTINE_SELECTION: 'dispatch-main', BE_ROUTINE_MAIN_ENABLED: 'true', GITHUB_JOB: 'production',
     GITHUB_WORKFLOW_REF: 'khuonghuyhieu/esty-admin/.github/workflows/be-deploy.yml@refs/heads/main' });
+  if (provisioning) Object.assign(f.env, { BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', BE_RELEASE_TARGET: retainedActivation.target });
   delete f.env.BE_RELEASE_CONTROLLER_SHA; delete f.env.BE_RELEASE_APPROVAL_SHA256;
   const event = { inputs: {} };
   await writeFile(f.env.GITHUB_EVENT_PATH!, JSON.stringify(event), { mode: 0o600 });

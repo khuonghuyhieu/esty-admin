@@ -13,7 +13,8 @@ export async function syntheticAuthPeer() {
   const users = new Map<string, string>();
   const state = { jwksStatus: 200, userStatus: 200, inviteStatus: 200, otpStatus: 200,
     inviteCode: '', loseInviteAcknowledgement: false, inviteCalls: 0, otpCalls: 0,
-    accountStatus: 200, accountBody: '{}' };
+    accountStatus: 200, accountBody: '{}', accountApiKey: undefined as string | undefined,
+    accountAuthorization: undefined as string | undefined };
   let origin = '';
   const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
@@ -44,6 +45,8 @@ export async function syntheticAuthPeer() {
       return;
     }
     if (path === '/admin/users') {
+      state.accountApiKey = request.headers.apikey as string | undefined;
+      state.accountAuthorization = request.headers.authorization;
       request.resume();
       request.once('end', () => { response.statusCode = state.accountStatus; response.end(state.accountBody); });
       return;

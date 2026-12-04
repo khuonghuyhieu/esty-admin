@@ -62,6 +62,10 @@ export function configureApplication(app: INestApplication, config: ApiConfig): 
       if (request.url === '/health/live' || request.url === '/health/ready') {
         if (config.activationConfigDigest) response.setHeader('X-Activation-Config-Digest', config.activationConfigDigest);
         if (config.schemaMode === 'team-schema-bridge') response.setHeader('X-App-Schema-Mode', config.schemaMode);
+        if (config.accountProvisioning) {
+          response.setHeader('X-App-Account-Provisioning', config.accountProvisioning);
+          response.setHeader('Cache-Control', 'private, no-store');
+        }
       }
       next();
     });

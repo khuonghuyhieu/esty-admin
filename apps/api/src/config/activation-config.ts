@@ -9,6 +9,8 @@ export const etsyRuntimeKeys = Object.freeze(['ETSY_ENABLED', 'ETSY_CLIENT_ID', 
   'ETSY_CALLBACK_URL', 'ETSY_RETURN_ORIGIN', 'ETSY_INVITATION_ORIGIN', 'ETSY_INVITATION_TTL_SECONDS',
   'ETSY_RETENTION_SECONDS', 'ETSY_TOKEN_ACTIVE_KEY_ID', 'ETSY_TOKEN_KEYRING']);
 export const activationRuntimeKeys = Object.freeze([...activationBaseKeys, ...activationAppKeys, ...etsyRuntimeKeys].sort());
+export const accountProvisioningRuntimeKeys = Object.freeze(['APP_ACCOUNT_PROVISIONING_MODE', 'APP_ACCOUNT_PROVISIONING_KEY']);
+const provisioningKeys = Object.freeze([...activationRuntimeKeys, ...accountProvisioningRuntimeKeys].sort());
 
 // The expected digest and provider-injected process metadata are deliberately excluded.
 // This is the same canonical string-map encoding used by the approved private phase packet.
@@ -16,7 +18,7 @@ export function runtimeConfigDigest(env: NodeJS.ProcessEnv): string {
   const hash = createHash('sha256');
   hash.update('{');
   let first = true;
-  for (const key of activationRuntimeKeys) {
+  for (const key of env.APP_ACCOUNT_PROVISIONING_MODE === 'hosted-v1' ? provisioningKeys : activationRuntimeKeys) {
     const value = env[key];
     if (value === undefined) continue;
     if (!first) hash.update(',');

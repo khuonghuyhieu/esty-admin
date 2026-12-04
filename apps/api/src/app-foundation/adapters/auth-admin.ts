@@ -29,7 +29,7 @@ export class AuthAdmin {
     if (!key) throw new AppError('configuration_unavailable');
     try {
       const response = await authRequest(`${this.config.authUrl}/admin/users`, {
-        apikey: key, Authorization: `Bearer ${key}`,
+        apikey: key, ...(key.startsWith('sb_secret_') ? {} : { Authorization: `Bearer ${key}` }),
       }, signal, { id: input.userId, email: input.email, password: input.password, email_confirm: true,
         app_metadata: { team_provisioning: input.correlation } });
       const user = jsonObject(response.data);

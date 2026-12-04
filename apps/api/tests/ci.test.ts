@@ -1589,6 +1589,39 @@ test('dispatch-main resolves only one exact successful push artifact without man
   }
 });
 
+test('Team provisioning release intent requires exact-five protected-main approval and survives authenticated relay', async t => {
+  const f = await dispatchMainFixture(true); t.after(f.dispose);
+  const request = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
+  const bytes = canonical(request) + '\n';
+  await writeFile(join(f.transfer, 'request.json'), bytes, { mode: 0o600 });
+  f.env.BE_RELEASE_REQUEST_SHA256 = sha256(bytes);
+  const authenticated = await authenticateRoutineDelivery({ bundle: f.bundle, transfer: f.transfer, env: f.env, read: f.read });
+  assert.equal(authenticated.request.accountProvisioning, 'hosted-v1');
+  assert.equal(authenticated.request.schema.targetDigest, bridgePackagedDigest);
+  assert.equal(authenticated.request.migration, null);
+  assert.equal(authenticated.request.configDigest, f.context.configDigest);
+  assert.doesNotMatch(bytes, /sb_secret_|owned_release_fixture/);
+  for (const patch of [{ BE_ACCOUNT_PROVISIONING_MODE: undefined }, { BE_ACCOUNT_PROVISIONING_MODE: '' },
+    { BE_ACCOUNT_PROVISIONING_MODE: 'false' }, { BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v2' },
+    { BE_DELIVERY_SCHEMA_SHA256: bridgeBeforeDigest }, { BE_DELIVERY_CONFIG_SHA256: '0'.repeat(64) },
+    { BE_RELEASE_TARGET: 'supabase:abcdefghijklmnopqrst' }, { BE_ROUTINE_MAIN_ENABLED: 'false' },
+    { GITHUB_JOB: 'routine_candidate' }, { BE_ROUTINE_SELECTION: 'explicit' }]) {
+    await assert.rejects(authenticateRoutineDelivery({ bundle: f.bundle, transfer: f.transfer, env: { ...f.env, ...patch }, read: f.read }));
+  }
+  const legacy = await dispatchMainFixture(); t.after(legacy.dispose);
+  assert.equal((await approvedRoutineRequest(legacy.artifact, legacy.selection, legacy.approval, legacy.context, undefined)).accountProvisioning, undefined);
+  assert.throws(() => routineContext({ ...legacy.env, BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }, legacy.event));
+  const bridge = await bridgeInstallFixture(); t.after(bridge.dispose);
+  assert.throws(() => routineContext({ ...bridge.env, BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }, bridge.event));
+  for (const changed of [{ ...request, accountProvisioning: 'hosted-v2' },
+    { ...bridge.request, accountProvisioning: 'hosted-v1' },
+    { ...request, mode: 'versioned-migration' }]) {
+    assert.throws(() => validateReleaseRequest(changed, { version: 1, requestDigest: sha256(canonical(changed)) }));
+  }
+  assert.throws(() => assertBridgeRuntimeSource(f.artifact.manifest.source.files),
+    'New privileged runtime source cannot enter the fixed historical bridge route');
+});
+
 test('dispatch-main protected admission refuses stale handoff and lacks any manual fallback', async t => {
   const f = await dispatchMainFixture(); t.after(f.dispose);
   const request = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
@@ -1781,6 +1814,67 @@ test('L2 ordinary delivery requires independent full configuration approval befo
     await assert.rejects(Reflect.apply(deliver, undefined, [{ ...stub.input, schema }]));
     assert.equal(requests, 0); assert.deepEqual(stub.counts(), { creates: 0, promotions: 0 });
   }
+});
+
+test('Team provisioning candidate and final proof require approved mode plus actual runtime commitment', async t => {
+  const f = await dispatchMainFixture(true); t.after(f.dispose);
+  const approved = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
+  const invalidCache: Record<string, string | null> = {
+    absent: null, 'missing-private': 'no-store', 'missing-no-store': 'private',
+    substring: 'x-private, x-no-store', quoted: 'extension="private, no-store"',
+    parameterized: 'private, no-store=1', public: 'public, private, no-store',
+    duplicate: 'private, no-store, no-store', empty: 'private,, no-store',
+  };
+  const cacheFaults = ['candidate', 'final'].flatMap(stage => Object.keys(invalidCache).map(kind => `${stage}-cache-${kind}`));
+  for (const fault of ['', 'cache-format', 'candidate-mode-missing', 'candidate-mode-wrong', 'candidate-value-mismatch',
+    'off-unexpected-mode', 'final-mode-missing', 'unauthorized-leak', 'preflight-leak', 'nonhealth-leak',
+    ...cacheFaults, 'candidate-ready-cache-absent', 'final-ready-cache-parameterized']) await t.test(fault || 'accepted', async () => {
+    const request = structuredClone(approved);
+    if (fault === 'off-unexpected-mode') delete request.accountProvisioning;
+    const h = routineProviderFixture(f.artifact), schema = { ...h.schema, configDigest: request.configDigest,
+      request, requestDigest: sha256(canonical(request)) };
+    const transport: typeof fetch = async (raw, init) => {
+      const response = await h.transport(raw, init), url = new URL(String(raw));
+      if (url.hostname !== 'api.lovora.us' && !url.hostname.endsWith('.vercel.app')) return response;
+      const health = ['/health/live', '/health/ready'].includes(url.pathname);
+      const authorized = init?.method !== 'OPTIONS' && health && response.status !== 401 && response.status !== 403
+        && new Headers(init?.headers).get('authorization') === `Bearer ${h.credentials.bearer}`;
+      const final = url.hostname === 'api.lovora.us' && h.counts().promotions > 0;
+      if (response.headers.has('x-activation-config-digest')) response.headers.set('x-activation-config-digest',
+        fault === 'candidate-value-mismatch' && !final ? '0'.repeat(64) : request.configDigest);
+      if (authorized && !(fault === 'candidate-mode-missing' && !final) && !(fault === 'final-mode-missing' && final)) {
+        response.headers.set('x-app-account-provisioning', fault === 'candidate-mode-wrong' && !final ? 'hosted-v2' : 'hosted-v1');
+      }
+      if (authorized) {
+        response.headers.set('cache-control', fault === 'cache-format'
+          ? ' No-Store , PRIVATE, no-cache, max-age=0, must-revalidate ' : 'private, no-store');
+        const cacheFault = /^(candidate|final)(-ready)?-cache-(.+)$/.exec(fault);
+        if (cacheFault && (cacheFault[1] === 'final') === final
+          && (!cacheFault[2] || url.pathname === '/health/ready')) {
+          const value = invalidCache[cacheFault[3]!]!;
+          if (value === null) response.headers.delete('cache-control');
+          else response.headers.set('cache-control', value);
+        }
+      }
+      if ((fault === 'unauthorized-leak' && response.status === 401)
+        || (fault === 'preflight-leak' && init?.method === 'OPTIONS')
+        || (fault === 'nonhealth-leak' && !health)) response.headers.set('x-app-account-provisioning', 'hosted-v1');
+      return response;
+    };
+    const signal = AbortSignal.timeout(30000);
+    const provider = createProvider(f.artifact, h.run, schema, h.credentials, signal, transport);
+    const input = { artifact: f.artifact, run: h.run, schema, provider, cli: h.cli, signal, receipt: h.receipt };
+    if (!fault || fault === 'cache-format') {
+      assert.equal(await deliver(input), 'dpl_candidate');
+      assert.deepEqual(h.counts(), { creates: 1, promotions: 1 });
+      assert.equal((h.reservation()!.payload.releaseRequest as typeof request).accountProvisioning, 'hosted-v1');
+      assert.equal(h.receipts.find(row => row.phase === 'accepted')?.configDigest, request.configDigest);
+    } else {
+      await assert.rejects(deliver(input));
+      assert.deepEqual(h.counts(), { creates: 1, promotions: fault.startsWith('final-') ? 1 : 0 });
+      assert.equal(h.receipts.some(row => row.phase === 'accepted'), false);
+    }
+  });
 });
 
 test('L2 actual ordinary provider enforces runtime digest on candidate and final while preserving durable fences', async t => {
