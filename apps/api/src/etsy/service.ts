@@ -8,7 +8,7 @@ import { permits } from '../app-foundation/application/policy.js';
 import { pageLimit, record, uuid } from '../app-foundation/application/validation.js';
 import { EtsyCredentials, EtsyFailure } from './credentials.js';
 import type { Envelope } from './credentials.js';
-import { etsyId, EtsyProvider, ETSY_READ_SCOPE } from './provider.js';
+import { etsyId, EtsyProvider, ETSY_READ_SCOPE, isEtsySampleResource } from './provider.js';
 import type { EtsyMetadata, EtsyReadCheck, EtsyTokens } from './provider.js';
 
 interface Connection {
@@ -558,7 +558,7 @@ export class EtsyService {
     const input = record(body, ['expectedRevision', 'resource', 'limit']);
     const expected = this.expected(input.expectedRevision);
     const { resource, limit } = input;
-    if ((resource !== 'listings' && resource !== 'orders') || typeof limit !== 'number'
+    if (!isEtsySampleResource(resource) || typeof limit !== 'number'
       || !Number.isInteger(limit) || limit < 1 || limit > 5) throw new EtsyFailure('invalid_request');
     const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
     try {

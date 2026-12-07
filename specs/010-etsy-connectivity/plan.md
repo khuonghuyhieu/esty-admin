@@ -1,5 +1,19 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## Grouped basic read checks
+
+The existing Owner test page shows individual results for the following operations. It selects Listings initially and defaults to one record. A successful empty list is displayed separately from a failure.
+
+| Scope group | Etsy operations |
+| --- | --- |
+| `shops_r` | Shop info (existing `getMe` and `getShop` sync), `getShopShippingProfiles`, `getShopReadinessStateDefinitions` |
+| `listings_r` | `getListingsByShop` |
+| `transactions_r` | `getShopReceipts`, `getShopReceiptTransactionsByShop` |
+
+The backend uses fixed paths for the active shop and the current saved three-scope grant. Use Etsy's limit when supported and clip shipping profile results locally. Preserve strict output validation, bounded responses, and data exclusions. The group labels indicate the coverage of these checks, not a grant-wide result for the Etsy catalog.
+
+Local verification: API build, both codegen checks, web TypeScript and affected ESLint passed. Etsy web functional 24/24 and focused provider 2/2 passed. The isolated production build passed on retry with the existing Next.js security advisory. Playwright passed 6/6 across 1440, 360 and 390 px with real local Auth/Nest/PostgreSQL and synthetic Etsy. The browser journey exercised the five list requests, shipping clipping, empty processing results, and exclusion of buyer/asset fields from transactions. Existing shop sync and Member denial also passed. Staged verification matched all 126 inputs. No live Etsy or production verification was performed.
+
 ## Owner endpoint test page
 
 - Use the unlisted, noindex `/test-endpoint-etsy` route with the existing application session. Start with Listings and limit 1. The Owner can select Shop info, Listings or Orders and send manually. Resolve the workspace's active shop when sending, without a shop ID or credentials in the form.

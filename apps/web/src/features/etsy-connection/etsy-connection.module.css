@@ -62,3 +62,10 @@
 .endpointForm .field { margin: 0; }
 .endpointForm .field input { width: 5.5rem; }
 .endpointResponse { margin-top: 12px; padding: 12px; background: var(--wash); border: 1px solid var(--line); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.endpointGroups { flex: 1 0 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 12px; }
+.endpointGroups fieldset { min-width: 0; margin: 0; padding: 0 10px 8px; border: 1px solid var(--line); border-radius: 4px; }
+.endpointGroups legend { padding-inline: 5px; }
+.endpointOption { display: flex; flex-wrap: wrap; min-height: 44px; align-items: center; gap: 6px; padding-block: 4px; }
+.endpointOption small { margin-inline-start: auto; color: var(--muted); }
+.endpointOption label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
