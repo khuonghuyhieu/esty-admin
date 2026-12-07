@@ -78,6 +78,13 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
       provider.getShop++;
       return json({ user_id: 7, shop_id: 8, shop_name: 'SyntheticShop', currency_code: 'USD' });
     }
+    if (url.pathname === '/v3/application/shops/8/listings' || url.pathname === '/v3/application/shops/8/receipts') {
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.search, '?limit=1');
+      return json({ count: 1, results: url.pathname.endsWith('/listings')
+        ? [{ listing_id: 19, title: 'Synthetic listing', state: 'active', quantity: 2 }]
+        : [{ receipt_id: 20, status: 'paid', is_paid: true, is_shipped: false, buyer_email: 'private@example.invalid' }] });
+    }
     throw new Error('Unapproved synthetic Etsy endpoint.');
   };
   async function membership(allowed: boolean) {

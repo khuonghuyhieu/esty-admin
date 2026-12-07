@@ -168,6 +168,37 @@ export class EtsyProvider {
     }
   }
 
+  async readSample(tokens: EtsyTokens, shopId: string, resource: 'listings' | 'orders', limit: number, signal: AbortSignal) {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    if (!Number.isInteger(limit) || limit < 1 || limit > 5) throw new EtsyFailure('invalid_request');
+    const operation = resource === 'listings' ? 'listings' : 'receipts';
+    const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/${operation}?limit=${limit}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
+    const count = result.count;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || !Array.isArray(result.results)
+      || result.results.length > limit || result.results.length > count || (count > 0 && result.results.length === 0)) {
+      throw new EtsyFailure('upstream_unavailable');
+    }
+    const text = (value: unknown, max: number) => typeof value === 'string' && value.length <= max ? value : null;
+    const flag = (value: unknown) => typeof value === 'boolean' ? value : null;
+    const quantity = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    try {
+      const results = result.results.map((row: unknown) => {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error();
+        const fields = row as Record<string, unknown>;
+        if (resource === 'listings') {
+          return { listing_id: etsyId(fields.listing_id), title: text(fields.title, 512),
+            state: text(fields.state, 64), quantity: quantity(fields.quantity) };
+        }
+        return { receipt_id: etsyId(fields.receipt_id), status: text(fields.status, 64),
+          is_paid: flag(fields.is_paid), is_shipped: flag(fields.is_shipped) };
+      });
+      return { count, results };
+    } catch {
+      throw new EtsyFailure('upstream_unavailable');
+    }
+  }
+
   private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false,
     observedStatus?: (status: number) => void): Promise<Record<string, unknown>> {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);

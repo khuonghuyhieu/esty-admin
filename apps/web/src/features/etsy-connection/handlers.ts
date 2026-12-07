@@ -5,9 +5,9 @@ import { requireCsrf, requireGeneration, requireSameOrigin } from "../app-sessio
 import { SessionFailure } from "../app-session/errors.ts";
 import { isAppError } from "../app-session/model.ts";
 import { boundedJson, objectBody, upstreamJson, type Fetcher } from "../app-session/transport.ts";
-import { isEtsyOutput, isLookup, isRevision, isShopId, isUuid, type EtsyOperation } from "./model.ts";
+import { isEtsyOutput, isLookup, isRevision, isSample, isSampleLimit, isSampleResource, isShopId, isUuid, type EtsyOperation } from "./model.ts";
 
-const suffixes: Record<EtsyOperation, string> = { status: "", history: "/invitations", lookup: "/shops/lookup", create: "/invitations", cancel: "/invitations", disconnect: "/disconnect", sync: "/read" };
+const suffixes: Record<EtsyOperation, string> = { status: "", history: "/invitations", lookup: "/shops/lookup", create: "/invitations", cancel: "/invitations", disconnect: "/disconnect", sync: "/read", sample: "/read-sample" };
 const readOperations: Partial<Record<EtsyOperation, true>> = { status: true, history: true, lookup: true };
 const invalid = (): never => { throw new SessionFailure(400, "invalid_request"); };
 
@@ -61,10 +61,13 @@ export async function handleEtsyRequest(operation: EtsyOperation, request: Reque
       if (request.body !== null || request.headers.has("transfer-encoding") || ![null, "0"].includes(request.headers.get("content-length"))) return invalid();
     } else {
       requireCsrf(request, config, context);
-      const fields = operation === "create" ? ["expectedShopId", "expectedRevision", "idempotencyKey"] : operation === "sync" ? ["expectedRevision"] : ["expectedRevision", "idempotencyKey"];
+      const fields = operation === "create" ? ["expectedShopId", "expectedRevision", "idempotencyKey"]
+        : operation === "sync" ? ["expectedRevision"]
+        : operation === "sample" ? ["expectedRevision", "resource", "limit"] : ["expectedRevision", "idempotencyKey"];
       const input = objectBody(await boundedJson(request, 16 * 1024, signal, true), [...fields, "generation"], [...fields, "generation"]);
       requireGeneration(context, input.generation);
-      if (!isRevision(input.expectedRevision) || (operation !== "sync" && !isUuid(input.idempotencyKey))
+      if (!isRevision(input.expectedRevision) || (operation !== "sync" && operation !== "sample" && !isUuid(input.idempotencyKey))
+        || (operation === "sample" && (!isSampleResource(input.resource) || !isSampleLimit(input.limit)))
         || (operation === "create" && !isShopId(input.expectedShopId))) return invalid();
       body = Object.fromEntries(fields.map(key => [key, input[key]]));
     }
@@ -75,6 +78,8 @@ export async function handleEtsyRequest(operation: EtsyOperation, request: Reque
     if (result.status === 200 && isEtsyOutput(operation, result.body, config.origin)) {
       const params = new URLSearchParams(query);
       if (operation === "lookup" && (!isLookup(result.body) || result.body.query !== params.get("shopName") || result.body.page.offset !== Number(params.get("offset")))) throw new SessionFailure(503, "upstream_unavailable");
+      if (operation === "sample" && (!isSample(result.body) || result.body.resource !== body?.resource
+        || !isSampleLimit(body?.limit) || result.body.results.length > body.limit)) throw new SessionFailure(503, "upstream_unavailable");
       return Response.json(result.body, { headers });
     }
     if (isAppError(result.body, result.status)) throw new SessionFailure(result.status, result.body.code, result.body.requestId, result.body.retryAfterSeconds);

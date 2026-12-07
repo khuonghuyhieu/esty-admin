@@ -74,6 +74,34 @@ test("canonical rate limiting survives Etsy BFF while mismatched errors and secr
   }
 });
 
+test("Etsy sample accepts only a bounded group and exposes only the safe response", async () => {
+  const input = { expectedRevision: 4, resource: "orders", limit: 1 };
+  const path = "/read-sample";
+  for (const invalid of [{ resource: "https://example.invalid" }, { limit: 6 }, { shopId }]) {
+    assert.equal((await handleEtsyRequest("sample", request(path, { ...input, ...invalid }), undefined, environment, noUpstream)).status, 400);
+  }
+  assert.equal((await handleEtsyRequest("sample", request(path, input, { "x-csrf-token": "invalid" }), undefined, environment, noUpstream)).status, 403);
+  const row = { receipt_id: shopId, status: "paid", is_paid: true, is_shipped: false };
+  const sample = { resource: "orders", shopId, revision: 4, count: 1, results: [row] };
+  const response = await handleEtsyRequest("sample", request(path, input), undefined, environment, async (url, init) => {
+    assert.equal(url, `${config.apiOrigin}/v1/app/integrations/etsy/read-sample`);
+    assert.deepEqual(JSON.parse(init!.body as string), input);
+    return Response.json(sample);
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control")!, /no-store/);
+  assert.deepEqual(await response.json(), sample);
+  for (const unsafe of [
+    { ...sample, resource: "listings", count: 0, results: [] },
+    { ...sample, results: [{ ...row, buyer_email: "must-not-forward" }] },
+    { ...sample, count: 2, results: [row, row] },
+  ]) {
+    const denied = await handleEtsyRequest("sample", request(path, input), undefined, environment, async () => Response.json(unsafe));
+    assert.equal(denied.status, 503);
+    assert.equal((await denied.text()).includes("must-not-forward"), false);
+  }
+});
+
 test("Etsy request cancellation reaches upstream and cannot return a late success", async () => {
   const controller = new AbortController();
   const incoming = request();

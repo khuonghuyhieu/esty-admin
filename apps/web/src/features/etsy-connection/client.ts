@@ -35,6 +35,7 @@ export async function requestEtsy<K extends EtsyOperation>(operation: K, input: 
     if (!isUuid(invitationId)) throw new SessionFailure(400, "invalid_request");
     path += `/invitations/${invitationId}/cancel`; body = mutation;
   } else if (operation === "disconnect" || operation === "sync") { path += operation === "disconnect" ? "/disconnect" : "/read"; body = input as EtsyOperations["disconnect" | "sync"]["input"]; }
+  else if (operation === "sample") { path += "/read-sample"; body = input as EtsyOperations["sample"]["input"]; }
   try {
     const perform = async () => {
       bounded.throwIfAborted();

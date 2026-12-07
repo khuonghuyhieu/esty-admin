@@ -67,6 +67,14 @@ export class EtsyController {
     return this.service.read(identity, body, signal);
   }
 
+  @Post('read-sample')
+  @HttpCode(200)
+  readSample(@Req() request: AppRequest, @Body() body: unknown) {
+    const { identity, signal } = requestContext(request);
+    if (request.url !== '/v1/app/integrations/etsy/read-sample') throw new AppError('invalid_request');
+    return this.service.readSample(identity, body, signal);
+  }
+
   @Post('verify-read-access')
   @HttpCode(200)
   verifyReadAccess(@Req() request: AppRequest, @Body() body: unknown, @Query() query: Record<string, unknown>) {

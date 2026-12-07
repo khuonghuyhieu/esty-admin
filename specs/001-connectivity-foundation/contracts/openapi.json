@@ -167,6 +167,18 @@
         }
       }
     },
+    "/v1/app/integrations/etsy/read-sample": {
+      "post": {
+        "operationId": "readEtsySample",
+        "description": "Read one selected Etsy resource for the active shop as the current Owner. Credentials and buyer details stay server-side.",
+        "security": [{"PreviewAccess": [],"AppAccessToken": []}],
+        "requestBody": {"required": true,"content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsySampleRequest"}}}},
+        "responses": {
+          "200": {"description": "Bounded listing or order sample","content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsySampleResponse"}}}},
+          "default": {"description": "Safe application error","content": {"application/json": {"schema": {"$ref": "#/components/schemas/AppError"}}}}
+        }
+      }
+    },
     "/v1/app/integrations/etsy/verify-read-access": {
       "post": {
         "operationId": "verifyEtsyReadAccess",
@@ -1183,6 +1195,12 @@
           "observedAt": {"type": "string", "format": "date-time"}
         }
       },
+      "EtsySampleRequest": {"type": "object", "additionalProperties": false, "required": ["resource", "expectedRevision", "limit"], "properties": {"resource": {"type": "string", "enum": ["listings", "orders"]}, "expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646}, "limit": {"type": "integer", "minimum": 1, "maximum": 5}}},
+      "EtsySampleListing": {"type": "object", "additionalProperties": false, "required": ["listing_id", "title", "state", "quantity"], "properties": {"listing_id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "title": {"type": "string", "nullable": true, "maxLength": 512}, "state": {"type": "string", "nullable": true, "maxLength": 64}, "quantity": {"type": "integer", "nullable": true, "minimum": 0}}},
+      "EtsySampleOrder": {"type": "object", "additionalProperties": false, "required": ["receipt_id", "status", "is_paid", "is_shipped"], "properties": {"receipt_id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "status": {"type": "string", "nullable": true, "maxLength": 64}, "is_paid": {"type": "boolean", "nullable": true}, "is_shipped": {"type": "boolean", "nullable": true}}},
+      "EtsySampleListings": {"type": "object", "additionalProperties": false, "required": ["resource", "shopId", "revision", "count", "results"], "properties": {"resource": {"type": "string", "enum": ["listings"]}, "shopId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "revision": {"type": "integer", "minimum": 1}, "count": {"type": "integer", "minimum": 0}, "results": {"type": "array", "maxItems": 5, "items": {"$ref": "#/components/schemas/EtsySampleListing"}}}},
+      "EtsySampleOrders": {"type": "object", "additionalProperties": false, "required": ["resource", "shopId", "revision", "count", "results"], "properties": {"resource": {"type": "string", "enum": ["orders"]}, "shopId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "revision": {"type": "integer", "minimum": 1}, "count": {"type": "integer", "minimum": 0}, "results": {"type": "array", "maxItems": 5, "items": {"$ref": "#/components/schemas/EtsySampleOrder"}}}},
+      "EtsySampleResponse": {"oneOf": [{"$ref": "#/components/schemas/EtsySampleListings"}, {"$ref": "#/components/schemas/EtsySampleOrders"}]},
       "EtsyReadVerification": {
         "type": "object", "additionalProperties": false,
         "required": ["connectionId", "shopId", "revision", "observedAt", "listings", "receipts"],

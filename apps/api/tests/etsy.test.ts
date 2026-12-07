@@ -496,6 +496,29 @@ test('read verification distinguishes empty access, denial, throttling and uncon
   }
 });
 
+test('Etsy samples use fixed read paths and project lossless IDs without buyer data', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic-refresh', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const calls: string[] = [];
+  const provider = new EtsyProvider(config, async (url, init) => {
+    assert.equal(init.method, 'GET');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer 7.synthetic');
+    calls.push(url);
+    return new Response(url.endsWith('/listings?limit=1')
+      ? '{"count":1,"results":[{"listing_id":9007199254740993,"title":"Paper","state":"active","quantity":2}]}'
+      : '{"count":1,"results":[{"receipt_id":9007199254740993,"status":"paid","is_paid":true,"is_shipped":false,"buyer_email":"private@example.invalid","formatted_address":"Private"}]}');
+  });
+  assert.deepEqual(await provider.readSample(tokens, '8', 'listings', 1, signal()), {
+    count: 1, results: [{ listing_id: '9007199254740993', title: 'Paper', state: 'active', quantity: 2 }],
+  });
+  assert.deepEqual(await provider.readSample(tokens, '8', 'orders', 2, signal()), {
+    count: 1, results: [{ receipt_id: '9007199254740993', status: 'paid', is_paid: true, is_shipped: false }],
+  });
+  await assert.rejects(provider.readSample(tokens, '8', 'orders', 6, signal()), { code: 'invalid_request' });
+  await assert.rejects(provider.readSample({ ...tokens, scope: 'shops_r' }, '8', 'orders', 1, signal()), { code: 'reconnect_required' });
+  assert.deepEqual(calls, ['https://api.etsy.com/v3/application/shops/8/listings?limit=1', 'https://api.etsy.com/v3/application/shops/8/receipts?limit=2']);
+});
+
 test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback and lifecycle boundaries',
   { skip: !process.env.ETSY_TEST_FIXTURE_DIRECTORY, timeout: 120000 }, async t => {
   const fixture = await etsyFixture(t, config);
@@ -1185,6 +1208,35 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
     }
     await admin.query('UPDATE app_private.etsy_credentials SET envelope=$1,expires_at=$2', [saved.envelope, saved.expires_at]);
     assert.equal((await api('/read', 'owner', { expectedRevision: (await current()).revision })).status, 200);
+    await disconnect();
+  });
+
+  await t.test('sample endpoint uses current Owner, bound shop and exact limit', async () => {
+    await connect();
+    const revision = (await current()).revision;
+    assert.ok(typeof revision === 'number' && revision > 0);
+    const input = { expectedRevision: revision, resource: 'orders', limit: 1 };
+    const before = calls.length;
+    await admin.query("UPDATE app_private.memberships SET role_code='member',revision=revision+1 WHERE user_id=$1", [fixture.member]);
+    assert.equal((await api('/read-sample', 'member', input)).status, 403);
+    await admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE user_id=$1", [fixture.member]);
+    assert.equal((await api('/read-sample', 'owner', { ...input, shopId: '9' })).status, 400);
+    assert.equal((await api('/read-sample', 'owner', { ...input, limit: 6 })).status, 400);
+    assert.equal((await api('/read-sample', 'owner', { ...input, expectedRevision: revision - 1 })).status, 409);
+    assert.equal(calls.length, before);
+    state.handler = (request, response) => {
+      if (request.url !== '/v3/application/shops/8/receipts?limit=1') return false;
+      response.end('{"count":1,"results":[{"receipt_id":42,"status":"paid","is_paid":true,"is_shipped":false,"buyer_email":"buyer@example.invalid"}]}');
+      return true;
+    };
+    try {
+      const result = await api('/read-sample', 'owner', input);
+      assert.equal(result.status, 200);
+      assert.match(result.headers.get('cache-control') ?? '', /no-store/);
+      assert.deepEqual(result.body, { resource: 'orders', shopId: '8', revision, count: 1,
+        results: [{ receipt_id: '42', status: 'paid', is_paid: true, is_shipped: false }] });
+      assert.deepEqual(calls.slice(before), ['/v3/application/shops/8/receipts?limit=1']);
+    } finally { state.handler = undefined; }
     await disconnect();
   });
 

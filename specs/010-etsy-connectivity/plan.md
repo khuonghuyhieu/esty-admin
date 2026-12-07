@@ -1,5 +1,15 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## Owner endpoint test page
+
+- Use the unlisted, noindex `/test-endpoint-etsy` route with the existing application session. Start with Listings and limit 1. The Owner can select Shop info, Listings or Orders and send manually. Resolve the workspace's active shop when sending, without a shop ID or credentials in the form.
+- Use existing explicit shop sync for Shop info. Listings and Orders call the same-origin BFF, which forwards the current session to the fixed backend sample operation. The backend uses the existing active encrypted read grant, limits responses to 1–5 rows and checks Owner/session/grant authority before returning the projection. Buyer contact/shipping details are excluded.
+- Exercise fixed provider paths and lossless IDs, BFF input/response restrictions, actual Nest/PostgreSQL authorization, and the existing browser connection journey with the new page and synthetic Etsy responses. Hosted verification needs compatible frontend and backend versions; the existing database schema and Etsy grant are reused.
+
+Local verification on Node 24.22.1: both canonical codegen checks, API build, web TypeScript and affected ESLint passed. The four Etsy web functional files passed 24/24. The owned PostgreSQL/Nest suite passed the new provider and route cases, including rejected Member/invalid scope and bounded projections. The full Etsy API suite finished with 51 passes and 13 failures. An independent archive of the base commit reproduced the same 13 failures in release/cutover and Owner setup tests (49 passes at base).
+
+The isolated production Next.js build completed on retry and emitted both routes. The initial build stopped at the pinned Next.js security-advisory reminder. The first browser fixture attempt could not reach the internal Compose database. The retry used the run-owned forwarder and real isolated GoTrue/Nest/PostgreSQL with synthetic Etsy. Six browser checks passed across 1440, 360 and 390 px: the connected Owner starts with Listings and limit 1, reads Listings and Orders on demand, sees projected JSON without buyer email, and the existing current-Member and revocation checks still pass. Staged verification matched all 126 inputs. The owned browser server, forwarder and fixtures stopped; production and live Etsy were not exercised.
+
 ## Current plan — read scope upgrade
 
 ### Setup, implementation and production acceptance
