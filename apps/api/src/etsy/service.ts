@@ -509,8 +509,7 @@ export class EtsyService {
     }
   }
 
-  async verifyReadAccess(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
-    const input = record(body, ['expectedRevision']), expected = this.expected(input.expectedRevision);
+  private async readGrant(identity: VerifiedIdentity, expected: number, signal: AbortSignal) {
     let { connection, credential } = await this.database.transaction(signal, async client => {
       await this.owner(client, identity.userId, identity);
       const connection = await this.connection(client);
@@ -552,21 +551,49 @@ export class EtsyService {
         AND credential_version=$2 AND state<>'committed'`, [this.workspaceId, credential.version])).rowCount) throw new EtsyFailure('connection_busy');
     };
     await this.database.transaction(signal, currentGrant);
+    return { connection, tokens, currentGrant };
+  }
+
+  async readSample(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
+    const input = record(body, ['expectedRevision', 'resource', 'limit']);
+    const expected = this.expected(input.expectedRevision);
+    const { resource, limit } = input;
+    if ((resource !== 'listings' && resource !== 'orders') || typeof limit !== 'number'
+      || !Number.isInteger(limit) || limit < 1 || limit > 5) throw new EtsyFailure('invalid_request');
+    const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
+    try {
+      const result = await this.provider.readSample(tokens, connection.intended_shop_id, resource, limit, signal);
+      await this.database.transaction(signal, currentGrant);
+      return { resource, shopId: connection.intended_shop_id, revision: connection.revision, ...result };
+    } catch (error) {
+      if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
+        await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);
+      }
+      throw error;
+    }
+  }
+
+  private async recordReadCooldown(retry: number | undefined, signal: AbortSignal, currentGrant: (client: PoolClient) => Promise<void>) {
+    return this.database.transaction(signal, async client => {
+      await currentGrant(client);
+      if (retry !== undefined) await client.query(`INSERT INTO app_private.etsy_cooldowns(app_ref,retry_not_before)
+        VALUES($1,clock_timestamp()+make_interval(secs=>$2)) ON CONFLICT(app_ref)
+        DO UPDATE SET retry_not_before=greatest(etsy_cooldowns.retry_not_before,excluded.retry_not_before)`, [this.config.clientId, retry]);
+    });
+  }
+
+  async verifyReadAccess(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
+    const input = record(body, ['expectedRevision']), expected = this.expected(input.expectedRevision);
+    const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
     const listings = await this.provider.verifyRead(tokens, connection.intended_shop_id, 'listings', signal);
     await this.database.transaction(signal, currentGrant);
     // Respect the app-wide cooldown rather than issue another operation after a confirmed 429.
     const receipts: EtsyReadCheck = listings.outcome === 'rate_limited'
       ? { outcome: 'not_attempted' as const, providerStatus: null }
       : await this.provider.verifyRead(tokens, connection.intended_shop_id, 'receipts', signal);
-    return this.database.transaction(signal, async client => {
-      await currentGrant(client);
-      const retry = listings.retryAfterSeconds ?? receipts.retryAfterSeconds;
-      if (retry !== undefined) await client.query(`INSERT INTO app_private.etsy_cooldowns(app_ref,retry_not_before)
-        VALUES($1,clock_timestamp()+make_interval(secs=>$2)) ON CONFLICT(app_ref)
-        DO UPDATE SET retry_not_before=greatest(etsy_cooldowns.retry_not_before,excluded.retry_not_before)`, [this.config.clientId, retry]);
-      return { connectionId: connection.id, shopId: connection.intended_shop_id, revision: connection.revision,
-        observedAt: new Date().toISOString(), listings, receipts };
-    });
+    await this.recordReadCooldown(listings.retryAfterSeconds ?? receipts.retryAfterSeconds, signal, currentGrant);
+    return { connectionId: connection.id, shopId: connection.intended_shop_id, revision: connection.revision,
+      observedAt: new Date().toISOString(), listings, receipts };
   }
 
   private async refresh(identity: VerifiedIdentity, connection: Connection, credential: Credential, tokens: EtsyTokens, signal: AbortSignal) {

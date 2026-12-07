@@ -1,5 +1,11 @@
 # Feature Specification: Existing Etsy Account and Shop Connectivity
 
+## Owner-only Etsy endpoint test page
+
+Provide an unlisted, noindex page at `/test-endpoint-etsy` for an authenticated workspace Owner. The page lists Shop info, Listings and Orders as fixed read operations, with the connected shop selected automatically. Listing and order requests default to one record and allow up to five. Send displays the sanitized response JSON and makes one selected request. There is no automatic Etsy request on page load.
+
+Reuse the current shop grant and server-side token handling. Bind requests to the current connection revision and recheck authority and connection identity after the provider call. The page and API exclude Etsy credentials, buyer contact and address data, and raw provider errors. The new API accepts a fixed operation and limit. The caller cannot select an upstream URL, shop or Etsy credential.
+
 ## Current amendment — same-shop read access upgrade
 
 New Etsy consent and explicit reauthorization request exactly `shops_r listings_r transactions_r` for the approved shop. These scopes cover shop identity, non-public listing reads, and receipt/transaction reads. The existing four-field shop metadata projection remains the only data returned by this feature. Listing/order screens, ingestion, writes, and additional OAuth scopes are outside this increment. This amends the scope portion of FR-009 and supersedes the earlier single-scope consent policy for new grants.

@@ -131,6 +131,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/integrations/etsy/read-sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Read one selected Etsy resource for the active shop as the current Owner. Credentials and buyer details stay server-side. */
+        post: operations["readEtsySample"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/integrations/etsy/verify-read-access": {
         parameters: {
             query?: never;
@@ -501,6 +518,41 @@ export interface components {
             /** Format: date-time */
             observedAt: string;
         };
+        EtsySampleRequest: {
+            /** @enum {string} */
+            resource: "listings" | "orders";
+            expectedRevision: number;
+            limit: number;
+        };
+        EtsySampleListing: {
+            listing_id: string;
+            title: string | null;
+            state: string | null;
+            quantity: number | null;
+        };
+        EtsySampleOrder: {
+            receipt_id: string;
+            status: string | null;
+            is_paid: boolean | null;
+            is_shipped: boolean | null;
+        };
+        EtsySampleListings: {
+            /** @enum {string} */
+            resource: "listings";
+            shopId: string;
+            revision: number;
+            count: number;
+            results: components["schemas"]["EtsySampleListing"][];
+        };
+        EtsySampleOrders: {
+            /** @enum {string} */
+            resource: "orders";
+            shopId: string;
+            revision: number;
+            count: number;
+            results: components["schemas"]["EtsySampleOrder"][];
+        };
+        EtsySampleResponse: components["schemas"]["EtsySampleListings"] | components["schemas"]["EtsySampleOrders"];
         EtsyReadVerification: {
             /** Format: uuid */
             connectionId: string;
@@ -1010,6 +1062,39 @@ export interface operations {
             };
             401: components["responses"]["AppUnauthorized"];
             default: components["responses"]["AppBadRequest"];
+        };
+    };
+    readEtsySample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EtsySampleRequest"];
+            };
+        };
+        responses: {
+            /** @description Bounded listing or order sample */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtsySampleResponse"];
+                };
+            };
+            /** @description Safe application error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
         };
     };
     verifyEtsyReadAccess: {
