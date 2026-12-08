@@ -1,5 +1,41 @@
 # Implementation plan: Connectivity foundation
 
+## BE Deploy artifact discovery without remote status filtering
+
+**Authorized scope.** Sole-writer local fix on `fix/be-deploy-artifact-resolver`, from verified clean `origin/main` exactly `7b7b1109a2f3d260da9b7c2cb8b951bcec95f2ba`. Coordinator `t1ph` owns review. No publication, dispatch, production operation, settings, controller-pin change, provider authentication, additional worker or other-worktree mutation is authorized.
+
+**Reported incident, not repeated here.** Production run48019141407 stopped before production at `resolve.unique-candidate-mismatch`, actual0. Coordinator verified successful push/main attempt1 CI run48018678329 and unexpired exact tested artifact16149395882. For workflow434272899 and the exact revision, GitHub returned zero runs with either `status=success` or `status=completed`, but returned that completed/success/attempt1 run without `status`. Earlier revision3f9f023 still returned one with success. This is discovery-filter behavior, not evidence of missing CI or permission to weaken admission.
+
+**Decision before implementation.** Remove only the remote `status` query parameter in `resolveRoutine`. Keep exact workflow registry/event/branch/SHA discovery and the complete bounded listing checks. Local completed/success/push/attempt1 validation, repository/workflow/ref/source identity, unique candidate, artifact name/expiry/provenance, successful checks job, digest/archive validation and protected production reauthentication remain unchanged. The `protected-bridge` caller shares this discovery function and retains its separate maintenance controller and approval contract. No fallback query, retry, pagination expansion or production-gate change.
+
+**Verification plan.** Extend existing native CI fixtures/tests: the simulated API returns zero for status-filtered discovery and the exact candidate without status; both protected-main and protected-bridge must resolve. Retain existing wrong/failed/retry/ambiguous/source/artifact cases; add in-progress, wrong-branch and bounded/duplicate-list cases. Demonstrate the regression failing before the one-line source change, then run installed Node24 build and affected CI/release/artifact suites in an isolated temporary source copy with read-only installed dependencies, empty HOME/private TMPDIR and no shared services. Exercise emitted resolver/approval ingress separately with synthetic transport; record exact commands/results and limits, then freeze source to `t1ph`.
+
+### Resolver verification and source freeze
+
+**SOURCE FROZEN / READY_FOR_REVIEW.** Runtime change is exactly removal of `&status=success` from discovery. Both existing fixture factories model the observed status-filtered empty response; the shared regression verifies exact main/bridge selection from the unfiltered listing with failed/in-progress/non-push/retry rows excluded. Existing rejection coverage remains intact; added wrong-branch, in-progress, duplicate and 100-row-bound refusals occur before download. No workflow, controller pin, variable, package/lock, runtime application, shared document or FE source changed.
+
+**Actual local evidence:** installed Node24.22.1, Darwin/arm64; isolated source copy and existing dependencies, no install or shared-service use. Baseline compiler exited0. New main/bridge regression failed at `resolve.unique-candidate` before the source fix. Corrected native build (migration-manifest check, clean build, TypeScript) exited0; focused main/bridge selection passed89/89 with zero skips. Combined CI/release/artifact run:1309 passed,33 failed,4 existing conditional skips,1346 total. All failures were release-journal tests affected by the harness-created TMPDIR being0755, not0700. After correcting only owned HOME/TMPDIR permissions, the complete release suite passed390/390. CI/artifact's earlier952 passes and4 skips remain valid; final non-overlapping affected coverage is1342 passes/4 skips, not a claim of a repeated all-green combined run.
+
+**Failure disclosure:** the first isolated regression attempt failed because the source copy omitted the required public OpenAPI contract; adding that unchanged contract exposed the intended resolver refusal on both routes. The first native npm build invocation exited127 because nested npm was absent from the restricted PATH; including the installed npm directory after the pinned Node24 directory corrected the harness. Original logs are retained. No product/test guard was weakened for either harness correction or the owner-only-directory refusal.
+
+**Separate emitted smoke:** both main and bridge resolved exact synthetic run122/artifact456, passed archive-bound protected admission and rejected producer status drift on reauthentication. Fetch/socket guard observed0 network attempts; no provider or SQL operation was invoked. Synthetic identities are not the actual hosted run/artifact, and local proof is not a production retry, native Linux package or live GitHub/provider acceptance.
+
+Evidence root: `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-artifact-resolver-qfsd8yj8`. Exact invocation/environment records, original/final logs and six-path SHA-256 source freeze are retained there. Commands ran from its `source/` directory with empty task HOME, task TMPDIR and `COPYFILE_DISABLE=1`:
+
+```sh
+NODE24=/Users/khuonghuyhieu/.npm/_npx/ef8b185be06dfeb4/node_modules/node/bin/node
+export PATH="${NODE24%/*}:/opt/homebrew/bin:/usr/bin:/bin"
+"$NODE24" node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
+"$NODE24" --test --test-name-pattern='unfiltered discovery' apps/api/build/tests/ci.test.js
+/opt/homebrew/bin/npm run build --workspace=@esty-admin/api
+"$NODE24" --test --test-name-pattern='unfiltered discovery|dispatch-main|Team bridge' apps/api/build/tests/ci.test.js
+"$NODE24" --test apps/api/build/tests/ci.test.js apps/api/build/tests/release.test.js apps/api/build/tests/artifact.test.js
+"$NODE24" --test apps/api/build/tests/release.test.js
+```
+
+Four existing CI skips require separate genuine retained/private evidence: readiness-successor full admission, committed-incident promotion recovery, actual retained-bundle reservation and private-child mutation boundaries. They were not enabled by reading owner/private data. No server, container, additional agent, reviewer or scheduled task was started. Owned temporary fixtures and the throwaway smoke script are removed after preserving evidence; the isolated source/check logs remain for review. README commands and PROJECT_STATE remain intentionally unchanged under this feature001-only grant. Coordinator `t1ph` owns the separate review; no commit/push/PR, settings, dispatch or production action occurred.
+
+
 ## Team hosted provisioning after accepted migration five
 
 The owner selected `fix/team-provisioning-hosted` at authenticated base `7922a06da1dd694f155893bd573051a50121f35f` for source/local enablement of the existing 007 journey. [Feature007's canonical design and proof plan](../007-team-invitations/plan.md#hosted-provisioning-after-migration-five--sourcelocal-increment) owns the runtime opt-in, raw-value commitment, protected health marker, apikey-only secret-key transport and independent intent in the existing BE Deploy flow. No new workflow, migration, FE change or weakened privileged-credential/approval boundary is authorized.

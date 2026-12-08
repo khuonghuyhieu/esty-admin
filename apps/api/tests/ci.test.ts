@@ -1553,11 +1553,21 @@ test('dispatch-main resolves only one exact successful push artifact without man
         { ...f.records['/actions/artifacts/456'], id: 457, name: 'be-tested-124-1' }] };
     }],
     ['partial runs', () => { f.records[f.runsPath].total_count++; }],
+    ['bounded runs', () => {
+      f.records[f.runsPath].workflow_runs = Array.from({ length: 100 }, (_, i) => ({ ...f.records['/actions/runs/122'], id: 1000 + i }));
+      f.records[f.runsPath].total_count = 100;
+    }],
+    ['duplicate runs', () => {
+      f.records[f.runsPath].workflow_runs.push(structuredClone(f.records['/actions/runs/122']));
+      f.records[f.runsPath].total_count++;
+    }],
     ['partial artifacts', () => { f.records[f.artifactsPath].total_count++; }],
     ['PR producer', () => { f.records[f.runsPath].workflow_runs[0].event = 'pull_request'; }],
     ['failed producer', () => { f.records[f.runsPath].workflow_runs[0].conclusion = 'failure'; }],
+    ['in-progress producer', () => { f.records[f.runsPath].workflow_runs[0].status = 'in_progress'; }],
     ['rerun producer', () => { f.records[f.runsPath].workflow_runs[0].run_attempt = 2; }],
     ['other source', () => { f.records[f.runsPath].workflow_runs[0].head_sha = 'f'.repeat(40); }],
+    ['other branch', () => { f.records[f.runsPath].workflow_runs[0].head_branch = 'other'; }],
     ['other workflow', () => { f.records[f.runsPath].workflow_runs[0].workflow_id++; }],
     ['foreign repository', () => { f.records[f.runsPath].workflow_runs[0].head_repository.full_name = 'fork/repo'; }],
     ['unsuccessful checks', () => { f.records['/actions/runs/122/jobs?filter=all&per_page=100'].jobs[0].conclusion = 'failure'; }],
@@ -1586,6 +1596,33 @@ test('dispatch-main resolves only one exact successful push artifact without man
   }
   for (const field of ['mode', 'release_run_id', 'release_artifact_id', 'held_incident', 'activation_artifact_id', 'unknown']) {
     for (const value of ['', '456', null]) assert.throws(() => routineContext(f.env, { inputs: { [field]: value } }));
+  }
+});
+
+test('unfiltered discovery retains local eligibility for main and bridge despite remote status omission', async t => {
+  for (const [name, fixture] of [['main', dispatchMainFixture], ['bridge', bridgeInstallFixture]] as const) {
+    await t.test(name, async t => {
+      const f = await fixture(); t.after(f.dispose);
+      const run = f.records['/actions/runs/122'];
+      const excluded = [
+        { event: 'pull_request' }, { status: 'in_progress', conclusion: null },
+        { conclusion: 'failure' }, { run_attempt: 2 },
+      ];
+      f.records[f.runsPath].workflow_runs.push(...excluded.map((patch, i) => ({ ...run, id: 200 + i, ...patch })));
+      f.records[f.runsPath].total_count += excluded.length;
+      const paths: string[] = [];
+      const result = await resolveRoutine(f.unresolved, async (path: string) => {
+        paths.push(path);
+        return f.read(path);
+      }, f.download, f.now);
+      assert.equal(result.selection.producer.run, '122');
+      assert.equal(result.selection.artifact.id, '456');
+      assert.equal(result.selection.artifact.zipDigest, f.selection.artifact.zipDigest);
+      assert.equal(result.selection.context.authority, name === 'main' ? 'protected-main' : 'protected-bridge');
+      assert.ok(paths.includes(f.runsPath));
+      assert.equal(paths.some(path => new URL(path, 'https://fixture.invalid').searchParams.has('status')), false);
+      assert.equal(paths.some(path => /^\/actions\/runs\/20[0-3]\/artifacts/.test(path)), false);
+    });
   }
 });
 
