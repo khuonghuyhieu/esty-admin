@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { EtsyConfig } from '../config/config.js';
 import { EtsyFailure } from './credentials.js';
 import { projectOrderItems } from './order-items.js';
+import { ordersPage, projectOrders } from './orders.js';
 
 export const ETSY_READ_SCOPE = 'shops_r listings_r transactions_r';
 const samplePaths = {
@@ -232,6 +233,16 @@ export class EtsyProvider {
     const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts/${boundReceipt}/transactions`,
       { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
     return projectOrderItems(result, boundReceipt);
+  }
+
+  async ordersWithItems(tokens: EtsyTokens, shopId: string, input: Record<string, unknown>, signal: AbortSignal) {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    const page = ordersPage(input);
+    const query = new URLSearchParams({ limit: String(page.limit), offset: page.offset, max_created: page.maxCreated,
+      sort_on: 'receipt_id', sort_order: 'asc' });
+    const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts?${query}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
+    return projectOrders(result, page);
   }
 
   private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false,

@@ -1,5 +1,67 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## All orders with nested items — approved source/local design
+
+**Problem / authority:** The owner, through coordinator t1ph, authorized this sole-writer increment on `feat/etsy-orders-with-items`, supplied base `e231131` (#28 nullable compatibility fix). The existing Orders sample and receipt-specific Order items reads remain unchanged. Enhance only `/test-endpoint-etsy`; no import, persistence, supplier, live shop call, shared-document change, publication, deployment or worker.
+
+**Contract-first decision:** Add `POST /v1/app/integrations/etsy/orders-with-items` and its same-origin BFF. Request: `expectedRevision`, `limit` (1–5), decimal-string `offset`, fixed decimal-string `maxCreated`. Response: bound `shopId`, current `revision`, exact total `count`, echoed page inputs, nullable `nextOffset`, and `results`. Each receipt explicitly projects `receipt_id`, `status`, `is_paid`, `is_shipped`, `create_timestamp`, and complete `transactions`; item projection reuses `projectOrderItems`, including nullable `product_data`. Required receipt identity/creation/items and malformed supplied fields fail closed. Missing/null transactions are incomplete, not empty; an explicit empty array is valid. No raw receipt contact/address/buyer fields cross the boundary.
+
+**Clock-skew correction (coordinator t1ph):** The first production browser run reached3 Member passes but failed all3 Owner scans after the existing watcher test advanced browser time60 seconds. Client-selected cutoffs can exceed server time in real use too. Initial offset0 now sends `maxCreated: null`; BE captures server epoch seconds once and returns the exact string. Every continuation must echo it; null is rejected for nonzero offsets. Keep the skewed browser as the regression, rather than reset its clock. The official alternate `created_timestamp` is accepted when `create_timestamp` is absent; both must agree when supplied, and output normalizes to `create_timestamp`.
+
+**Official evidence:** Inspected the current [Etsy OpenAPI](https://www.etsy.com/openapi/generated/oas/3.0.0.json): `getShopReceipts` supports limit, offset, `max_created`, `sort_on=receipt_id`, `sort_order=asc`, and `ShopReceipt.transactions` is an array of `ShopReceiptTransaction`. One fixed bound-shop receipts GET per page; never an item GET per receipt. Require strictly ascending unique receipt IDs, globally unique transaction IDs within each page, matching item receipt IDs, timestamps at/before cutoff, exact expected page length from count/offset/limit, and lossless int64s. Count changes, cross-page duplicates/backtracking, no progress or inconsistent exhaustion stop the browser scan as incomplete. A fixed creation cutoff reduces churn but cannot provide a consistent snapshot of mutable Etsy data; explicitly disclose that limitation.
+
+**Boundaries:** Reuse `readGrant`, saved exact three-scope policy, current Owner/workspace/session, revision/epoch/version and final authority checks, refresh fencing and persisted cooldown. Provider1500ms/64KiB; enclosing BE/BFF/client deadlines remain unchanged. Bound each page, not total orders. Oversized single responses fail honestly; the Owner may restart with a smaller page size. No autonomous retry, including429; display Retry-After. No migration/configuration/dependency changes. Canonical OpenAPI remains the sole transport source and both consumers are regenerated.
+
+**UI:** One explicit “Load all orders with items” starts sequential pages at offset0 and a fixed start cutoff; Stop aborts in-flight work and marks retained safe pages incomplete. Progressive page/order/item counts and a single-page inspector avoid an unbounded JSON DOM. Keep results in page memory only, reuse the existing saved-status watcher and session-key reset, check stable connection identity between pages, clear on lost authority/connection uncertainty and reject late results after stop/reset. Preserve current application typography/card/form tokens rather than introduce a visual redesign; reference application content was inspected. All links/file URLs remain inert JSON text. Existing individual reads and receipt selection are retained.
+
+**Verification scope:** Extend existing provider and BFF tests for multiple pages, null/empty/missing/duplicate transactions, exact IDs, cutoff/count/exhaustion, bounded bodies, one GET per page and authorization. Extend the existing Playwright Owner journey for progressive loading, selected-page full item inspection, stop, incomplete error, current-shop invalidation and authority loss; reuse the isolated production fixture runner and synthetic Etsy only. Actual results and limitations follow. Coordinator alone runs review after freeze; local simulation is not hosted/provider acceptance.
+
+**Skill adaptation:** API Engineer contract-first workflow uses the repository's canonical OpenAPI and existing runnable synthetic tests, not a new Postman workspace/publication or duplicate contract. No configured language server is available. Shared README/PROJECT_STATE and original checkout remain untouched.
+
+### All-orders source/local verification — READY_FOR_REVIEW
+
+Completed T056–T059 on the supplied `e231131` base without Git mutation, dependency changes, shared README/PROJECT_STATE edits, original-checkout writes, live Etsy, publication, deployment or workers. Existing sample/item reads remain compatible. Initial cutoff is server-selected; subsequent pages retain that exact cutoff. Rendered page/count state is React-owned; the full page inventory is event-only memory, not a ref read during rendering or an unbounded JSON DOM.
+
+Independent read-only review against `e231131` completed on `gpt-6-luna` (Herdr `t1pq`, turn 5). No actionable findings on Owner/shop binding, pagination completeness, nested item projection, cancellation or rate-limit handling. The reviewer did not rerun tests. Live Etsy acceptance remains open.
+
+Actual Node24.22.1 results:
+
+- API workspace build and migration-manifest verification: exit0.
+- Focused provider tests: **5/5 passed**, zero skips. Existing item/sample cases plus full nested multi-page one-GET-per-page, exact unsafe-number IDs, nullable product data, empty arrays, missing/null/misbound/duplicate items, short/empty/nonascending pages, both timestamp aliases/conflicts, cutoff validation, oversized bodies, cancellation and429 without retry.
+- Web Etsy BFF/client functional tests: **14/14 passed**, zero skips. Includes exact fixed new route, strict input/CSRF/session generation, complete multi-page output, server-selected initial cutoff, continuation binding, nested PII exclusion, malformed/oversized refusal, current-access error and Retry-After propagation.
+- Web TypeScript, both canonical codegen drift checks and changed-file ESLint: exit0.
+- Isolated production Playwright: **6/6 passed** in one final run, at1440×1000,360×800,390×844. Actual browser→BFF→Nest→owned GoTrue/PostgreSQL with synthetic Etsy. The main journey keeps the existing sampling/receipt selection and reauthorization checks, then exercises two pages/three orders/three items, selected-page exact nested fields, empty transactions, nullable product data, no per-receipt item GETs, fixed server cutoff despite browser clock60s ahead, missing/null/duplicate/count failures,429/no autonomous retry, progressive Stop, cached-state invalidation without another load, current-Member denial before provider work and Owner demotion during a later provider page with no returned data.
+- Final stage verification: **130 inputs matched**, protected inputs unchanged, no output symlinks. The run-owned API, browser server, forwarder and fixture stopped; no session-created worker or browser tab remains.
+
+Final evidence: `apps/web/.openai/app-session-99e906f6e6915a46c85e5ee20a256818/` contains production build/build-retry/browser logs and source manifest. Screenshots are under `project/test-results/etsy-integration-evidence/*-orders-with-items.png`. Desktop and360px screenshots were inspected; existing readable application tokens remain, page controls wrap, nested IDs/items are inert JSON text, and automated mobile overflow assertions pass. This is not whole-frame visual fidelity or owner visual acceptance.
+
+Failures retained:
+
+1. `4e3b023bf3215f41098a9352632307b4`:3 Owner failures/3 Member passes. The client-derived cutoff failed with the intentionally advanced browser clock. Fixed the actual clock-skew design with server-selected initial cutoff; the skew remains in the regression.
+2. Nullable-cutoff TypeScript inference exposed TS7022/TS7006 in the scan loop; explicit canonical `OrdersPage` annotation fixed it. Subsequent types and functional checks passed.
+3. `3abc818b01df0ab2002ca067bb04eff9`:3 Owner failures/3 Member passes; filling page size produced one page rather than the required two. Native keyboard entry, blur and assertions on both the field and exact outgoing limit now prove the two-page path; the expected page count was not weakened.
+4. `4ba3a3597b533a7e5920cf9d5ec06555`:all3 Owner journeys passed the new scan scenarios but later failed the existing authenticated-observation assertion because the new demotion segment reloaded the original page and cleared its intentional memory-only observation. Moved only the demotion segment after those original observation/reauthorization checks, preserving their assertions and runtime behavior.
+5. The pinned Next16.4.3 security advisory stopped the first production-build invocation; the coordinator-provided same-command retry completed. No upgrade was performed. One final ESLint invocation from the repository root lacked the web configuration; retrying only ESLint from `apps/web` passed. These setup failures are not application passes.
+
+Executed commands (installed Node24 first on PATH):
+
+```sh
+npm run build --workspace=@esty-admin/api
+node --test --test-name-pattern='orders with items|order items preserve|order items reject|Etsy samples use' apps/api/build/tests/etsy.test.js
+node --experimental-strip-types --test apps/web/tests/functional/etsy-connection.test.ts apps/web/tests/functional/etsy-client.test.ts
+node node_modules/typescript/bin/tsc -p apps/web/tsconfig.json --noEmit
+node apps/api/scripts/codegen.mjs --check
+node apps/web/scripts/codegen.mjs --check
+bash /tmp/esty-orders-list-browser.0P1FLV
+```
+
+ESLint used the existing web configuration on the changed feature/route/functional/E2E files; later narrowed reruns covered only changed files. The temporary runner belongs to coordinator t1ph and is retained. Do not add overlapping run counts. The known unrelated baseline Etsy failures were not rerun, and the separate full lifecycle suite was not claimed; actual new-route Owner/Member/final-authority behavior was exercised in the browser fixture.
+
+Frozen key SHA-256 identities: canonical OpenAPI `ce3c0598c23b3d7a312c2574008a7a2a5c160040b173cd580cbcb26b172a7c94`; BE generated `191417bff3f287368aad28407167947bb73f17538ab98060d097d694b7965b02`; FE generated `6bc0583edb77f46f24db94163cffd33bf0cd79ea20a5a5c7d1832750147e3157`; endpoint UI `1b44713d8409725ec7dbc136d889da4e86a0086555c84b138ecc9dc6aaba6bb9`; browser journey `7afe2dc4307b7be34293d7a337e203c159bcae493671d4dc5953313274c49ec4`.
+
+**READY_FOR_REVIEW / STOP SOURCE WRITES / NO_INFLIGHT.** Return source ownership to t1ph; only the coordinator starts the separate reviewer. Hosted/provider acceptance, compatible FE/BE release, existing dependency security upgrade and owner visual acceptance remain separate. A validated cutoff scan never claims a fully consistent snapshot of mutable Etsy data.
+
+
 ## Nullable order product data — scoped compatibility correction
 
 The owner reported Order items returning `503 upstream_unavailable`. The public transaction sample in [Etsy discussion1235](https://github.com/etsy/open-api/discussions/1235) explicitly contains `product_data: null`. Coordinator t1ph reproduced the deployed-version projector accepting `[]` and rejecting `null` with that error. This confirms a compatibility defect, not the exact cause of the owner's unseen payload.

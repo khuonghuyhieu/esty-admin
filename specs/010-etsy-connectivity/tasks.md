@@ -163,3 +163,10 @@ The original coordinator-run Luna review reported one confirmed P2: cached recei
 
 - [x] T054 Add saved-status-only focus/visibility and bounded visible-tab invalidation while cached order data exists; ignore revision-only changes and fence observations around newer explicit requests. Extend the existing browser journey for cache preservation, invalidation and stale-response safety.
 - [x] T055 Run affected web types/lint/production browser checks, record the P2 evidence, then freeze for coordinator-owned targeted rereview. Types/lint exit0; production browser6/6; staged128 inputs match; owned resources stopped. Fix evidence is in plan.md. The original review found one P2 and the targeted gpt-6-luna rereview found no remaining actionable issue. No publication or hosted acceptance is implied.
+
+## All orders with nested items
+
+- [x] T056 Establish the additive paged contract, official nested-receipt evidence and failure/privacy/UI design before source changes; notify t1ph.
+- [x] T057 Implement one receipts GET per validated page, canonical generated contracts, existing authorization/cooldown/final checks and strict BFF validation; preserve legacy calls.
+- [x] T058 Implement explicit sequential all-orders loading, progressive counts, Stop, bounded inspector and existing connection/session invalidation without persistence.
+- [x] T059 Run focused provider/BFF and production Playwright acceptance, record actual checks/limitations and freeze for coordinator-owned review; no publication or live Etsy. Final provider5/5, web functional14/14, production browser6/6, compiler/generation/lint pass; stage130 inputs match and owned cleanup complete. Earlier failed runs remain in plan.md; independent review remains coordinator-owned.

@@ -47,7 +47,7 @@ export function sessionFixture(): Fixture {
   return value;
 }
 
-export async function fixtureControl(operation: "status" | "set-member" | "register-session" | "issue-session" | "replay" | "fault" | "etsy-reset" | "etsy-membership" | "etsy-lookup" | "etsy-complete" | "etsy-counts" | "team-address" | "team-register", fields: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+export async function fixtureControl(operation: "status" | "set-member" | "register-session" | "issue-session" | "replay" | "fault" | "etsy-reset" | "etsy-membership" | "etsy-lookup" | "etsy-complete" | "etsy-counts" | "etsy-orders" | "etsy-order-counts" | "team-address" | "team-register", fields: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const fixture = sessionFixture();
   const socket = lstatSync(fixture.control.socketPath);
   if (!socket.isSocket() || socket.isSymbolicLink() || (socket.mode & 0o777) !== 0o600 || socket.uid !== process.getuid?.()) throw new Error("Unsafe private fixture socket");

@@ -149,6 +149,53 @@ test("order items BFF binds the receipt and rejects malformed or unexpected nest
   assert.equal(member.status, 403);
 });
 
+test("orders with items BFF preserves full pages and rejects incomplete, unbound or unsafe output", async () => {
+  const input = { expectedRevision: 4, limit: 2, offset: "0", maxCreated: "1800000000" };
+  const path = "/orders-with-items";
+  for (const patch of [{ shopId }, { offset: 0 }, { offset: "01" }, { offset: "9223372036854775808" }, { limit: 6 }, { maxCreated: null, offset: "1" }, { maxCreated: "946684799" }]) {
+    assert.equal((await handleEtsyRequest("orders", request(path, { ...input, ...patch }), undefined, environment, noUpstream)).status, 400);
+  }
+  for (const [headers, status] of [[{ cookie: "" }, 401], [{ "x-csrf-token": "invalid" }, 403]] as const) {
+    assert.equal((await handleEtsyRequest("orders", request(path, input, headers), undefined, environment, noUpstream)).status, status);
+  }
+  assert.equal((await handleEtsyRequest("orders", request(path, { ...input, generation: "stale" }), undefined, environment, noUpstream)).status, 409);
+  const item = { transaction_id: "9007199254740993", receipt_id: "20", product_data: null };
+  const row = { receipt_id: "20", create_timestamp: "1700000000", transactions: [item] };
+  const valid = { shopId: "8", revision: 4, limit: 2, offset: "0", maxCreated: "1800000000", count: "3", nextOffset: "2",
+    results: [row, { receipt_id: "21", create_timestamp: "1700000000", transactions: [] }] };
+  const response = await handleEtsyRequest("orders", request(path, input), undefined, environment, async (url, init) => {
+    assert.equal(url, `${config.apiOrigin}/v1/app/integrations/etsy/orders-with-items`);
+    assert.deepEqual(JSON.parse(init!.body as string), input);
+    return Response.json(valid);
+  });
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), valid);
+  const initial = await handleEtsyRequest("orders", request(path, { ...input, maxCreated: null }), undefined, environment, async () => Response.json(valid));
+  assert.equal(initial.status, 200); assert.equal((await initial.json()).maxCreated, valid.maxCreated);
+  const last = { ...valid, offset: "2", nextOffset: null, results: [{ receipt_id: "22", create_timestamp: "1700000001", transactions: [] }] };
+  const lastResponse = await handleEtsyRequest("orders", request(path, { ...input, offset: "2" }), undefined, environment, async () => Response.json(last));
+  assert.equal(lastResponse.status, 200); assert.deepEqual(await lastResponse.json(), last);
+  for (const body of [
+    { ...valid, nextOffset: null }, { ...valid, count: "4", results: [] }, { ...valid, offset: "1", nextOffset: null },
+    { ...valid, maxCreated: "1800000001" }, { ...valid, limit: 3 }, { ...valid, count: 3 },
+    ...[{ transactions: null }, { transactions: undefined }, { transactions: [item, item] },
+      { transactions: [{ ...item, receipt_id: "21" }] }, { transactions: [{ ...item, product_data: {} }] },
+      { create_timestamp: "1800000001" }, { buyer_email: "must-not-forward" },
+      { transactions: [{ ...item, description: "x".repeat(65536) }] }].map(patch => ({ ...valid, results: [{ ...row, ...patch }, valid.results[1]] })),
+  ]) {
+    const denied = await handleEtsyRequest("orders", request(path, input), undefined, environment, async () => Response.json(body));
+    assert.equal(denied.status, 503);
+    assert.equal((await denied.text()).includes("must-not-forward"), false);
+  }
+  for (const [status, code] of [[403, "forbidden"], [409, "connection_changed"]] as const) {
+    const denied = await handleEtsyRequest("orders", request(path, input), undefined, environment, async () => Response.json({ code, requestId: uuid }, { status }));
+    assert.equal(denied.status, status);
+  }
+  const limited = await handleEtsyRequest("orders", request(path, input), undefined, environment, async () => Response.json({
+    code: "upstream_rate_limited", requestId: uuid, retryAfterSeconds: 17,
+  }, { status: 429 }));
+  assert.equal(limited.status, 429); assert.equal(limited.headers.get("retry-after"), "17");
+});
+
 test("Etsy request cancellation reaches upstream and cannot return a late success", async () => {
   const controller = new AbortController();
   const incoming = request();

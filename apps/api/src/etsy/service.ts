@@ -10,6 +10,7 @@ import { EtsyCredentials, EtsyFailure } from './credentials.js';
 import type { Envelope } from './credentials.js';
 import { etsyId, EtsyProvider, ETSY_READ_SCOPE, isEtsySampleResource } from './provider.js';
 import type { EtsyMetadata, EtsyReadCheck, EtsyTokens } from './provider.js';
+import { ordersPage } from './orders.js';
 
 interface Connection {
   id: string; workspace_id: string; app_ref: string; intended_shop_id: string; etsy_user_id: string | null; shop_id: string | null;
@@ -583,6 +584,22 @@ export class EtsyService {
       const result = await this.provider.orderItems(tokens, connection.intended_shop_id, receiptId, signal);
       await this.database.transaction(signal, currentGrant);
       return { shopId: connection.intended_shop_id, receiptId, revision: connection.revision, ...result };
+    } catch (error) {
+      if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
+        await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);
+      }
+      throw error;
+    }
+  }
+
+  async ordersWithItems(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
+    const input = record(body, ['expectedRevision', 'limit', 'offset', 'maxCreated']);
+    const expected = this.expected(input.expectedRevision), page = ordersPage(input);
+    const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
+    try {
+      const result = await this.provider.ordersWithItems(tokens, connection.intended_shop_id, page, signal);
+      await this.database.transaction(signal, currentGrant);
+      return { shopId: connection.intended_shop_id, revision: connection.revision, ...result };
     } catch (error) {
       if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
         await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);

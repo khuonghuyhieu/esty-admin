@@ -84,6 +84,7 @@ test.afterEach(async ({ context }) => {
 });
 
 test("actual Owner creates once, recipient explicitly consents, then Owner reauthorizes the same shop and disconnects", async ({ page, context, browser }, info) => {
+  test.setTimeout(120_000);
   let creates = 0, syncs = 0;
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
@@ -325,6 +326,72 @@ test("actual Owner creates once, recipient explicitly consents, then Owner reaut
       releaseHeld();
       await tester.unroute(statusUrl);
     }
+    const ordersSection = tester.getByRole("region", { name: "Orders with items", exact: true });
+    const loadOrders = ordersSection.getByRole("button", { name: "Load all orders with items", exact: true });
+    const ordersJson = ordersSection.getByLabel("Orders page JSON", { exact: true });
+    const pageSizeInput = tester.getByLabel("Orders per page", { exact: true });
+    await pageSizeInput.click();
+    await pageSizeInput.press("ControlOrMeta+A");
+    await pageSizeInput.press("2");
+    await pageSizeInput.press("Tab");
+    await expect(pageSizeInput).toHaveValue("2");
+    await fixtureControl("etsy-orders", { mode: "valid" });
+    // Prior watcher checks intentionally leave browser time60s ahead; initial cutoff must use server time.
+    const firstOrdersRequest = tester.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/orders-with-items"));
+    await loadOrders.click();
+    expect((await firstOrdersRequest).postDataJSON()).toMatchObject({ limit: 2, offset: "0", maxCreated: null });
+    await expect(ordersSection.getByRole("status")).toHaveText("Loaded: 3 orders, 3 items, 2 pages.");
+    const firstPage = JSON.parse(await ordersJson.innerText());
+    expect(firstPage.results.map((row: { receipt_id: string }) => row.receipt_id)).toEqual(["20", "21"]);
+    expect(firstPage.results[0].transactions[0].variations).toEqual(items.results[0].variations);
+    expect(firstPage.results[0].transactions[1].product_data).toBeNull();
+    expect(firstPage.results[1].transactions).toEqual([]);
+    expect(firstPage.results[1].create_timestamp).toBe("1700000001");
+    await expect(ordersJson).not.toContainText("private@example.invalid");
+    await expect(ordersJson).not.toContainText("must-not-forward");
+    await ordersSection.getByRole("button", { name: "Next page", exact: true }).click();
+    const lastPage = JSON.parse(await ordersJson.innerText());
+    expect(lastPage.results[0].receipt_id).toBe("9007199254740993");
+    expect(lastPage.results[0].transactions).toEqual([{ transaction_id: "9007199254740994", receipt_id: "9007199254740993", product_data: [] }]);
+    expect(lastPage.nextOffset).toBeNull();
+    const transport = await fixtureControl("etsy-order-counts");
+    expect(transport.itemReads).toBe(0);
+    const queries = (transport.orderReads as string[]).map(query => new URLSearchParams(query));
+    expect(queries.map(query => query.get("offset"))).toEqual(["0", "2"]);
+    expect(queries[0].get("max_created")).toBe(queries[1].get("max_created"));
+    expect(await tester.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await tester.screenshot({ path: `test-results/etsy-integration-evidence/${info.project.name}-orders-with-items.png`, fullPage: true });
+
+    for (const mode of ["missing", "null", "duplicate", "duplicate-item", "count", "429"]) {
+      await fixtureControl("etsy-orders", { mode });
+      await loadOrders.click();
+      await expect(ordersSection.getByRole("status")).toHaveText("Incomplete: 2 orders, 2 items, 1 pages.");
+      await expect(ordersJson).toContainText('"receipt_id": "20"');
+      if (mode === "429") await expect(ordersSection).toContainText("Wait 17 seconds");
+      const observed = await fixtureControl("etsy-order-counts");
+      expect((observed.orderReads as string[]).map(query => new URLSearchParams(query).get("offset"))).toEqual(["0", "2"]);
+      expect(observed.itemReads).toBe(0);
+    }
+    await fixtureControl("etsy-orders", { mode: "delay" });
+    await loadOrders.click();
+    await expect(ordersSection.getByRole("status")).toHaveText("Loading: 2 orders, 2 items, 1 pages.");
+    await expect.poll(async () => ((await fixtureControl("etsy-order-counts")).orderReads as string[]).length).toBe(2);
+    await ordersSection.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(ordersSection.getByRole("status")).toHaveText("Incomplete: 2 orders, 2 items, 1 pages.");
+    await expect(ordersSection).toContainText("Stopped.");
+    await expect(loadOrders).toBeEnabled();
+    await expect(ordersJson).not.toContainText('"receipt_id": "9007199254740993"');
+
+    // Existing saved-status watcher clears the new inspector without another load.
+    await tester.route("**/api/app/integrations/etsy", async route => {
+      const current = await fetchInterceptedRoute(route);
+      const body = await current.json();
+      await route.fulfill({ response: current, json: { ...body, shopId: "9" } });
+    });
+    await tester.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(ordersJson).toHaveCount(0);
+    await tester.unroute("**/api/app/integrations/etsy");
+
   } finally { await tester.close(); }
   const connectionTable = page.getByRole("table", { name: "Shop connection", exact: true });
   await connectionTable.getByRole("button", { name: "Reauthorize", exact: true }).click();
@@ -385,6 +452,28 @@ test("actual Owner creates once, recipient explicitly consents, then Owner reaut
   expect(afterReauthorization.provider.getMe).toBe(afterSync.provider.getMe + 1);
   expect(afterReauthorization.provider.getShop).toBe(afterSync.provider.getShop + 1);
   await page.screenshot({ path: `test-results/etsy-integration-evidence/${info.project.name}-reauthorized.png`, fullPage: true });
+  // Exercise scan authorization loss after the existing observation/reauthorization assertions.
+  const revokedTester = await context.newPage();
+  try {
+    await revokedTester.goto("/test-endpoint-etsy");
+    const size = revokedTester.getByLabel("Orders per page", { exact: true });
+    await size.click();
+    await size.press("ControlOrMeta+A");
+    await size.press("2");
+    await size.press("Tab");
+    await expect(size).toHaveValue("2");
+    await fixtureControl("etsy-orders", { mode: "demote" });
+    await revokedTester.getByRole("button", { name: "Load all orders with items", exact: true }).click();
+    await expect(revokedTester.getByText("Owner access required", { exact: true })).toBeVisible();
+    await expect(revokedTester.getByLabel("Orders page JSON", { exact: true })).toHaveCount(0);
+    expect(((await fixtureControl("etsy-order-counts")).orderReads as string[]).length).toBe(2);
+  } finally {
+    await fixtureControl("etsy-membership", { allowed: true });
+    await fixtureControl("etsy-orders", { mode: "valid" });
+    await revokedTester.close();
+  }
+  await page.reload();
+  await expect(connectionTable).toContainText("Connected");
   await page.getByRole("button", { name: "Details", exact: true }).click();
   await dialog(page).getByRole("button", { name: "Disconnect", exact: true }).click();
   await dialog(page).getByRole("button", { name: "Confirm disconnect", exact: true }).click();
@@ -428,6 +517,17 @@ test("current Member is denied by actual BE and Owner revocation conceals in-fli
     const body = await result.json(); return { status: result.status, code: body.code, keys: Object.keys(body).sort() };
   });
   expect(denied.status).toBe(403); expect(denied.code).toBe("forbidden"); expect(denied.keys).toEqual(["code", "requestId"]);
+  await fixtureControl("etsy-orders", { mode: "valid" });
+  const deniedOrders = await page.evaluate(async () => {
+    const { generation, csrf } = await (await fetch("/api/auth/context")).json();
+    const result = await fetch("/api/app/integrations/etsy/orders-with-items", {
+      method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf },
+      body: JSON.stringify({ generation, expectedRevision: 0, limit: 2, offset: "0", maxCreated: String(Math.floor(Date.now() / 1000)) }),
+    });
+    return { status: result.status, body: await result.json() };
+  });
+  expect(deniedOrders.status).toBe(403); expect(deniedOrders.body.code).toBe("forbidden");
+  expect((await fixtureControl("etsy-order-counts")).orderReads).toEqual([]);
   await clearBrowserSession(page.context());
   await signIn(page, "owner", "/connections/etsy");
   await fixtureControl("etsy-lookup", { mode: "delay" });

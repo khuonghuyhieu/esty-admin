@@ -602,6 +602,90 @@ test('order items reject incomplete, misbound, malformed and oversized responses
   assert.equal(cancelled, true);
 });
 
+test('orders with items paginate once per page without N+1 and preserve exact nested items', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const calls: string[] = [];
+  const provider = new EtsyProvider(config, async (url, init) => {
+    calls.push(url);
+    assert.equal(init.method, 'GET');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer 7.synthetic');
+    const offset = new URL(url).searchParams.get('offset');
+    return new Response(JSON.stringify({ count: 3, results: offset === '0' ? [
+      { receipt_id: 20, create_timestamp: 1700000000, transactions: [orderItemFixture, { transaction_id: '9007199254740993', receipt_id: 20, product_data: null }], buyer_email: 'must-not-forward' },
+      { receipt_id: 21, created_timestamp: 1700000001, transactions: [] },
+    ] : [{ receipt_id: 22, create_timestamp: 1700000002, created_timestamp: 1700000002,
+      transactions: [{ transaction_id: 25, receipt_id: 22, product_data: [] }] }] }).replaceAll('"9007199254740993"', '9007199254740993'));
+  });
+  const input = { limit: 2, offset: '0', maxCreated: '1750000000' };
+  const first = await provider.ordersWithItems(tokens, '8', input, signal());
+  assert.equal(first.count, '3'); assert.equal(first.nextOffset, '2');
+  assert.equal(first.results[0]!.transactions[1]!.transaction_id, '9007199254740993');
+  assert.equal(first.results[0]!.transactions[1]!.product_data, null);
+  assert.deepEqual(first.results[0]!.transactions[0]!.product_data![0]!.value_ids, ['9007199254740993']);
+  assert.deepEqual(first.results[1]!.transactions, []);
+  assert.equal(first.results[1]!.create_timestamp, '1700000001');
+  assert.equal(JSON.stringify(first).includes('must-not-forward'), false);
+  const last = await provider.ordersWithItems(tokens, '8', { ...input, offset: first.nextOffset! }, signal());
+  assert.equal(last.nextOffset, null); assert.equal(last.results[0]!.receipt_id, '22');
+  assert.deepEqual(last.results[0]!.transactions[0]!.product_data, []);
+  assert.deepEqual(calls, ['0', '2'].map(offset => `https://api.etsy.com/v3/application/shops/8/receipts?limit=2&offset=${offset}&max_created=1750000000&sort_on=receipt_id&sort_order=asc`));
+});
+
+test('orders with items refuse incomplete pages, invalid items, cutoff violations and bounded transport failures', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const input = { limit: 2, offset: '0', maxCreated: '1750000000' };
+  const row = { receipt_id: 20, create_timestamp: 1700000000, transactions: [orderItemFixture] };
+  const invalidRows = [
+    { transactions: undefined }, { transactions: null }, { transactions: {} }, { create_timestamp: undefined },
+    { created_timestamp: 1700000001 }, { create_timestamp: 1800000001 }, { create_timestamp: null },
+    { receipt_id: 0 }, { status: null }, { is_paid: 'true' },
+    { transactions: [orderItemFixture, orderItemFixture] },
+    { transactions: [{ ...orderItemFixture, receipt_id: 21 }] },
+    { transactions: [{ ...orderItemFixture, product_data: [null] }] },
+    { transactions: [{ ...orderItemFixture, description: 'x'.repeat(65536) }] },
+  ];
+  for (const body of [
+    ...invalidRows.map(patch => ({ count: 1, results: [{ ...row, ...patch }] })),
+    { count: 3, results: [row] }, { count: 1, results: [] }, { count: 0, results: [row] },
+    { count: '9223372036854775808', results: [row] },
+    { count: 2, results: [row, row] },
+    { count: 2, results: [{ ...row, receipt_id: 21, transactions: [] }, row] },
+    { count: 2, results: [row, { ...row, receipt_id: 21, transactions: [{ ...orderItemFixture, receipt_id: 21 }] }] },
+  ]) {
+    const provider = new EtsyProvider(config, async () => Response.json(body));
+    await assert.rejects(provider.ordersWithItems(tokens, '8', input, signal()), { code: 'upstream_unavailable' });
+  }
+  const empty = new EtsyProvider(config, async () => Response.json({ count: 0, results: [] }));
+  assert.deepEqual(await empty.ordersWithItems(tokens, '8', input, signal()), { ...input, count: '0', nextOffset: null, results: [] });
+  await assert.rejects(empty.ordersWithItems(tokens, '8', { ...input, offset: '1' }, signal()), { code: 'upstream_unavailable' });
+  const before = Math.floor(Date.now() / 1000);
+  let sentCutoff: string | null = null;
+  const serverCutoff = new EtsyProvider(config, async url => {
+    sentCutoff = new URL(url).searchParams.get('max_created');
+    return Response.json({ count: 0, results: [] });
+  });
+  const initial = await serverCutoff.ordersWithItems(tokens, '8', { ...input, maxCreated: null }, signal());
+  assert.equal(initial.maxCreated, sentCutoff);
+  assert.ok(Number(initial.maxCreated) >= before && Number(initial.maxCreated) <= Math.floor(Date.now() / 1000));
+  const noTransport = new EtsyProvider(config, async () => assert.fail('Invalid request reached provider'));
+  for (const patch of [{ offset: '01' }, { offset: -1 }, { offset: '9223372036854775808' }, { offset: '1', maxCreated: null }, { maxCreated: '946684799' }, { maxCreated: '9223372036854775807' }, { limit: 6 }, { limit: 0 }]) {
+    await assert.rejects(noTransport.ordersWithItems(tokens, '8', { ...input, ...patch }, signal()), { code: 'invalid_request' });
+  }
+  await assert.rejects(noTransport.ordersWithItems({ ...tokens, scope: 'shops_r' }, '8', input, signal()), { code: 'reconnect_required' });
+  let requests = 0;
+  const limited = new EtsyProvider(config, async () => { requests++; return new Response(null, { status: 429, headers: { 'retry-after': '17' } }); });
+  await assert.rejects(limited.ordersWithItems(tokens, '8', input, signal()), { code: 'upstream_rate_limited', retryAfterSeconds: 17 });
+  assert.equal(requests, 1);
+  let cancelled = false;
+  const partial = new EtsyProvider(config, async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"count":')); }, cancel() { cancelled = true; },
+  })));
+  await assert.rejects(partial.ordersWithItems(tokens, '8', input, AbortSignal.timeout(30)), { code: 'upstream_unavailable' });
+  assert.equal(cancelled, true);
+});
+
 test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback and lifecycle boundaries',
   { skip: !process.env.ETSY_TEST_FIXTURE_DIRECTORY, timeout: 120000 }, async t => {
   const fixture = await etsyFixture(t, config);

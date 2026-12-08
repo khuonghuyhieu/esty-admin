@@ -191,6 +191,18 @@
         }
       }
     },
+    "/v1/app/integrations/etsy/orders-with-items": {
+      "post": {
+        "operationId": "readEtsyOrdersWithItems",
+        "description": "Owner-only bounded page of receipts with all supplied nested transactions. One receipts GET, ascending receipt_id, fixed max_created; not a consistent snapshot. Missing items, oversized bodies or inconsistent pages fail, never truncate. Existing grant and final authorization apply.",
+        "security": [{"PreviewAccess": [], "AppAccessToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyOrdersRequest"}}}},
+        "responses": {
+          "200": {"description": "Validated complete page, not necessarily the complete scan", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyOrdersResponse"}}}},
+          "default": {"description": "Safe application error; no automatic retry", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AppError"}}}}
+        }
+      }
+    },
     "/v1/app/integrations/etsy/verify-read-access": {
       "post": {
         "operationId": "verifyEtsyReadAccess",
@@ -1273,6 +1285,28 @@
         "revision": {"type": "integer", "minimum": 1},
         "count": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
         "results": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyOrderItem"}}
+      }},
+      "EtsyOrdersRequest": {"type": "object", "additionalProperties": false, "required": ["expectedRevision", "limit", "offset", "maxCreated"], "properties": {
+        "expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 5},
+        "offset": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
+        "maxCreated": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{0,18}$", "description": "Null only at offset0 selects server time once; echo the returned decimal cutoff on continuation. Explicit cutoff must be at least 946684800 and no later than server time."}
+      }},
+      "EtsyOrderWithItems": {"type": "object", "additionalProperties": false, "required": ["receipt_id", "create_timestamp", "transactions"], "properties": {
+        "receipt_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "status": {"type": "string", "enum": ["paid", "completed", "open", "payment processing", "canceled", "fully refunded", "partially refunded"]},
+        "is_paid": {"type": "boolean"}, "is_shipped": {"type": "boolean"},
+        "create_timestamp": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "transactions": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyOrderItem"}}
+      }},
+      "EtsyOrdersResponse": {"type": "object", "additionalProperties": false, "required": ["shopId", "revision", "count", "limit", "offset", "maxCreated", "nextOffset", "results"], "properties": {
+        "shopId": {"$ref": "#/components/schemas/EtsyPositiveInt64"}, "revision": {"type": "integer", "minimum": 1},
+        "count": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 5},
+        "offset": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
+        "maxCreated": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "nextOffset": {"type": "string", "nullable": true, "pattern": "^(0|[1-9][0-9]{0,18})$"},
+        "results": {"type": "array", "maxItems": 5, "items": {"$ref": "#/components/schemas/EtsyOrderWithItems"}}
       }},
       "EtsySampleRequest": {"type": "object", "additionalProperties": false, "required": ["resource", "expectedRevision", "limit"], "properties": {"resource": {"type": "string", "enum": ["listings", "orders", "shipping_profiles", "processing_profiles", "transactions"]}, "expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646}, "limit": {"type": "integer", "minimum": 1, "maximum": 5}}},
       "EtsySampleListing": {"type": "object", "additionalProperties": false, "required": ["listing_id", "title", "state", "quantity"], "properties": {"listing_id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "title": {"type": "string", "nullable": true, "maxLength": 512}, "state": {"type": "string", "nullable": true, "maxLength": 64}, "quantity": {"type": "integer", "nullable": true, "minimum": 0}}},
