@@ -45,7 +45,7 @@ const itemFields: Readonly<Record<string, Project>> = {
   create_timestamp: timestamp, created_timestamp: timestamp, paid_timestamp: nullable(timestamp), shipped_timestamp: nullable(timestamp),
   quantity: nonnegative, listing_image_id: nullable(positive), receipt_id: positive, is_digital: flag, file_data: text,
   listing_id: nullable(nonnegative), transaction_type: text, product_id: nullable(positive), sku: nullable(text),
-  price: money, shipping_cost: money, variations: array(variation), product_data: array(productData),
+  price: money, shipping_cost: money, variations: array(variation), product_data: nullable(array(productData)),
   shipping_profile_id: nullable(positive), min_processing_days: nullable(nonnegative), max_processing_days: nullable(nonnegative),
   shipping_method: nullable(text), shipping_upgrade: nullable(text), expected_ship_date: nullable(timestamp), buyer_coupon: float, shop_coupon: float,
 };
