@@ -59,9 +59,8 @@ export function projectOrders(value: Record<string, unknown>, page: Page) {
       transactions.add(item.transaction_id);
     }
     const result: components['schemas']['EtsyOrderWithItems'] = { receipt_id, create_timestamp, transactions: items };
-    if (Object.hasOwn(fields, 'status')) {
-      diagnostic?.enter('receipt', 'invalid_value', 'status');
-      if (typeof fields.status !== 'string' || !['paid', 'completed', 'open', 'payment processing', 'canceled', 'fully refunded', 'partially refunded'].includes(fields.status)) return fail();
+    if (Object.hasOwn(fields, 'status') && typeof fields.status === 'string'
+      && ['paid', 'completed', 'open', 'payment processing', 'canceled', 'fully refunded', 'partially refunded'].includes(fields.status)) {
       result.status = fields.status as typeof result.status;
     }
     for (const key of ['is_paid', 'is_shipped'] as const) {

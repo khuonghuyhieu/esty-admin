@@ -176,3 +176,9 @@ The original coordinator-run Luna review reported one confirmed P2: cached recei
 - [x] T060 Check clean task worktree/base, create the authorized diagnostic branch and record the bounded design before code.
 - [x] T061 Add one request-correlated private structural failure diagnostic without changing public or validation behavior.
 - [x] T062 Verify native error-envelope correlation, representative failures/redaction and existing successes; record results and freeze for coordinator review. Node24 build0; focused36/36 with29 native HTTP failure subcases, zero skips; loopback app closed. Independent Luna review and hosted diagnosis remain coordinator-owned.
+
+## Optional receipt status compatibility
+
+- [x] T063 Verify the clean authorized base and record the reported correlated status failure plus the bounded optional-field plan before code.
+- [x] T064 Preserved all seven recognized status values; unsupported/malformed status is omitted without receipt/item loss. Existing provider and native diagnostic regressions preserve all other guards.
+- [x] T065 Node24.22.1 build0 and focused36/36 passed, including29 native HTTP failure subcases and24 successful status/item combinations; separate emitted smoke passed. [Exact evidence and boundaries](plan.md#optional-receipt-status-compatibility--bounded-fix) retained; SOURCE FROZEN / return ownership to `t1ph`. Coordinator alone runs Luna; no publication, live traffic, deployment or worker.
