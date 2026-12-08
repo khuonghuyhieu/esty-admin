@@ -179,6 +179,18 @@
         }
       }
     },
+    "/v1/app/integrations/etsy/order-items": {
+      "post": {
+        "operationId": "readEtsyOrderItems",
+        "description": "Current Owner only, complete receipt-bound item projection using the saved three-scope grant. All int64 values are exact decimal strings. Missing optional fields and documented nulls are preserved. No receipt contact/address data, arbitrary URL, clipping, asset fetch or persistence.",
+        "security": [{"PreviewAccess": [], "AppAccessToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyOrderItemsRequest"}}}},
+        "responses": {
+          "200": {"description": "All items for the requested receipt; count equals results length", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyOrderItemsResponse"}}}},
+          "default": {"description": "Safe error, including oversized, incomplete or malformed upstream response", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AppError"}}}}
+        }
+      }
+    },
     "/v1/app/integrations/etsy/verify-read-access": {
       "post": {
         "operationId": "verifyEtsyReadAccess",
@@ -1195,6 +1207,73 @@
           "observedAt": {"type": "string", "format": "date-time"}
         }
       },
+      "EtsyInt64": {"type": "string", "pattern": "^(0|-?[1-9][0-9]{0,18})$", "description": "Exact signed int64 decimal, bounded to -9223372036854775808 through 9223372036854775807."},
+      "EtsyNonnegativeInt64": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,18})$", "description": "Exact decimal integer from 0 through 9223372036854775807."},
+      "EtsyPositiveInt64": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$", "description": "Exact decimal integer from 1 through 9223372036854775807."},
+      "EtsyOrderItemsRequest": {"type": "object", "additionalProperties": false, "required": ["expectedRevision", "receiptId"], "properties": {
+        "expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646},
+        "receiptId": {"$ref": "#/components/schemas/EtsyPositiveInt64"}
+      }},
+      "EtsyItemMoney": {"type": "object", "additionalProperties": false, "properties": {
+        "amount": {"$ref": "#/components/schemas/EtsyInt64"},
+        "divisor": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
+        "currency_code": {"type": "string"}
+      }},
+      "EtsyItemVariation": {"type": "object", "additionalProperties": false, "properties": {
+        "property_id": {"$ref": "#/components/schemas/EtsyInt64"},
+        "value_id": {"type": "string", "nullable": true, "pattern": "^(0|-?[1-9][0-9]{0,18})$"},
+        "formatted_name": {"type": "string"},
+        "formatted_value": {"type": "string"},
+        "question_id": {"type": "string", "nullable": true, "pattern": "^(0|-?[1-9][0-9]{0,18})$"},
+        "mime_type": {"type": "string", "nullable": true, "enum": ["image/jpeg", "image/png", "image/gif", "image/svg+xml", "image/heif", "image/heic", "application/pdf", null]}
+      }},
+      "EtsyItemProductData": {"type": "object", "additionalProperties": false, "properties": {
+        "property_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "property_name": {"type": "string", "nullable": true},
+        "scale_id": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{0,18}$"},
+        "scale_name": {"type": "string", "nullable": true},
+        "value_ids": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyPositiveInt64"}},
+        "values": {"type": "array", "items": {"type": "string"}}
+      }},
+      "EtsyOrderItem": {"type": "object", "additionalProperties": false, "required": ["transaction_id", "receipt_id"], "properties": {
+        "transaction_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "title": {"type": "string", "nullable": true},
+        "description": {"type": "string", "nullable": true},
+        "seller_user_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "buyer_user_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "create_timestamp": {"type": "string", "pattern": "^[1-9][0-9]{8,18}$", "description": "Exact int64 epoch seconds, minimum 946684800."},
+        "created_timestamp": {"type": "string", "pattern": "^[1-9][0-9]{8,18}$", "description": "Exact int64 epoch seconds, minimum 946684800."},
+        "paid_timestamp": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{8,18}$", "description": "Exact int64 epoch seconds, minimum 946684800."},
+        "shipped_timestamp": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{8,18}$", "description": "Exact int64 epoch seconds, minimum 946684800."},
+        "quantity": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
+        "listing_image_id": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{0,18}$"},
+        "receipt_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "is_digital": {"type": "boolean"},
+        "file_data": {"type": "string"},
+        "listing_id": {"type": "string", "nullable": true, "pattern": "^(0|[1-9][0-9]{0,18})$"},
+        "transaction_type": {"type": "string"},
+        "product_id": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{0,18}$"},
+        "sku": {"type": "string", "nullable": true},
+        "price": {"$ref": "#/components/schemas/EtsyItemMoney"},
+        "shipping_cost": {"$ref": "#/components/schemas/EtsyItemMoney"},
+        "variations": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyItemVariation"}},
+        "product_data": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyItemProductData"}},
+        "shipping_profile_id": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{0,18}$"},
+        "min_processing_days": {"type": "string", "nullable": true, "pattern": "^(0|[1-9][0-9]{0,18})$"},
+        "max_processing_days": {"type": "string", "nullable": true, "pattern": "^(0|[1-9][0-9]{0,18})$"},
+        "shipping_method": {"type": "string", "nullable": true},
+        "shipping_upgrade": {"type": "string", "nullable": true},
+        "expected_ship_date": {"type": "string", "nullable": true, "pattern": "^[1-9][0-9]{8,18}$", "description": "Exact int64 epoch seconds, minimum 946684800."},
+        "buyer_coupon": {"type": "number", "minimum": -3.4028234663852886e38, "maximum": 3.4028234663852886e38},
+        "shop_coupon": {"type": "number", "minimum": -3.4028234663852886e38, "maximum": 3.4028234663852886e38}
+      }},
+      "EtsyOrderItemsResponse": {"type": "object", "additionalProperties": false, "required": ["shopId", "receiptId", "revision", "count", "results"], "properties": {
+        "shopId": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "receiptId": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "revision": {"type": "integer", "minimum": 1},
+        "count": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
+        "results": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyOrderItem"}}
+      }},
       "EtsySampleRequest": {"type": "object", "additionalProperties": false, "required": ["resource", "expectedRevision", "limit"], "properties": {"resource": {"type": "string", "enum": ["listings", "orders", "shipping_profiles", "processing_profiles", "transactions"]}, "expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646}, "limit": {"type": "integer", "minimum": 1, "maximum": 5}}},
       "EtsySampleListing": {"type": "object", "additionalProperties": false, "required": ["listing_id", "title", "state", "quantity"], "properties": {"listing_id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "title": {"type": "string", "nullable": true, "maxLength": 512}, "state": {"type": "string", "nullable": true, "maxLength": 64}, "quantity": {"type": "integer", "nullable": true, "minimum": 0}}},
       "EtsySampleOrder": {"type": "object", "additionalProperties": false, "required": ["receipt_id", "status", "is_paid", "is_shipped"], "properties": {"receipt_id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}, "status": {"type": "string", "nullable": true, "maxLength": 64}, "is_paid": {"type": "boolean", "nullable": true}, "is_shipped": {"type": "boolean", "nullable": true}}},
