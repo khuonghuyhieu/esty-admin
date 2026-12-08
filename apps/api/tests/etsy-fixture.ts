@@ -19,6 +19,22 @@ import { createApplication } from './helpers.js';
 import { syntheticAuthPeer } from './app-auth-fixture.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
+export const orderItemFixture = {
+  transaction_id: 23, title: 'Personalized paper', description: '<script>inert item text</script>',
+  seller_user_id: 7, buyer_user_id: 777, create_timestamp: 1700000000, created_timestamp: 1700000000,
+  paid_timestamp: null, shipped_timestamp: null, quantity: 0, listing_image_id: null, receipt_id: 20,
+  is_digital: false, file_data: '', listing_id: 0, transaction_type: 'listing', product_id: null, sku: null,
+  price: { amount: 0, divisor: 100, currency_code: 'USD' },
+  shipping_cost: { amount: -1, divisor: 0, currency_code: 'USD' },
+  variations: [
+    { property_id: 54, value_id: null, formatted_name: 'Your text', formatted_value: 'Tên riêng', question_id: 42, mime_type: null },
+    { property_id: 54, value_id: null, formatted_name: 'Your image', formatted_value: 'https://assets.example.invalid/personalization.png', question_id: 43, mime_type: 'image/png' },
+  ],
+  product_data: [{ property_id: 1, property_name: null, scale_id: null, scale_name: null, value_ids: ['9007199254740993'], values: ['Blue'] }],
+  shipping_profile_id: null, min_processing_days: 0, max_processing_days: null,
+  shipping_method: null, shipping_upgrade: null, expected_ship_date: null, buyer_coupon: 0, shop_coupon: 1.25,
+};
+
 // Test-only011 extension of the owned006 Auth lifecycle. Etsy is simulated;
 // Auth, application HTTP, current membership and persistence remain real.
 export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace: string, authOrigin: string,
@@ -104,6 +120,16 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
       return json({ count: 1, results: [{ transaction_id: 23, receipt_id: 20, title: 'Synthetic listing',
         quantity: 1, buyer_user_id: 777, file_data: 'never-display' }] });
     }
+    if (url.pathname === '/v3/application/shops/8/receipts/20/transactions') {
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.search, '');
+      return json({ count: 2, results: [
+        { ...orderItemFixture, buyer_email: 'private@example.invalid', formatted_address: 'must-not-forward' },
+        { transaction_id: 24, receipt_id: 20, title: 'Second item', listing_id: null, quantity: 2 },
+      ] });
+    }
+    if (url.pathname === '/v3/application/shops/8/receipts/21/transactions') return json({ count: 0, results: [] });
+    if (url.pathname === '/v3/application/shops/8/receipts/22/transactions') return json({ count: 2, results: [{ transaction_id: 25, receipt_id: 22 }] });
     throw new Error('Unapproved synthetic Etsy endpoint.');
   };
   async function membership(allowed: boolean) {

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { EtsyConfig } from '../config/config.js';
 import { EtsyFailure } from './credentials.js';
+import { projectOrderItems } from './order-items.js';
 
 export const ETSY_READ_SCOPE = 'shops_r listings_r transactions_r';
 const samplePaths = {
@@ -225,6 +226,14 @@ export class EtsyProvider {
     }
   }
 
+  async orderItems(tokens: EtsyTokens, shopId: string, receiptId: string, signal: AbortSignal) {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    const boundReceipt = etsyId(receiptId);
+    const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts/${boundReceipt}/transactions`,
+      { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
+    return projectOrderItems(result, boundReceipt);
+  }
+
   private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false,
     observedStatus?: (status: number) => void): Promise<Record<string, unknown>> {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
@@ -269,7 +278,8 @@ export class EtsyProvider {
       }
       const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
       const parsed: unknown = JSON.parse(text, (_key: string, value: unknown, context?: { source: string }) => {
-        if (typeof value === 'number' && !Number.isSafeInteger(value) && context && /^\d+$/.test(context.source)) return context.source;
+        if (typeof value === 'number' && !Number.isSafeInteger(value) && context && /^-?\d+$/.test(context.source)
+          && _key !== 'buyer_coupon' && _key !== 'shop_coupon') return context.source;
         return value;
       });
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();

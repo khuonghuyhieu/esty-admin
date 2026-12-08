@@ -148,6 +148,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/integrations/etsy/order-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Current Owner only, complete receipt-bound item projection using the saved three-scope grant. All int64 values are exact decimal strings. Missing optional fields and documented nulls are preserved. No receipt contact/address data, arbitrary URL, clipping, asset fetch or persistence. */
+        post: operations["readEtsyOrderItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/integrations/etsy/verify-read-access": {
         parameters: {
             query?: never;
@@ -517,6 +534,82 @@ export interface components {
             revision: number;
             /** Format: date-time */
             observedAt: string;
+        };
+        /** @description Exact signed int64 decimal, bounded to -9223372036854775808 through 9223372036854775807. */
+        EtsyInt64: string;
+        /** @description Exact decimal integer from 0 through 9223372036854775807. */
+        EtsyNonnegativeInt64: string;
+        /** @description Exact decimal integer from 1 through 9223372036854775807. */
+        EtsyPositiveInt64: string;
+        EtsyOrderItemsRequest: {
+            expectedRevision: number;
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+        };
+        EtsyItemMoney: {
+            amount?: components["schemas"]["EtsyInt64"];
+            divisor?: components["schemas"]["EtsyNonnegativeInt64"];
+            currency_code?: string;
+        };
+        EtsyItemVariation: {
+            property_id?: components["schemas"]["EtsyInt64"];
+            value_id?: string | null;
+            formatted_name?: string;
+            formatted_value?: string;
+            question_id?: string | null;
+            /** @enum {string|null} */
+            mime_type?: "image/jpeg" | "image/png" | "image/gif" | "image/svg+xml" | "image/heif" | "image/heic" | "application/pdf" | null;
+        };
+        EtsyItemProductData: {
+            property_id?: components["schemas"]["EtsyPositiveInt64"];
+            property_name?: string | null;
+            scale_id?: string | null;
+            scale_name?: string | null;
+            value_ids?: components["schemas"]["EtsyPositiveInt64"][];
+            values?: string[];
+        };
+        EtsyOrderItem: {
+            transaction_id: components["schemas"]["EtsyPositiveInt64"];
+            title?: string | null;
+            description?: string | null;
+            seller_user_id?: components["schemas"]["EtsyPositiveInt64"];
+            buyer_user_id?: components["schemas"]["EtsyPositiveInt64"];
+            /** @description Exact int64 epoch seconds, minimum 946684800. */
+            create_timestamp?: string;
+            /** @description Exact int64 epoch seconds, minimum 946684800. */
+            created_timestamp?: string;
+            /** @description Exact int64 epoch seconds, minimum 946684800. */
+            paid_timestamp?: string | null;
+            /** @description Exact int64 epoch seconds, minimum 946684800. */
+            shipped_timestamp?: string | null;
+            quantity?: components["schemas"]["EtsyNonnegativeInt64"];
+            listing_image_id?: string | null;
+            receipt_id: components["schemas"]["EtsyPositiveInt64"];
+            is_digital?: boolean;
+            file_data?: string;
+            listing_id?: string | null;
+            transaction_type?: string;
+            product_id?: string | null;
+            sku?: string | null;
+            price?: components["schemas"]["EtsyItemMoney"];
+            shipping_cost?: components["schemas"]["EtsyItemMoney"];
+            variations?: components["schemas"]["EtsyItemVariation"][];
+            product_data?: components["schemas"]["EtsyItemProductData"][];
+            shipping_profile_id?: string | null;
+            min_processing_days?: string | null;
+            max_processing_days?: string | null;
+            shipping_method?: string | null;
+            shipping_upgrade?: string | null;
+            /** @description Exact int64 epoch seconds, minimum 946684800. */
+            expected_ship_date?: string | null;
+            buyer_coupon?: number;
+            shop_coupon?: number;
+        };
+        EtsyOrderItemsResponse: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            revision: number;
+            count: components["schemas"]["EtsyNonnegativeInt64"];
+            results: components["schemas"]["EtsyOrderItem"][];
         };
         EtsySampleRequest: {
             /** @enum {string} */
@@ -1128,6 +1221,39 @@ export interface operations {
                 };
             };
             /** @description Safe application error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+        };
+    };
+    readEtsyOrderItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EtsyOrderItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description All items for the requested receipt; count equals results length */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtsyOrderItemsResponse"];
+                };
+            };
+            /** @description Safe error, including oversized, incomplete or malformed upstream response */
             default: {
                 headers: {
                     [name: string]: unknown;

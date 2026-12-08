@@ -573,6 +573,24 @@ export class EtsyService {
     }
   }
 
+  async orderItems(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
+    const input = record(body, ['expectedRevision', 'receiptId']);
+    const expected = this.expected(input.expectedRevision);
+    if (typeof input.receiptId !== 'string') throw new EtsyFailure('invalid_request');
+    const receiptId = etsyId(input.receiptId);
+    const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
+    try {
+      const result = await this.provider.orderItems(tokens, connection.intended_shop_id, receiptId, signal);
+      await this.database.transaction(signal, currentGrant);
+      return { shopId: connection.intended_shop_id, receiptId, revision: connection.revision, ...result };
+    } catch (error) {
+      if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
+        await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);
+      }
+      throw error;
+    }
+  }
+
   private async recordReadCooldown(retry: number | undefined, signal: AbortSignal, currentGrant: (client: PoolClient) => Promise<void>) {
     return this.database.transaction(signal, async client => {
       await currentGrant(client);

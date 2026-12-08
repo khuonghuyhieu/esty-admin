@@ -5,7 +5,7 @@ import type { TestContext } from 'node:test';
 import { parseEtsyConfig } from '../src/config/config.js';
 import { EtsyCredentials, EtsyFailure } from '../src/etsy/credentials.js';
 import { etsyId, EtsyProvider } from '../src/etsy/provider.js';
-import { etsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
+import { etsyFixture, strictDatabaseFixture, orderItemFixture } from './etsy-fixture.js';
 import { EtsyService } from '../src/etsy/service.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
 import { AppError } from '../src/app-foundation/application/errors.js';
@@ -517,6 +517,80 @@ test('Etsy samples use fixed read paths and project lossless IDs without buyer d
   await assert.rejects(provider.readSample(tokens, '8', 'orders', 6, signal()), { code: 'invalid_request' });
   await assert.rejects(provider.readSample({ ...tokens, scope: 'shops_r' }, '8', 'orders', 1, signal()), { code: 'reconnect_required' });
   assert.deepEqual(calls, ['https://api.etsy.com/v3/application/shops/8/listings?limit=1', 'https://api.etsy.com/v3/application/shops/8/receipts?limit=2']);
+});
+
+test('order items preserve full nested data and exact signed int64 values without forwarding contact fields', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic-refresh', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const provider = new EtsyProvider(config, async (url, init) => {
+    assert.equal(url, 'https://api.etsy.com/v3/application/shops/8/receipts/20/transactions');
+    assert.equal(init.method, 'GET'); assert.equal(init.redirect, 'error');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer 7.synthetic');
+    const body = JSON.stringify({ count: 2, results: [
+      { ...orderItemFixture, buyer_email: 'must-not-forward', price: { amount: '-9223372036854775808', divisor: 100, currency_code: 'USD', email: 'must-not-forward' } },
+      { transaction_id: '9007199254740993', receipt_id: 20, listing_id: null },
+    ] }).replaceAll('"9007199254740993"', '9007199254740993').replace('"-9223372036854775808"', '-9223372036854775808');
+    return new Response(body);
+  });
+  const result = await provider.orderItems(tokens, '8', '20', signal());
+  assert.equal(result.count, '2');
+  assert.equal(result.results[0]!.listing_id, '0');
+  assert.equal(result.results[0]!.quantity, '0');
+  assert.equal(result.results[0]!.is_digital, false);
+  assert.equal(result.results[0]!.price!.amount, '-9223372036854775808');
+  assert.equal(result.results[0]!.shipping_cost!.divisor, '0');
+  assert.equal(result.results[0]!.paid_timestamp, null);
+  assert.equal(result.results[0]!.created_timestamp, '1700000000');
+  assert.equal(result.results[0]!.buyer_user_id, '777');
+  assert.equal(result.results[0]!.buyer_coupon, 0);
+  assert.equal(result.results[0]!.shop_coupon, 1.25);
+  assert.deepEqual(result.results[0]!.product_data![0]!.value_ids, ['9007199254740993']);
+  assert.deepEqual(result.results[0]!.variations, [
+    { property_id: '54', value_id: null, formatted_name: 'Your text', formatted_value: 'Tên riêng', question_id: '42', mime_type: null },
+    { property_id: '54', value_id: null, formatted_name: 'Your image', formatted_value: 'https://assets.example.invalid/personalization.png', question_id: '43', mime_type: 'image/png' },
+  ]);
+  assert.deepEqual(result.results[1], { transaction_id: '9007199254740993', receipt_id: '20', listing_id: null });
+  assert.deepEqual(Object.keys(result.results[0]!).sort(), [
+    'transaction_id', 'title', 'description', 'seller_user_id', 'buyer_user_id', 'create_timestamp', 'created_timestamp',
+    'paid_timestamp', 'shipped_timestamp', 'quantity', 'listing_image_id', 'receipt_id', 'is_digital', 'file_data', 'listing_id',
+    'transaction_type', 'product_id', 'sku', 'price', 'shipping_cost', 'variations', 'product_data', 'shipping_profile_id',
+    'min_processing_days', 'max_processing_days', 'shipping_method', 'shipping_upgrade', 'expected_ship_date', 'buyer_coupon', 'shop_coupon',
+  ].sort());
+  assert.equal(JSON.stringify(result).includes('must-not-forward'), false);
+});
+
+test('order items reject incomplete, misbound, malformed and oversized responses without truncation', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic-refresh', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  for (const bad of [
+    { receipt_id: 21 }, { transaction_id: 0 }, { transaction_id: '9223372036854775808' },
+    { listing_id: -1 }, { listing_id: false }, { quantity: null }, { quantity: 0.5 }, { create_timestamp: 946684799 },
+    { is_digital: 0 }, { title: 1 }, { buyer_user_id: null }, { price: null }, { price: { amount: '-9223372036854775809' } },
+    { shipping_cost: { divisor: -1 } }, { product_data: [{ value_ids: [0] }] }, { product_data: [{ values: [null] }] },
+    { variations: [{ mime_type: 'text/html' }] }, { variations: [{ question_id: false }] }, { variations: null },
+    { buyer_coupon: '0' }, { shop_coupon: 3.5e38 }, { description: 'x'.repeat(65536) },
+  ]) {
+    const provider = new EtsyProvider(config, async () => Response.json({ count: 1, results: [{ ...orderItemFixture, ...bad }] }));
+    await assert.rejects(provider.orderItems(tokens, '8', '20', signal()), { code: 'upstream_unavailable' });
+  }
+  for (const body of [{ count: 2, results: [orderItemFixture] }, { count: 0, results: [orderItemFixture] },
+    { count: 1, results: [] }, { count: 2, results: [orderItemFixture, orderItemFixture] }]) {
+    const provider = new EtsyProvider(config, async () => Response.json(body));
+    await assert.rejects(provider.orderItems(tokens, '8', '20', signal()), { code: 'upstream_unavailable' });
+  }
+  const empty = new EtsyProvider(config, async () => Response.json({ count: 0, results: [] }));
+  assert.deepEqual(await empty.orderItems(tokens, '8', '20', signal()), { count: '0', results: [] });
+  const noTransport = new EtsyProvider(config, async () => assert.fail('Invalid request reached provider'));
+  await assert.rejects(noTransport.orderItems(tokens, '8', '../20', signal()), { code: 'invalid_request' });
+  await assert.rejects(noTransport.orderItems({ ...tokens, scope: 'shops_r' }, '8', '20', signal()), { code: 'reconnect_required' });
+  const limited = new EtsyProvider(config, async () => new Response(null, { status: 429, headers: { 'retry-after': '3' } }));
+  await assert.rejects(limited.orderItems(tokens, '8', '20', signal()), { code: 'upstream_rate_limited', retryAfterSeconds: 3 });
+  let cancelled = false;
+  const partial = new EtsyProvider(config, async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"count":')); }, cancel() { cancelled = true; },
+  })));
+  await assert.rejects(partial.orderItems(tokens, '8', '20', AbortSignal.timeout(30)), { code: 'upstream_unavailable' });
+  assert.equal(cancelled, true);
 });
 
 test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback and lifecycle boundaries',
@@ -1236,6 +1310,54 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
       assert.deepEqual(result.body, { resource: 'orders', shopId: '8', revision, count: 1,
         results: [{ receipt_id: '42', status: 'paid', is_paid: true, is_shipped: false }] });
       assert.deepEqual(calls.slice(before), ['/v3/application/shops/8/receipts?limit=1']);
+    } finally { state.handler = undefined; }
+    await disconnect();
+  });
+
+  await t.test('order items endpoint enforces current Owner and receipt binding with complete multi-item output', async () => {
+    await connect();
+    const revision = (await current()).revision;
+    assert.ok(typeof revision === 'number' && revision > 0);
+    const input = { expectedRevision: revision, receiptId: '20' };
+    const before = calls.length;
+    await admin.query("UPDATE app_private.memberships SET role_code='member',revision=revision+1 WHERE user_id=$1", [fixture.member]);
+    assert.equal((await api('/order-items', 'member', input)).status, 403);
+    await admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE user_id=$1", [fixture.member]);
+    for (const invalid of [{ shopId: '9' }, { limit: 1 }, { receiptId: 20 }, { receiptId: '0' }, { receiptId: '9223372036854775808' }]) {
+      assert.equal((await api('/order-items', 'owner', { ...input, ...invalid })).status, 400);
+    }
+    assert.equal((await api('/order-items', 'owner', { ...input, expectedRevision: revision - 1 })).status, 409);
+    assert.equal(calls.length, before);
+    let body: unknown = { count: 2, results: [{ ...orderItemFixture, buyer_email: 'private-contact' }, { transaction_id: 24, receipt_id: 20, listing_id: null }] };
+    state.handler = (request, response) => {
+      if (request.url !== '/v3/application/shops/8/receipts/20/transactions') return false;
+      response.end(JSON.stringify(body)); return true;
+    };
+    try {
+      const result = await api('/order-items', 'owner', input);
+      assert.equal(result.status, 200);
+      assert.match(result.headers.get('cache-control') ?? '', /no-store/);
+      assert.equal(result.body.shopId, '8'); assert.equal(result.body.receiptId, '20'); assert.equal(result.body.count, '2');
+      const items = result.body.results as Array<Record<string, unknown>>;
+      assert.equal(items[0]!.listing_id, '0'); assert.equal(items[0]!.buyer_user_id, '777');
+      assert.deepEqual(items[1], { transaction_id: '24', receipt_id: '20', listing_id: null });
+      assert.equal(JSON.stringify(result.body).includes('private-contact'), false);
+      assert.deepEqual(calls.slice(before), ['/v3/application/shops/8/receipts/20/transactions']);
+      for (const rejected of [
+        { count: 1, results: [{ transaction_id: 25, receipt_id: 21 }] },
+        { count: 2, results: [orderItemFixture] },
+      ]) {
+        body = rejected;
+        assert.equal((await api('/order-items', 'owner', input)).status, 503);
+      }
+      body = { count: 1, results: [orderItemFixture] };
+      state.handler = async (request, response) => {
+        if (request.url !== '/v3/application/shops/8/receipts/20/transactions') return false;
+        await admin.query("UPDATE app_private.memberships SET role_code='member',revision=revision+1 WHERE user_id=$1", [fixture.owner]);
+        response.end(JSON.stringify(body)); return true;
+      };
+      assert.equal((await api('/order-items', 'owner', input)).status, 403);
+      await admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE user_id=$1", [fixture.owner]);
     } finally { state.handler = undefined; }
     await disconnect();
   });
