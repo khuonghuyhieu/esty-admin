@@ -1,5 +1,32 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## Optional receipt status compatibility — bounded fix
+
+**Authority and observed failure.** Sole-writer source/local increment on `fix/etsy-orders-receipt-status` from verified clean `origin/main@99af35d9747fe66354d7621c0ba6c9652af9dd76`. Coordinator reports BE deploy48025458446 succeeded and deployment `dpl_8tn8i6KSM3A3YwpKXB68aGBYD4n3` correlated requestId `6d19d3e5-5570-4d2a-826f-f95f957cc994` with `receipt/invalid_value/status/providerStatus200` and backend503. The raw provider status is intentionally unavailable; do not infer its value or repeat live traffic.
+
+**Decision before code.** Receipt status is optional display metadata. Preserve exactly the existing seven recognized strings; omit absent, unknown or malformed status without coercion or forwarding unsupported raw data. Preserve the receipt and full nested items. Keep required identity/timestamp/items, boolean fields, pagination, body/deadline, saved-grant/Owner/final-authority and diagnostic privacy checks unchanged. The existing optional contract/BFF needs no change or regeneration; no FE, workflow, settings, secrets, publication, deployment or worker.
+
+**Focused proof.** Extend existing provider successes for every recognized value, absence and unsupported string/null/number/boolean/array/object values with exact receipt/item preservation. Remove status from fatal-field fixtures; retain other failures, including malformed status alongside malformed `is_paid`, producing the existing correlated private log and503. Extend the existing native loopback diagnostic journey for successful omission/no logs, known/missing values and preserved nested items. Run installed Node24 build and only affected provider/diagnostic tests; record actual evidence and return SOURCE FROZEN to `t1ph` for coordinator-owned Luna review.
+
+**Actual verification — SOURCE FROZEN / READY_FOR_REVIEW.** Node24.22.1/Darwin-arm64, isolated temporary source copy with existing dependencies, task-local HOME/TMPDIR0700 and no install/shared-service use. Before the source fix, the extended existing provider test failed with `EtsyFailure upstream_unavailable / 503` on unsupported status; baseline build exited0. After the minimal projection change, native build/migration-manifest check exited0 and the focused selection passed **36/36, zero failures/skips**. All seven known strings remain exact;18 provider status cases cover known/missing/unknown/malformed values without coercion, receipt loss or nested-item loss.
+
+The existing native loopback Nest journey exercised29 failure subcases and24 successful combinations of item shapes and known/missing/unsupported statuses. Unsupported status produced200, omitted the property and emitted no failure log. Malformed status alongside invalid `is_paid` still produced503 and exactly one correlated `receipt/invalid_value/is_paid/providerStatus200` diagnostic without raw-value disclosure. Existing required-field/item/pagination, authorization/final-demotion, transport/timeout, cooldown and log-isolation checks passed. The loopback server closed via its existing teardown. Auth verification, database responses and provider transport were synthetic; no PostgreSQL or hosted/provider acceptance is claimed.
+
+A separate stdin smoke executed emitted `projectOrders` under `diagnoseOrders`: malformed status was absent while exact receipt/transaction IDs and nullable product data survived; invalid `is_paid` still threw503 with the correct private field diagnostic and no unsupported-status content. No transport was invoked and no smoke script was retained.
+
+Evidence root: `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-receipt-status-86nz1fxr`; `freeze.json` binds the four changed paths and retained logs, and `commands.json` records the exact environment/argv and stdin smoke recipe. Commands used the installed `/Users/khuonghuyhieu/.npm/_npx/ef8b185be06dfeb4/node_modules/node/bin/node` first on PATH in the isolated source root:
+
+```sh
+npm run build --workspace=@esty-admin/api
+node --test --test-name-pattern='orders with items paginate' apps/api/build/tests/etsy.test.js # failing before
+npm run build --workspace=@esty-admin/api
+node --test --test-name-pattern='orders diagnostics|orders with items|order items preserve|order items reject|Etsy samples use' apps/api/build/tests/etsy.test.js
+node --input-type=module # emitted projector/diagnostic smoke supplied on stdin
+```
+
+No incidental build/test failure occurred beyond the expected failing-before regression. The change is confined to `apps/api/src/etsy/orders.ts`, existing `apps/api/tests/etsy.test.ts` and this feature's plan/tasks. Existing optional schema/BFF and generated contracts, FE, shared README/PROJECT_STATE, required-field/auth/item/pagination guards and prior evidence remain unchanged. No extensive unrelated suite, secret/settings read, live traffic, publication, deployment, additional worker or reviewer. **STOP WRITES / NO_INFLIGHT**; return ownership to coordinator `t1ph` for Luna review.
+
+
 ## Orders-with-items private diagnostics — approved bounded increment
 
 **Problem:** Coordinator t1ph reports four production503 responses on the PR29 deployment, while saved status and read-sample return200; no matching runtime log, including the limit1 fault `f0b8f363-17e0-45e4-99ac-e6f2be50065b`. The production cause is unknown and will not be inferred from synthetic data. The clean task worktree was checked and branch `fix/etsy-orders-with-items-diagnostics` created from supplied/authenticated `origin/main@3f9f0238c6c111c2120d6b2df0f55a7248d2887c`.

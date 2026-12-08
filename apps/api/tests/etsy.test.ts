@@ -638,6 +638,22 @@ test('orders with items paginate once per page without N+1 and preserve exact ne
   assert.equal(last.nextOffset, null); assert.equal(last.results[0]!.receipt_id, '22');
   assert.deepEqual(last.results[0]!.transactions[0]!.product_data, []);
   assert.deepEqual(calls, ['0', '2'].map(offset => `https://api.etsy.com/v3/application/shops/8/receipts?limit=2&offset=${offset}&max_created=1750000000&sort_on=receipt_id&sort_order=asc`));
+  const statusCases: Array<[unknown, string | undefined]> = [
+    ['paid', 'paid'], ['completed', 'completed'], ['open', 'open'], ['payment processing', 'payment processing'],
+    ['canceled', 'canceled'], ['fully refunded', 'fully refunded'], ['partially refunded', 'partially refunded'],
+    [undefined, undefined], ['unsupported-status', undefined], ['', undefined], ['PAID', undefined], [' paid ', undefined],
+    [null, undefined], [0, undefined], [false, undefined], [[], undefined], [['paid'], undefined], [{ status: 'paid' }, undefined],
+  ];
+  for (const [status, expectedStatus] of statusCases) {
+    const statusProvider = new EtsyProvider(config, async () => Response.json({ count: 1, results: [
+      { receipt_id: 20, create_timestamp: 1700000000, status, transactions: [orderItemFixture] },
+    ] }));
+    const result = await statusProvider.ordersWithItems(tokens, '8', input, signal());
+    assert.deepEqual(result, { ...input, count: '1', nextOffset: null, results: [{
+      receipt_id: '20', create_timestamp: '1700000000', transactions: [first.results[0]!.transactions[0]],
+      ...(expectedStatus === undefined ? {} : { status: expectedStatus }),
+    }] });
+  }
 });
 
 test('orders with items refuse incomplete pages, invalid items, cutoff violations and bounded transport failures', async () => {
@@ -648,7 +664,7 @@ test('orders with items refuse incomplete pages, invalid items, cutoff violation
   const invalidRows = [
     { transactions: undefined }, { transactions: null }, { transactions: {} }, { create_timestamp: undefined },
     { created_timestamp: 1700000001 }, { create_timestamp: 1800000001 }, { create_timestamp: null },
-    { receipt_id: 0 }, { status: null }, { is_paid: 'true' },
+    { receipt_id: 0 }, { is_paid: 'true' },
     { transactions: [orderItemFixture, orderItemFixture] },
     { transactions: [{ ...orderItemFixture, receipt_id: 21 }] },
     { transactions: [{ ...orderItemFixture, product_data: [null] }] },
@@ -773,7 +789,7 @@ test('orders diagnostics correlate native HTTP failures with bounded private str
     bodyCase('null transactions', { count: 1, results: [{ ...row, transactions: null }] }, 'receipt', 'array_required', 'transactions'),
     bodyCase('missing transactions', { count: 1, results: [{ receipt_id: 20, create_timestamp: 1700000000 }] }, 'receipt', 'array_required', 'transactions'),
     bodyCase('invalid receipt ID', { count: 1, results: [{ ...row, receipt_id: sentinel }] }, 'receipt', 'invalid_value', 'receipt_id'),
-    bodyCase('invalid status', { count: 1, results: [{ ...row, status: sentinel }] }, 'receipt', 'invalid_value', 'status'),
+    bodyCase('invalid paid flag with malformed optional status', { count: 1, results: [{ ...row, status: { raw: sentinel }, is_paid: sentinel }] }, 'receipt', 'invalid_value', 'is_paid'),
     bodyCase('timestamp conflict', { count: 1, results: [{ ...row, created_timestamp: 1700000001 }] }, 'receipt', 'timestamp_conflict', 'created_timestamp'),
     bodyCase('after cutoff', { count: 1, results: [{ ...row, create_timestamp: 1800000000 }] }, 'receipt', 'after_cutoff', 'create_timestamp'),
     bodyCase('missing item ID', { count: 1, results: [{ ...row, transactions: [{ receipt_id: 20, [sentinel]: sentinel }] }] }, 'transaction', 'missing_field', 'transaction_id'),
@@ -810,14 +826,18 @@ test('orders diagnostics correlate native HTTP failures with bounded private str
   });
   failAt = 0; demote = false;
   for (const transactions of [[], row.transactions, [{ ...orderItemFixture, product_data: null }]]) {
-    logs.length = 0; transaction = 0;
-    transport = async () => Response.json({ count: 1, results: [{ ...row, transactions, buyer_email: sentinel }] });
-    const response = await request(), body = await response.json() as { count: string; nextOffset: null; results: Array<{ receipt_id: string; transactions: Array<{ transaction_id: string; receipt_id: string; product_data: null }> }> };
-    assert.equal(response.status, 200); assert.equal(body.count, '1'); assert.equal(body.nextOffset, null);
-    assert.equal(body.results[0]!.receipt_id, '20');
-    assert.deepEqual(body.results[0]!.transactions.map(item => ({ transaction_id: item.transaction_id, receipt_id: item.receipt_id, product_data: item.product_data })),
-      transactions.map(item => ({ transaction_id: String(item.transaction_id), receipt_id: String(item.receipt_id), product_data: null })));
-    assert.equal(JSON.stringify(body).includes(sentinel), false); assert.deepEqual(logs, []);
+    for (const status of [undefined, 'paid', sentinel, null, 0, false, [], { raw: sentinel }]) {
+      logs.length = 0; transaction = 0;
+      transport = async () => Response.json({ count: 1, results: [{ ...row, transactions, status, buyer_email: sentinel }] });
+      const response = await request(), body = await response.json() as { count: string; nextOffset: null; results: Array<{ receipt_id: string; status?: string; transactions: Array<{ transaction_id: string; receipt_id: string; product_data: null }> }> };
+      assert.equal(response.status, 200); assert.equal(body.count, '1'); assert.equal(body.nextOffset, null);
+      assert.equal(body.results[0]!.receipt_id, '20');
+      assert.equal(Object.hasOwn(body.results[0]!, 'status'), status === 'paid');
+      assert.equal(body.results[0]!.status, status === 'paid' ? 'paid' : undefined);
+      assert.deepEqual(body.results[0]!.transactions.map(item => ({ transaction_id: item.transaction_id, receipt_id: item.receipt_id, product_data: item.product_data })),
+        transactions.map(item => ({ transaction_id: String(item.transaction_id), receipt_id: String(item.receipt_id), product_data: null })));
+      assert.equal(JSON.stringify(body).includes(sentinel), false); assert.deepEqual(logs, []);
+    }
   }
 });
 
