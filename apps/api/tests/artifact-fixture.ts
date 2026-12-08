@@ -321,9 +321,12 @@ export async function dispatchMainFixture(provisioning = false) {
   const artifact = f.records['/actions/artifacts/456'];
   Object.assign(artifact, { digest: `sha256:${sha256(zip)}`, size_in_bytes: zip.length });
   Object.assign(artifact.workflow_run, { repository_id: 1430691691, head_repository_id: 1430691691 });
-  const runsPath = `/actions/workflows/901/runs?event=push&branch=main&head_sha=${f.env.GITHUB_SHA}&status=success&per_page=100`;
+  const runsPath = `/actions/workflows/901/runs?event=push&branch=main&head_sha=${f.env.GITHUB_SHA}&per_page=100`;
   const artifactsPath = '/actions/runs/122/artifacts?per_page=100';
   f.records[runsPath] = { total_count: 1, workflow_runs: [f.records['/actions/runs/122']] };
+  for (const status of ['success', 'completed']) {
+    f.records[runsPath.replace('&per_page=', `&status=${status}&per_page=`)] = { total_count: 0, workflow_runs: [] };
+  }
   f.records[artifactsPath] = { total_count: 1, artifacts: [artifact] };
   let downloads = 0;
   const download = async (id: number, maximum: number) => {
@@ -357,8 +360,11 @@ export async function bridgeInstallFixture(runtimeDigest = 'c'.repeat(64)) {
   const zip = receiptZip([['be-release.tar.gz', f.archive], ['be-release-approval.json', Buffer.from(canonical(f.approval) + '\n')]]);
   const artifact = f.records['/actions/artifacts/456'];
   Object.assign(artifact, { digest: `sha256:${sha256(zip)}`, size_in_bytes: zip.length });
-  const runsPath = `/actions/workflows/901/runs?event=push&branch=main&head_sha=${f.env.GITHUB_SHA}&status=success&per_page=100`;
+  const runsPath = `/actions/workflows/901/runs?event=push&branch=main&head_sha=${f.env.GITHUB_SHA}&per_page=100`;
   f.records[runsPath] = { total_count: 1, workflow_runs: [f.records['/actions/runs/122']] };
+  for (const status of ['success', 'completed']) {
+    f.records[runsPath.replace('&per_page=', `&status=${status}&per_page=`)] = { total_count: 0, workflow_runs: [] };
+  }
   f.records['/actions/runs/122/artifacts?per_page=100'] = { total_count: 1, artifacts: [artifact] };
   const download = async (id: number, maximum: number) => {
     if (id !== 456 || zip.length > maximum) throw new Error('Unexpected synthetic bridge artifact download.');

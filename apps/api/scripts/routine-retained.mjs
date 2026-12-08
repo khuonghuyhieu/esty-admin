@@ -393,7 +393,7 @@ export async function resolveRoutine(context, read, download, now = Date.now()) 
     context.controller.run, context.controller.revision, true, controllerWorkflow);
   bindWorkflow(consumer, await workflowIdentity(read, controllerWorkflow));
   const producerWorkflow = await workflowIdentity(read, ciWorkflow);
-  const listing = object(await read(`/actions/workflows/${producerWorkflow.id}/runs?event=push&branch=main&head_sha=${context.controller.revision}&status=success&per_page=100`));
+  const listing = object(await read(`/actions/workflows/${producerWorkflow.id}/runs?event=push&branch=main&head_sha=${context.controller.revision}&per_page=100`));
   check('resolve.complete-runs', Array.isArray(listing.workflow_runs) && listing.total_count === listing.workflow_runs.length
     && listing.workflow_runs.length < 100 && new Set(listing.workflow_runs.map(run => run.id)).size === listing.workflow_runs.length);
   const eligible = [];

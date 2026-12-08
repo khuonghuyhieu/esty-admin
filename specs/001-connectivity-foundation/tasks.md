@@ -1,5 +1,14 @@
 # Tasks: Connectivity foundation
 
+## BE Deploy artifact resolver compatibility
+
+[Authorized narrow design](plan.md#be-deploy-artifact-discovery-without-remote-status-filtering), base `7b7b1109a2f3d260da9b7c2cb8b951bcec95f2ba`; preserve all earlier task identities and hosted gates.
+
+- [x] BAR-A Verify clean base/branch, inspect shared main/bridge discovery and existing local provenance guards; document the coordinator-reported failure and minimal design before code.
+- [x] BAR-B Removed the remote status filter only; existing main/bridge fixtures reproduce filtered empty discovery and regressions preserve fail-closed eligibility/provenance/bounds.
+- [x] BAR-C Node24.22.1 native build0; focused89/89; CI/artifact952 passes/4 existing skips and corrected full release390/390. Separate emitted main/bridge resolution/admission/drift smoke passed with0 network attempts. [Original failures, exact commands and limits](plan.md#resolver-verification-and-source-freeze) retained.
+- [x] BAR-D Source/evidence frozen as SOURCE FROZEN / READY_FOR_REVIEW for coordinator `t1ph`; independent review and any publication/production action remain separate.
+
 ## Completed recovery to Team bridge migration handoff
 
 [Scoped diagnosis and contract](plan.md#completed-recovery-origin-behind-the-team-bridge-migration), branch `fix/be-migration-bridge-handoff`, base `feb23ac8d0b3aa85b4c843e6bff689e35072e2be`. Preserve previous task IDs and evidence.
