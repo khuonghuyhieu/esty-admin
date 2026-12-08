@@ -520,7 +520,7 @@ export interface components {
         };
         EtsySampleRequest: {
             /** @enum {string} */
-            resource: "listings" | "orders";
+            resource: "listings" | "orders" | "shipping_profiles" | "processing_profiles" | "transactions";
             expectedRevision: number;
             limit: number;
         };
@@ -552,7 +552,48 @@ export interface components {
             count: number;
             results: components["schemas"]["EtsySampleOrder"][];
         };
-        EtsySampleResponse: components["schemas"]["EtsySampleListings"] | components["schemas"]["EtsySampleOrders"];
+        EtsySampleShippingProfile: {
+            shipping_profile_id: string;
+            title: string | null;
+            origin_country_iso: string | null;
+        };
+        EtsySampleShippingProfiles: {
+            /** @enum {string} */
+            resource: "shipping_profiles";
+            shopId: string;
+            revision: number;
+            count: number;
+            results: components["schemas"]["EtsySampleShippingProfile"][];
+        };
+        EtsySampleProcessingProfile: {
+            readiness_state_id: string;
+            readiness_state: string | null;
+            min_processing_days: number | null;
+            max_processing_days: number | null;
+        };
+        EtsySampleProcessingProfiles: {
+            /** @enum {string} */
+            resource: "processing_profiles";
+            shopId: string;
+            revision: number;
+            count: number;
+            results: components["schemas"]["EtsySampleProcessingProfile"][];
+        };
+        EtsySampleTransaction: {
+            transaction_id: string;
+            receipt_id: string;
+            title: string | null;
+            quantity: number | null;
+        };
+        EtsySampleTransactions: {
+            /** @enum {string} */
+            resource: "transactions";
+            shopId: string;
+            revision: number;
+            count: number;
+            results: components["schemas"]["EtsySampleTransaction"][];
+        };
+        EtsySampleResponse: components["schemas"]["EtsySampleListings"] | components["schemas"]["EtsySampleOrders"] | components["schemas"]["EtsySampleShippingProfiles"] | components["schemas"]["EtsySampleProcessingProfiles"] | components["schemas"]["EtsySampleTransactions"];
         EtsyReadVerification: {
             /** Format: uuid */
             connectionId: string;
@@ -1077,7 +1118,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Bounded listing or order sample */
+            /** @description Bounded shop profile, listing, receipt or transaction sample */
             200: {
                 headers: {
                     [name: string]: unknown;

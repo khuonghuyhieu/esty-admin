@@ -2,9 +2,13 @@
 
 ## Owner-only Etsy endpoint test page
 
-Provide an unlisted, noindex page at `/test-endpoint-etsy` for an authenticated workspace Owner. The page lists Shop info, Listings and Orders as fixed read operations, with the connected shop selected automatically. Listing and order requests default to one record and allow up to five. Send displays the sanitized response JSON and makes one selected request. There is no automatic Etsy request on page load.
+Provide an unlisted, noindex page at `/test-endpoint-etsy` for an authenticated workspace Owner. The page groups fixed read operations by Etsy scope, with the connected shop selected automatically. List requests default to one record and allow up to five. Send displays the sanitized response JSON and makes one selected request. There is no automatic Etsy request on page load.
 
 Reuse the current shop grant and server-side token handling. Bind requests to the current connection revision and recheck authority and connection identity after the provider call. The page and API exclude Etsy credentials, buyer contact and address data, and raw provider errors. The new API accepts a fixed operation and limit. The caller cannot select an upstream URL, shop or Etsy credential.
+
+## Basic read endpoint groups
+
+Group one-click operations under `shops_r` (shop info, shipping profiles, processing profiles), `listings_r` (shop listing list), and `transactions_r` (receipts and shop transaction lists). Each operation shows its own last result for the current page session. A successful empty list is a successful read. Shop info uses the existing sync operation. List requests use fixed bound-shop paths and default to one result. Shipping profiles do not accept an upstream limit and are clipped locally. Keep the existing response-size cap and project only the fields needed to identify and inspect returned records.
 
 ## Current amendment — same-shop read access upgrade
 

@@ -4,8 +4,26 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SessionFailure } from "../app-session/errors";
 import { useAppSession } from "../app-session/session-provider";
 import { etsyErrorMessage, requestEtsy } from "./client";
-import { isSampleLimit, isSampleResource } from "./model";
+import { isSampleLimit, type EtsySample } from "./model";
 import styles from "./etsy-connection.module.css";
+
+type Resource = "shop" | EtsySample["resource"];
+type Result = { state: "passed" | "empty" | "failed"; json: string };
+
+const endpointGroups = [
+  { scope: "shops_r", endpoints: [
+    { resource: "shop", label: "Shop info" },
+    { resource: "shipping_profiles", label: "Shipping profiles" },
+    { resource: "processing_profiles", label: "Processing profiles" },
+  ] },
+  { scope: "listings_r", endpoints: [{ resource: "listings", label: "Listings" }] },
+  { scope: "transactions_r", endpoints: [
+    { resource: "orders", label: "Orders" },
+    { resource: "transactions", label: "Transactions" },
+  ] },
+] as const satisfies ReadonlyArray<{ scope: string; endpoints: ReadonlyArray<{ resource: Resource; label: string }> }>;
+
+const resultLabels = { passed: "Passed", empty: "Passed · empty", failed: "Failed" };
 
 export function EtsyEndpointTestScreen() {
   const { view, revalidate } = useAppSession();
@@ -18,11 +36,16 @@ export function EtsyEndpointTestScreen() {
 }
 
 function EndpointForm({ generation, checkSession }: { generation: string; checkSession: () => Promise<void> }) {
-  const [resource, setResource] = useState<"shop" | "listings" | "orders">("listings");
+  const [resource, setResource] = useState<Resource>("listings");
   const [limit, setLimit] = useState("1");
   const [busy, setBusy] = useState(false);
-  const [response, setResponse] = useState("");
-  const [failed, setFailed] = useState(false);
+  const [results, setResults] = useState<Partial<Record<Resource, Result>>>({});
+  const response = results[resource];
+
+  function saveResult(state: Result["state"], value: unknown) {
+    const json = JSON.stringify(value, null, 2);
+    setResults(previous => ({ ...previous, [resource]: { state, json } }));
+  }
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -34,25 +57,21 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
     const { signal } = controller;
     pending.current = controller;
     setBusy(true);
-    setFailed(false);
-    setResponse("");
     try {
       const connection = await requestEtsy("status", undefined, generation, signal);
       if (connection.state !== "active" || !connection.shopId) {
-        setFailed(true);
-        setResponse(JSON.stringify({ code: "no_active_shop", message: "Connect a shop in Etsy Connections." }, null, 2));
+        saveResult("failed", { code: "no_active_shop", message: "Connect a shop in Etsy Connections." });
         return;
       }
       const input = { expectedRevision: connection.revision };
       const result = resource === "shop"
         ? await requestEtsy("sync", input, generation, signal)
         : await requestEtsy("sample", { ...input, resource, limit: amount }, generation, signal);
-      if (!signal.aborted) setResponse(JSON.stringify(result, null, 2));
+      if (!signal.aborted) saveResult("results" in result && result.results.length === 0 ? "empty" : "passed", result);
     } catch (error) {
       if (signal.aborted) return;
-      setFailed(true);
       const failure = error instanceof SessionFailure ? error : null;
-      setResponse(JSON.stringify({ status: failure?.status, code: failure?.code, requestId: failure?.requestId, message: etsyErrorMessage(error) }, null, 2));
+      saveResult("failed", { status: failure?.status, code: failure?.code, requestId: failure?.requestId, message: etsyErrorMessage(error) });
       if (failure && ["unauthenticated", "forbidden", "session_changed", "csrf_denied"].includes(failure.code)) void checkSession();
     } finally {
       pending.current = null;
@@ -64,17 +83,22 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
     <div className={styles.card}>
       <h1>Test Etsy endpoints</h1>
       <form className={styles.endpointForm} onSubmit={send}>
-        <label className={styles.field}>Resource
-          <select disabled={busy} value={resource} onChange={event => {
-            const value = event.target.value;
-            if (value === "shop" || isSampleResource(value)) setResource(value);
-            setResponse("");
-          }}>
-            <option value="shop">Shop info</option>
-            <option value="listings">Listings</option>
-            <option value="orders">Orders</option>
-          </select>
-        </label>
+        <div className={styles.endpointGroups}>
+          {endpointGroups.map(group => <fieldset key={group.scope} disabled={busy}>
+            <legend><code>{group.scope}</code></legend>
+            {group.endpoints.map(endpoint => {
+              const result = results[endpoint.resource];
+              const statusId = `etsy-read-${endpoint.resource}`;
+              return <div className={styles.endpointOption} key={endpoint.resource}>
+                <label>
+                  <input type="radio" name="resource" checked={resource === endpoint.resource} onChange={() => setResource(endpoint.resource)} aria-describedby={statusId} />
+                  {endpoint.label}
+                </label>
+                <small id={statusId}>{result ? resultLabels[result.state] : "Not tested"}</small>
+              </div>;
+            })}
+          </fieldset>)}
+        </div>
         {resource !== "shop" && <label className={styles.field}>Limit
           <input type="number" min="1" max="5" required value={limit} disabled={busy} onChange={event => setLimit(event.target.value)} />
         </label>}
@@ -84,8 +108,8 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
     </div>
     <section className={styles.card} aria-labelledby="etsy-response" aria-busy={busy}>
       <h2 id="etsy-response">JSON response</h2>
-      <p className={styles.help} role="status">{busy ? "Sending…" : response ? (failed ? "Request failed." : "Response received.") : "Send a request to see its response."}</p>
-      {response && <pre className={styles.endpointResponse}>{response}</pre>}
+      <p className={styles.help} role="status">{busy ? "Sending…" : response ? resultLabels[response.state] : "Send a request to see its response."}</p>
+      {!busy && response && <pre className={styles.endpointResponse}>{response.json}</pre>}
     </section>
   </section>;
 }

@@ -180,18 +180,29 @@ test("actual Owner creates once, recipient explicitly consents, then Owner reaut
   });
   try {
     await tester.goto("/test-endpoint-etsy");
-    const resource = tester.getByLabel("Resource");
-    await expect(resource).toHaveValue("listings");
+    await expect(tester.getByRole("radio", { name: "Listings", exact: true })).toBeChecked();
     await expect(tester.getByLabel("Limit")).toHaveValue("1");
     expect(sampleRequests).toBe(0);
     await tester.getByRole("button", { name: "Send", exact: true }).click();
     const response = tester.locator("pre");
     await expect(response).toContainText('"listing_id": "19"');
-    await resource.selectOption("orders");
+    await tester.getByRole("radio", { name: "Orders", exact: true }).check();
     await tester.getByRole("button", { name: "Send", exact: true }).click();
     await expect(response).toContainText('"receipt_id": "20"');
     await expect(response).not.toContainText("private@example.invalid");
-    expect(sampleRequests).toBe(2);
+    for (const [label, expected] of [
+      ["Shipping profiles", '"shipping_profile_id": "21"'],
+      ["Processing profiles", '"results": []'],
+      ["Transactions", '"transaction_id": "23"'],
+    ]) {
+      await tester.getByRole("radio", { name: label, exact: true }).check();
+      await tester.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(response).toContainText(expected);
+    }
+    await expect(response).not.toContainText("buyer_user_id");
+    await expect(response).not.toContainText("never-display");
+    await expect(tester.getByText("Passed · empty", { exact: true }).first()).toBeVisible();
+    expect(sampleRequests).toBe(5);
     expect(await tester.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally { await tester.close(); }
   const connectionTable = page.getByRole("table", { name: "Shop connection", exact: true });

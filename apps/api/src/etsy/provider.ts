@@ -3,6 +3,20 @@ import type { EtsyConfig } from '../config/config.js';
 import { EtsyFailure } from './credentials.js';
 
 export const ETSY_READ_SCOPE = 'shops_r listings_r transactions_r';
+const samplePaths = {
+  listings: 'listings',
+  orders: 'receipts',
+  shipping_profiles: 'shipping-profiles',
+  processing_profiles: 'readiness-state-definitions',
+  transactions: 'transactions',
+} as const;
+
+type EtsySampleResource = keyof typeof samplePaths;
+
+export function isEtsySampleResource(value: unknown): value is EtsySampleResource {
+  return typeof value === 'string' && Object.hasOwn(samplePaths, value);
+}
+
 type EtsyScope = 'shops_r' | typeof ETSY_READ_SCOPE;
 
 function matchesScope(value: unknown, expected: EtsyScope): boolean {
@@ -168,27 +182,39 @@ export class EtsyProvider {
     }
   }
 
-  async readSample(tokens: EtsyTokens, shopId: string, resource: 'listings' | 'orders', limit: number, signal: AbortSignal) {
+  async readSample(tokens: EtsyTokens, shopId: string, resource: EtsySampleResource, limit: number, signal: AbortSignal) {
     if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
     if (!Number.isInteger(limit) || limit < 1 || limit > 5) throw new EtsyFailure('invalid_request');
-    const operation = resource === 'listings' ? 'listings' : 'receipts';
-    const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/${operation}?limit=${limit}`,
+    const query = resource === 'shipping_profiles' ? '' : `?limit=${limit}`;
+    const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/${samplePaths[resource]}${query}`,
       { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
     const count = result.count;
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || !Array.isArray(result.results)
-      || result.results.length > limit || result.results.length > count || (count > 0 && result.results.length === 0)) {
+      || (resource !== 'shipping_profiles' && result.results.length > limit) || result.results.length > count || (count > 0 && result.results.length === 0)) {
       throw new EtsyFailure('upstream_unavailable');
     }
     const text = (value: unknown, max: number) => typeof value === 'string' && value.length <= max ? value : null;
     const flag = (value: unknown) => typeof value === 'boolean' ? value : null;
-    const quantity = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    const nonnegativeInteger = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
     try {
-      const results = result.results.map((row: unknown) => {
+      const results = result.results.slice(0, limit).map((row: unknown) => {
         if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error();
         const fields = row as Record<string, unknown>;
         if (resource === 'listings') {
           return { listing_id: etsyId(fields.listing_id), title: text(fields.title, 512),
-            state: text(fields.state, 64), quantity: quantity(fields.quantity) };
+            state: text(fields.state, 64), quantity: nonnegativeInteger(fields.quantity) };
+        }
+        if (resource === 'shipping_profiles') {
+          return { shipping_profile_id: etsyId(fields.shipping_profile_id), title: text(fields.title, 512),
+            origin_country_iso: text(fields.origin_country_iso, 64) };
+        }
+        if (resource === 'processing_profiles') {
+          return { readiness_state_id: etsyId(fields.readiness_state_id), readiness_state: text(fields.readiness_state, 64),
+            min_processing_days: nonnegativeInteger(fields.min_processing_days), max_processing_days: nonnegativeInteger(fields.max_processing_days) };
+        }
+        if (resource === 'transactions') {
+          return { transaction_id: etsyId(fields.transaction_id), receipt_id: etsyId(fields.receipt_id),
+            title: text(fields.title, 512), quantity: nonnegativeInteger(fields.quantity) };
         }
         return { receipt_id: etsyId(fields.receipt_id), status: text(fields.status, 64),
           is_paid: flag(fields.is_paid), is_shipped: flag(fields.is_shipped) };

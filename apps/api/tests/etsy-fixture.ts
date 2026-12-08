@@ -85,6 +85,25 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
         ? [{ listing_id: 19, title: 'Synthetic listing', state: 'active', quantity: 2 }]
         : [{ receipt_id: 20, status: 'paid', is_paid: true, is_shipped: false, buyer_email: 'private@example.invalid' }] });
     }
+    if (url.pathname === '/v3/application/shops/8/shipping-profiles') {
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.search, '');
+      return json({ count: 2, results: [
+        { shipping_profile_id: 21, title: 'Shipping', origin_country_iso: 'US' },
+        { shipping_profile_id: 22, title: 'Second profile', origin_country_iso: 'US' },
+      ] });
+    }
+    if (url.pathname === '/v3/application/shops/8/readiness-state-definitions') {
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.search, '?limit=1');
+      return json({ count: 0, results: [] });
+    }
+    if (url.pathname === '/v3/application/shops/8/transactions') {
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.search, '?limit=1');
+      return json({ count: 1, results: [{ transaction_id: 23, receipt_id: 20, title: 'Synthetic listing',
+        quantity: 1, buyer_user_id: 777, file_data: 'never-display' }] });
+    }
     throw new Error('Unapproved synthetic Etsy endpoint.');
   };
   async function membership(allowed: boolean) {

@@ -93,7 +93,8 @@ export function isLookup(value: unknown): value is Lookup {
   if (value.outcome === "not_found") return page.complete && page.providerCount === "0" && value.items.length === 0;
   return value.outcome === "incomplete" && !page.complete && value.items.length === 0;
 }
-export const isSampleResource = (value: unknown): value is "listings" | "orders" => value === "listings" || value === "orders";
+export const isSampleResource = (value: unknown): value is EtsySample["resource"] =>
+  value === "listings" || value === "orders" || value === "shipping_profiles" || value === "processing_profiles" || value === "transactions";
 export const isSampleLimit = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5;
 
 export function isSample(value: unknown): value is EtsySample {
@@ -102,8 +103,15 @@ export function isSample(value: unknown): value is EtsySample {
     || value.results.length > Math.min(5, value.count) || (value.count > 0 && value.results.length === 0)) return false;
   const text = (field: unknown, max: number) => field === null || (typeof field === "string" && field.length <= max);
   const flag = (field: unknown) => field === null || typeof field === "boolean";
+  const number = (field: unknown) => field === null || isRevision(field);
+  if (value.resource === "shipping_profiles") return value.results.every(row => record(row, ["shipping_profile_id", "title", "origin_country_iso"])
+    && isShopId(row.shipping_profile_id) && text(row.title, 512) && text(row.origin_country_iso, 64));
+  if (value.resource === "processing_profiles") return value.results.every(row => record(row, ["readiness_state_id", "readiness_state", "min_processing_days", "max_processing_days"])
+    && isShopId(row.readiness_state_id) && text(row.readiness_state, 64) && number(row.min_processing_days) && number(row.max_processing_days));
+  if (value.resource === "transactions") return value.results.every(row => record(row, ["transaction_id", "receipt_id", "title", "quantity"])
+    && isShopId(row.transaction_id) && isShopId(row.receipt_id) && text(row.title, 512) && number(row.quantity));
   if (value.resource === "listings") return value.results.every(row => record(row, ["listing_id", "title", "state", "quantity"])
-    && isShopId(row.listing_id) && text(row.title, 512) && text(row.state, 64) && (row.quantity === null || isRevision(row.quantity)));
+    && isShopId(row.listing_id) && text(row.title, 512) && text(row.state, 64) && number(row.quantity));
   return value.resource === "orders" && value.results.every(row => record(row, ["receipt_id", "status", "is_paid", "is_shipped"])
     && isShopId(row.receipt_id) && text(row.status, 64) && flag(row.is_paid) && flag(row.is_shipped));
 }
