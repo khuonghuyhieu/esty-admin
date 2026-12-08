@@ -557,6 +557,14 @@ test('order items preserve full nested data and exact signed int64 values withou
     'min_processing_days', 'max_processing_days', 'shipping_method', 'shipping_upgrade', 'expected_ship_date', 'buyer_coupon', 'shop_coupon',
   ].sort());
   assert.equal(JSON.stringify(result).includes('must-not-forward'), false);
+  for (const product_data of [null, []]) {
+    const nullableProvider = new EtsyProvider(config, async () => Response.json({
+      count: 1, results: [{ transaction_id: 24, receipt_id: 20, product_data }],
+    }));
+    assert.deepEqual(await nullableProvider.orderItems(tokens, '8', '20', signal()), {
+      count: '1', results: [{ transaction_id: '24', receipt_id: '20', product_data }],
+    });
+  }
 });
 
 test('order items reject incomplete, misbound, malformed and oversized responses without truncation', async () => {
@@ -567,6 +575,7 @@ test('order items reject incomplete, misbound, malformed and oversized responses
     { listing_id: -1 }, { listing_id: false }, { quantity: null }, { quantity: 0.5 }, { create_timestamp: 946684799 },
     { is_digital: 0 }, { title: 1 }, { buyer_user_id: null }, { price: null }, { price: { amount: '-9223372036854775809' } },
     { shipping_cost: { divisor: -1 } }, { product_data: [{ value_ids: [0] }] }, { product_data: [{ values: [null] }] },
+    { product_data: {} }, { product_data: '' }, { product_data: 0 }, { product_data: false }, { product_data: [null] },
     { variations: [{ mime_type: 'text/html' }] }, { variations: [{ question_id: false }] }, { variations: null },
     { buyer_coupon: '0' }, { shop_coupon: 3.5e38 }, { description: 'x'.repeat(65536) },
   ]) {

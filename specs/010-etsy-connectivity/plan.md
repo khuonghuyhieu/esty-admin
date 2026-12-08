@@ -1,5 +1,21 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## Nullable order product data — scoped compatibility correction
+
+The owner reported Order items returning `503 upstream_unavailable`. The public transaction sample in [Etsy discussion1235](https://github.com/etsy/open-api/discussions/1235) explicitly contains `product_data: null`. Coordinator t1ph reproduced the deployed-version projector accepting `[]` and rejecting `null` with that error. This confirms a compatibility defect, not the exact cause of the owner's unseen payload.
+
+Only `product_data` now accepts explicit null: the canonical OpenAPI property is nullable, both transport types are regenerated, and the API projector/web validator preserve null rather than converting it to an empty array or omitting it. Existing populated/empty arrays and absent optional fields remain supported. Object/string/number/boolean values and null array elements still fail; other fields, int64 precision, required IDs, count equality, receipt binding, duplicate rejection, authority and UI behavior are unchanged.
+
+Actual Node24.22.1 verification:
+
+- `npm run build --workspace=@esty-admin/api`: exit0, including migration-manifest verification and TypeScript compilation.
+- `node --test --test-name-pattern='order items preserve|order items reject|Etsy samples use' apps/api/build/tests/etsy.test.js`: **3/3 passed**, no skips. Existing tests now assert exact null/empty-array preservation and reject the additional wrong types; existing populated-array, missing-field and binding cases remain.
+- `node --experimental-strip-types --test apps/web/tests/functional/etsy-connection.test.ts apps/web/tests/functional/etsy-client.test.ts`: **13/13 passed**, no skips. BFF null/array responses survive unchanged; malformed product data and `variations: null` remain rejected.
+- `node node_modules/typescript/bin/tsc -p apps/web/tsconfig.json --noEmit`, both `node apps/{api,web}/scripts/codegen.mjs --check` commands, and ESLint from `apps/web` on `src/features/etsy-connection/order-items.ts tests/functional/etsy-connection.test.ts`: exit0.
+- Throwaway stdin smoke exercised the emitted API projector → actual BFF handler with synthetic session/CSRF and injected transport: null, empty array and populated array each returned200 with exact product-data preservation. No sockets or network calls. The first smoke invocation had a bracket typo and failed parsing before execution; corrected invocation exited0. No smoke file was retained.
+
+The historical `/tmp/esty-order-items-browser.fPgmtD` runner is absent. Per the coordinator's narrow-fix direction, no large fixture/browser runner was recreated; browser E2E, Next production build, hosted behavior and the owner's actual payload were not exercised in this correction. No UI source, live Etsy/data, dependencies, shared README/PROJECT_STATE, publication, PR, deployment or new worker was involved. No service/container was started; finite checks completed. **SOURCE FROZEN / READY_FOR_REVIEW / NO_INFLIGHT**; source ownership returns to t1ph.
+
 ## Order items — approved source/local design
 
 Problem: the shop-wide transaction sample cannot inspect all purchased items of one selected order. The owner approved the receipt-bound flow on the existing protected page; existing sample callers remain unchanged.

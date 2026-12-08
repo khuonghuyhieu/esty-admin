@@ -593,7 +593,7 @@ export interface components {
             price?: components["schemas"]["EtsyItemMoney"];
             shipping_cost?: components["schemas"]["EtsyItemMoney"];
             variations?: components["schemas"]["EtsyItemVariation"][];
-            product_data?: components["schemas"]["EtsyItemProductData"][];
+            product_data?: components["schemas"]["EtsyItemProductData"][] | null;
             shipping_profile_id?: string | null;
             min_processing_days?: string | null;
             max_processing_days?: string | null;

@@ -117,12 +117,21 @@ test("order items BFF binds the receipt and rejects malformed or unexpected nest
   assert.equal(accepted.status, 200);
   assert.match(accepted.headers.get("cache-control")!, /no-store/);
   assert.deepEqual(await accepted.json(), valid);
+  for (const product_data of [null, []]) {
+    const body = { ...valid, results: [{ ...row, product_data }, valid.results[1]] };
+    const response = await handleEtsyRequest("orderItems", request("/order-items", input), undefined, environment,
+      async () => Response.json(body));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), body);
+  }
   for (const patch of [
     { buyer_email: "must-not-forward" }, { receipt_id: "21" }, { listing_id: -1 }, { listing_id: "-1" }, { quantity: null },
     { quantity: "9223372036854775808" }, { create_timestamp: "946684799" }, { is_digital: 0 }, { buyer_coupon: null },
     { price: { amount: "0", email: "must-not-forward" } }, { price: { amount: "-9223372036854775809" } },
     { variations: [{ property_id: "54", email: "must-not-forward" }] }, { variations: [{ mime_type: "text/html" }] },
     { product_data: [{ value_ids: ["0"] }] }, { product_data: [{ email: "must-not-forward" }] },
+    { product_data: {} }, { product_data: "" }, { product_data: 0 }, { product_data: false }, { product_data: [null] },
+    { variations: null },
   ]) {
     const response = await handleEtsyRequest("orderItems", request("/order-items", input), undefined, environment,
       async () => Response.json({ ...valid, results: [{ ...row, ...patch }, valid.results[1]] }));
