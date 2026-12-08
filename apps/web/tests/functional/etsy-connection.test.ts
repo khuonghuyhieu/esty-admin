@@ -102,6 +102,44 @@ test("Etsy sample accepts only a bounded group and exposes only the safe respons
   }
 });
 
+test("order items BFF binds the receipt and rejects malformed or unexpected nested output", async () => {
+  const input = { expectedRevision: 4, receiptId: "20" };
+  for (const invalid of [{ receiptId: 20 }, { receiptId: "0" }, { receiptId: "9223372036854775808" }, { receiptId: "../20" }, { limit: 1 }, { shopId }]) {
+    assert.equal((await handleEtsyRequest("orderItems", request("/order-items", { ...input, ...invalid }), undefined, environment, noUpstream)).status, 400);
+  }
+  assert.equal((await handleEtsyRequest("orderItems", request("/order-items", input, { "x-csrf-token": "invalid" }), undefined, environment, noUpstream)).status, 403);
+  const row = { transaction_id: "9007199254740993", receipt_id: "20", listing_id: "0", quantity: "0", is_digital: false,
+    price: { amount: "-9223372036854775808", divisor: "0", currency_code: "USD" },
+    variations: [{ property_id: "54", value_id: null, question_id: "9007199254740993", mime_type: null, formatted_name: "Your text", formatted_value: "Tên riêng" }],
+    product_data: [{ property_id: "1", value_ids: ["9007199254740993"], values: ["Blue"], scale_id: null }] };
+  const valid = { shopId: "8", receiptId: "20", revision: 4, count: "2", results: [row, { transaction_id: "24", receipt_id: "20", listing_id: null }] };
+  const accepted = await handleEtsyRequest("orderItems", request("/order-items", input), undefined, environment, async () => Response.json(valid));
+  assert.equal(accepted.status, 200);
+  assert.match(accepted.headers.get("cache-control")!, /no-store/);
+  assert.deepEqual(await accepted.json(), valid);
+  for (const patch of [
+    { buyer_email: "must-not-forward" }, { receipt_id: "21" }, { listing_id: -1 }, { listing_id: "-1" }, { quantity: null },
+    { quantity: "9223372036854775808" }, { create_timestamp: "946684799" }, { is_digital: 0 }, { buyer_coupon: null },
+    { price: { amount: "0", email: "must-not-forward" } }, { price: { amount: "-9223372036854775809" } },
+    { variations: [{ property_id: "54", email: "must-not-forward" }] }, { variations: [{ mime_type: "text/html" }] },
+    { product_data: [{ value_ids: ["0"] }] }, { product_data: [{ email: "must-not-forward" }] },
+  ]) {
+    const response = await handleEtsyRequest("orderItems", request("/order-items", input), undefined, environment,
+      async () => Response.json({ ...valid, results: [{ ...row, ...patch }, valid.results[1]] }));
+    assert.equal(response.status, 503); assert.equal((await response.text()).includes("must-not-forward"), false);
+  }
+  for (const body of [{ ...valid, receiptId: "21", results: [] }, { ...valid, count: "3" }, { ...valid, count: 2 },
+    { ...valid, results: [row, row] }, { ...valid, buyer_email: "must-not-forward" }]) {
+    assert.equal((await handleEtsyRequest("orderItems", request("/order-items", input), undefined, environment, async () => Response.json(body))).status, 503);
+  }
+  const overflow = await handleEtsyRequest("orderItems", request("/order-items", input), undefined, environment,
+    async () => Response.json({ ...valid, results: [{ ...row, description: "x".repeat(65536) }, valid.results[1]] }));
+  assert.equal(overflow.status, 503);
+  const member = await handleEtsyRequest("orderItems", request("/order-items", input), undefined, environment,
+    async () => Response.json({ code: "forbidden", requestId: uuid }, { status: 403 }));
+  assert.equal(member.status, 403);
+});
+
 test("Etsy request cancellation reaches upstream and cannot return a late success", async () => {
   const controller = new AbortController();
   const incoming = request();

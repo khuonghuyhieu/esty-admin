@@ -149,3 +149,17 @@ T040–T043 are checked for completed source/local execution and honest evidence
 - [x] T047 Completed owned-fixture setup, the Owner-only listing/receipt verification contract and implementation, focused local checks, and independent review. Final affected lifecycle 26/26, FE functional 23/23, compiler and generation checks, plus actual Nest/PostgreSQL HTTP smoke passed. The independent review found no actionable issues. See the [T047 evidence](plan.md#t047-sourcelocal-verification--ready_for_review). Hosted work remains in T048/T049 and T025.
 - [ ] T048 After T047, prepare the scoped release and verify compatible FE/BE production revisions under the existing 001 release workflow and production approval.
 - [ ] T049 After T048, record owner consent for the new grant, same-shop verification and post-consent sync. Run both read checks through Lovora and record independent hosted results under T025. Leave the remaining T025 scenarios open unless individually verified.
+
+## Order items increment
+
+- [x] T050 Verify the official receipt transaction/personalization contracts and document the bounded Owner-only design before source changes.
+- [x] T051 Add the fixed receipt-bound read, lossless complete item projection and canonical generated contracts while preserving existing sample callers and guards.
+- [x] T052 Add receipt selection/paste and Order items JSON to the existing page without Limit or persistent state.
+- [x] T053 Run focused provider, actual Nest/BFF and browser multi-item acceptance; record exact evidence/limitations, freeze source and return ownership for coordinator review. Source/local checks complete; independent review and hosted acceptance remain separate gates.
+
+### Order items confirmed review P2 correction
+
+The original coordinator-run Luna review reported one confirmed P2: cached receipt IDs/item JSON survived a changed or disconnected shop until Send. This approved correction does not rewrite that review or reopen other source scopes.
+
+- [x] T054 Add saved-status-only focus/visibility and bounded visible-tab invalidation while cached order data exists; ignore revision-only changes and fence observations around newer explicit requests. Extend the existing browser journey for cache preservation, invalidation and stale-response safety.
+- [x] T055 Run affected web types/lint/production browser checks, record the P2 evidence, then freeze for coordinator-owned targeted rereview. Types/lint exit0; production browser6/6; staged128 inputs match; owned resources stopped. Fix evidence is in plan.md. The original review found one P2 and the targeted gpt-6-luna rereview found no remaining actionable issue. No publication or hosted acceptance is implied.

@@ -179,6 +179,7 @@ test("actual Owner creates once, recipient explicitly consents, then Owner reaut
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/app/integrations/etsy/read-sample") sampleRequests++;
   });
   try {
+    await tester.clock.install();
     await tester.goto("/test-endpoint-etsy");
     await expect(tester.getByRole("radio", { name: "Listings", exact: true })).toBeChecked();
     await expect(tester.getByLabel("Limit")).toHaveValue("1");
@@ -190,6 +191,46 @@ test("actual Owner creates once, recipient explicitly consents, then Owner reaut
     await tester.getByRole("button", { name: "Send", exact: true }).click();
     await expect(response).toContainText('"receipt_id": "20"');
     await expect(response).not.toContainText("private@example.invalid");
+    await tester.getByRole("radio", { name: "Order items", exact: true }).check();
+    await expect(tester.getByLabel("Limit")).toHaveCount(0);
+    await expect(tester.getByRole("combobox", { name: "Loaded order", exact: true })).toHaveValue("20");
+    await expect(tester.getByLabel("Receipt ID", { exact: true })).toHaveValue("20");
+    await tester.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(response).toContainText('"transaction_id": "24"');
+    const items = JSON.parse(await response.innerText());
+    expect(items.count).toBe("2");
+    expect(items.receiptId).toBe("20");
+    expect(items.results.map((row: { transaction_id: string }) => row.transaction_id)).toEqual(["23", "24"]);
+    expect(items.results[0].listing_id).toBe("0");
+    expect(items.results[0].buyer_user_id).toBe("777");
+    expect(items.results[0].variations).toEqual([
+      { property_id: "54", value_id: null, formatted_name: "Your text", formatted_value: "Tên riêng", question_id: "42", mime_type: null },
+      { property_id: "54", value_id: null, formatted_name: "Your image", formatted_value: "https://assets.example.invalid/personalization.png", question_id: "43", mime_type: "image/png" },
+    ]);
+    expect(items.results[0].product_data[0].value_ids).toEqual(["9007199254740993"]);
+    await expect(response).not.toContainText("private@example.invalid");
+    await expect(response).not.toContainText("must-not-forward");
+    await expect(tester.locator('a[href*="assets.example.invalid"], img[src*="assets.example.invalid"]')).toHaveCount(0);
+    expect(await tester.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await tester.screenshot({ path: `test-results/etsy-integration-evidence/${info.project.name}-order-items.png`, fullPage: true });
+    await tester.getByLabel("Receipt ID", { exact: true }).fill("21");
+    await expect(response).toHaveCount(0);
+    await expect(tester.locator("#etsy-read-order_items")).toHaveText("Not tested");
+    await tester.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(response).toContainText('"receiptId": "21"');
+    await expect(response).toContainText('"results": []');
+    await tester.getByLabel("Receipt ID", { exact: true }).fill("22");
+    await expect(response).toHaveCount(0);
+    await tester.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(response).toContainText('"code": "upstream_unavailable"');
+    await expect(tester.locator("#etsy-read-order_items")).toHaveText("Failed");
+    await expect(tester.getByRole("combobox", { name: "Loaded order", exact: true }).locator("option[value='20']")).toHaveCount(1);
+    await tester.getByRole("combobox", { name: "Loaded order", exact: true }).selectOption("20");
+    await expect(response).toHaveCount(0);
+    await expect(tester.locator("#etsy-read-order_items")).toHaveText("Not tested");
+    await tester.getByLabel("Receipt ID", { exact: true }).fill("9223372036854775808");
+    await expect(tester.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+    await tester.getByRole("combobox", { name: "Loaded order", exact: true }).selectOption("20");
     for (const [label, expected] of [
       ["Shipping profiles", '"shipping_profile_id": "21"'],
       ["Processing profiles", '"results": []'],
@@ -204,6 +245,86 @@ test("actual Owner creates once, recipient explicitly consents, then Owner reaut
     await expect(tester.getByText("Passed · empty", { exact: true }).first()).toBeVisible();
     expect(sampleRequests).toBe(5);
     expect(await tester.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // Saved-state changes model another tab/device; none of these observations reads Etsy.
+    await tester.getByRole("radio", { name: "Order items", exact: true }).check();
+    await tester.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(response).toContainText('"transaction_id": "24"');
+    const statusUrl = `${sessionFixture().webEnv.APP_ORIGIN}/api/app/integrations/etsy`;
+    let mode: "revision" | "held" | "normal" | "shop" | "disconnected" = "revision";
+    let observed = 0, explicitReads = 0;
+    tester.on("request", request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.startsWith("/api/app/integrations/etsy/")) explicitReads++;
+    });
+    let releaseHeld!: () => void, finishHeld!: () => void;
+    const held = new Promise<void>(resolve => { releaseHeld = resolve; });
+    const heldFinished = new Promise<void>(resolve => { finishHeld = resolve; });
+    await tester.route(statusUrl, async route => {
+      const saved = await fetchInterceptedRoute(route);
+      const body = await saved.json();
+      const selected = mode;
+      observed++;
+      if (selected === "revision") body.revision++;
+      if (selected === "shop") body.shopId = "9";
+      if (selected === "disconnected" || selected === "held") body.state = "disconnected";
+      if (selected === "held") {
+        mode = "normal";
+        await held;
+        // The newer explicit request aborts this observation before the delayed reply.
+        await route.fulfill({ response: saved, json: body }).catch(() => undefined);
+        finishHeld();
+      } else await route.fulfill({ response: saved, json: body });
+    });
+    try {
+      const revisionResponse = tester.waitForResponse(statusUrl);
+      await tester.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await revisionResponse;
+      await expect(response).toContainText('"transaction_id": "24"');
+      await expect(tester.getByRole("combobox", { name: "Loaded order", exact: true })).toHaveValue("20");
+      expect(explicitReads).toBe(0);
+
+      mode = "held";
+      const beforeHeld = observed;
+      await tester.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect.poll(() => observed).toBe(beforeHeld + 1);
+      await tester.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(response).toContainText('"transaction_id": "24"');
+      releaseHeld();
+      await heldFinished;
+      await expect(response).toContainText('"transaction_id": "24"');
+      await expect(tester.getByLabel("Receipt ID", { exact: true })).toHaveValue("20");
+      expect(explicitReads).toBe(1);
+
+      mode = "shop";
+      await tester.clock.fastForward(30_000);
+      await expect(response).toHaveCount(0);
+      await expect(tester.getByLabel("Receipt ID", { exact: true })).toHaveValue("");
+      await expect(tester.getByRole("combobox", { name: "Loaded order", exact: true }).locator("option[value='20']")).toHaveCount(0);
+      await expect(tester.getByText(/Saved Etsy details were cleared/)).toBeVisible();
+      expect(explicitReads).toBe(1);
+      const afterCleared = observed;
+      await tester.clock.fastForward(30_000);
+      await tester.evaluate(() => window.dispatchEvent(new Event("focus")));
+      expect(observed).toBe(afterCleared);
+
+      mode = "normal";
+      await tester.getByRole("radio", { name: "Orders", exact: true }).check();
+      await tester.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(response).toContainText('"receipt_id": "20"');
+      await tester.getByRole("radio", { name: "Order items", exact: true }).check();
+      await tester.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(response).toContainText('"transaction_id": "24"');
+      mode = "disconnected";
+      await tester.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(response).toHaveCount(0);
+      await expect(tester.getByLabel("Receipt ID", { exact: true })).toHaveValue("");
+      await expect(tester.getByRole("combobox", { name: "Loaded order", exact: true }).locator("option[value='20']")).toHaveCount(0);
+      expect(explicitReads).toBe(3);
+      await tester.screenshot({ path: `test-results/etsy-integration-evidence/${info.project.name}-order-items-cleared.png`, fullPage: true });
+    } finally {
+      releaseHeld();
+      await tester.unroute(statusUrl);
+    }
   } finally { await tester.close(); }
   const connectionTable = page.getByRole("table", { name: "Shop connection", exact: true });
   await connectionTable.getByRole("button", { name: "Reauthorize", exact: true }).click();

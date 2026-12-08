@@ -1,5 +1,13 @@
 # Feature Specification: Existing Etsy Account and Shop Connectivity
 
+## Order items on the Owner endpoint test page
+
+The owner-authorized increment adds **Order items** under `transactions_r`: load Orders, choose a returned receipt (first selected by default) or paste a positive int64 `receipt_id`, then Send. Hide Limit for this operation. Return every item for that receipt or a safe visible failure; never clip an order. Selection and JSON exist only in the current page/session.
+
+Cached receipt choices and item JSON must be cleared without requiring another Send when saved status can no longer confirm an active, same-identity connection or current authority. Recheck saved status on focus/visibility return and at a bounded low frequency while cached data remains in a visible tab; never automatically read Etsy. A revision-only change preserves cached data. A late observation from before a newer explicit request must not clear that newer result.
+
+The fixed bound-shop receipt-transactions endpoint reuses current Owner, saved three-scope credential, expected revision, refresh, concurrency, cooldown and final authority checks. Include the documented 30 transaction fields and nested Money, variations (including `question_id`/`mime_type`) and product data. Preserve absence, documented nulls, false and zero; represent all int64 values as decimal strings. Reject malformed documented fields, mismatched receipt IDs and count/results disagreement. Explicit projections exclude unexpected fields, receipt addresses/contact and raw provider payloads. Buyer IDs and personalization are allowed only within this Owner-only item response. Uploaded-file URLs are inert JSON text, never fetched or linked. No new scope, storage, receipt-header expansion, supplier, deployment or live Etsy action.
+
 ## Owner-only Etsy endpoint test page
 
 Provide an unlisted, noindex page at `/test-endpoint-etsy` for an authenticated workspace Owner. The page groups fixed read operations by Etsy scope, with the connected shop selected automatically. List requests default to one record and allow up to five. Send displays the sanitized response JSON and makes one selected request. There is no automatic Etsy request on page load.
