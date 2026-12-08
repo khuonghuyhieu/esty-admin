@@ -1,6 +1,7 @@
 import type { components } from '../generated/api.js';
 import { EtsyFailure } from './credentials.js';
 import { projectOrderItems } from './order-items.js';
+import { ordersDiagnostic } from './orders-diagnostics.js';
 
 type Page = Pick<components['schemas']['EtsyOrdersRequest'], 'limit' | 'offset'> & { maxCreated: string };
 const integer = (value: unknown, minimum = 0n): value is string => typeof value === 'string'
@@ -16,36 +17,56 @@ export function ordersPage(input: Record<string, unknown>): Page {
 }
 
 export function projectOrders(value: Record<string, unknown>, page: Page) {
+  const diagnostic = ordersDiagnostic.getStore();
   const fail = (): never => { throw new EtsyFailure('upstream_unavailable'); };
-  const decimal = (value: unknown, minimum = 0n): string => {
+  const decimal = (value: unknown, field: 'count' | 'receipt_id' | 'create_timestamp' | 'created_timestamp', minimum = 0n): string => {
+    diagnostic?.enter(field === 'count' ? 'pagination' : 'receipt', 'invalid_value', field);
     if (typeof value === 'number' && Number.isSafeInteger(value)) value = String(value);
     return integer(value, minimum) ? value : fail();
   };
-  const count = decimal(value.count), remaining = BigInt(count) - BigInt(page.offset);
+  const count = decimal(value.count, 'count'), remaining = BigInt(count) - BigInt(page.offset);
   const expected = remaining < BigInt(page.limit) ? remaining : BigInt(page.limit);
-  if (remaining < 0n || !Array.isArray(value.results) || BigInt(value.results.length) !== expected) return fail();
+  diagnostic?.enter('pagination', 'offset_exceeds_count', 'count');
+  if (remaining < 0n) return fail();
+  diagnostic?.enter('pagination', 'array_required', 'results');
+  if (!Array.isArray(value.results)) return fail();
+  diagnostic?.enter('pagination', 'count_mismatch', 'results');
+  if (BigInt(value.results.length) !== expected) return fail();
   let previous = 0n;
   const transactions = new Set<string>();
   const results = value.results.map((row: unknown): components['schemas']['EtsyOrderWithItems'] => {
+    diagnostic?.enter('receipt', 'object_required', 'results');
     if (!row || typeof row !== 'object' || Array.isArray(row)) return fail();
     const fields = row as Record<string, unknown>;
-    const receipt_id = decimal(fields.receipt_id, 1n);
-    const create_timestamp = decimal(Object.hasOwn(fields, 'create_timestamp') ? fields.create_timestamp : fields.created_timestamp, 946684800n);
-    if (Object.hasOwn(fields, 'created_timestamp') && decimal(fields.created_timestamp, 946684800n) !== create_timestamp) return fail();
-    if (BigInt(receipt_id) <= previous || BigInt(create_timestamp) > BigInt(page.maxCreated) || !Array.isArray(fields.transactions)) return fail();
+    const receipt_id = decimal(fields.receipt_id, 'receipt_id', 1n);
+    const create_timestamp = decimal(Object.hasOwn(fields, 'create_timestamp') ? fields.create_timestamp : fields.created_timestamp, 'create_timestamp', 946684800n);
+    if (Object.hasOwn(fields, 'created_timestamp')) {
+      const alias = decimal(fields.created_timestamp, 'created_timestamp', 946684800n);
+      diagnostic?.enter('receipt', 'timestamp_conflict', 'created_timestamp');
+      if (alias !== create_timestamp) return fail();
+    }
+    diagnostic?.enter('receipt', 'not_ascending', 'receipt_id');
+    if (BigInt(receipt_id) <= previous) return fail();
+    diagnostic?.enter('receipt', 'after_cutoff', 'create_timestamp');
+    if (BigInt(create_timestamp) > BigInt(page.maxCreated)) return fail();
+    diagnostic?.enter('receipt', 'array_required', 'transactions');
+    if (!Array.isArray(fields.transactions)) return fail();
     previous = BigInt(receipt_id);
     const items = projectOrderItems({ count: fields.transactions.length, results: fields.transactions }, receipt_id).results;
     for (const item of items) {
+      diagnostic?.enter('transaction', 'duplicate_transaction', 'transaction_id');
       if (transactions.has(item.transaction_id)) return fail();
       transactions.add(item.transaction_id);
     }
     const result: components['schemas']['EtsyOrderWithItems'] = { receipt_id, create_timestamp, transactions: items };
     if (Object.hasOwn(fields, 'status')) {
+      diagnostic?.enter('receipt', 'invalid_value', 'status');
       if (typeof fields.status !== 'string' || !['paid', 'completed', 'open', 'payment processing', 'canceled', 'fully refunded', 'partially refunded'].includes(fields.status)) return fail();
       result.status = fields.status as typeof result.status;
     }
     for (const key of ['is_paid', 'is_shipped'] as const) {
       if (Object.hasOwn(fields, key)) {
+        diagnostic?.enter('receipt', 'invalid_value', key);
         if (typeof fields[key] !== 'boolean') return fail();
         result[key] = fields[key];
       }

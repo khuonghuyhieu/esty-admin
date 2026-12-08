@@ -3,6 +3,8 @@ import type { EtsyConfig } from '../config/config.js';
 import { EtsyFailure } from './credentials.js';
 import { projectOrderItems } from './order-items.js';
 import { ordersPage, projectOrders } from './orders.js';
+import { ordersDiagnostic } from './orders-diagnostics.js';
+import type { OrdersDiagnostic } from './orders-diagnostics.js';
 
 export const ETSY_READ_SCOPE = 'shops_r listings_r transactions_r';
 const samplePaths = {
@@ -241,13 +243,14 @@ export class EtsyProvider {
     const query = new URLSearchParams({ limit: String(page.limit), offset: page.offset, max_created: page.maxCreated,
       sort_on: 'receipt_id', sort_order: 'asc' });
     const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts?${query}`,
-      { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
+      { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal, false, undefined, ordersDiagnostic.getStore());
     return projectOrders(result, page);
   }
 
   private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false,
-    observedStatus?: (status: number) => void): Promise<Record<string, unknown>> {
-    const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
+    observedStatus?: (status: number) => void, diagnostic?: OrdersDiagnostic): Promise<Record<string, unknown>> {
+    const deadline = AbortSignal.timeout(timeout), signal = AbortSignal.any([parent, deadline]);
+    diagnostic?.enter('provider', 'transport');
     try {
       signal.throwIfAborted();
       const headers = new Headers(init.headers);
@@ -255,7 +258,9 @@ export class EtsyProvider {
       headers.set('Accept', 'application/json');
       const response = await this.transport(`https://api.etsy.com${path}`, { ...init, headers, redirect: 'error', signal });
       observedStatus?.(response.status);
+      diagnostic?.status(response.status);
       if (!response.ok) {
+        diagnostic?.reject('http_status');
         await response.body?.cancel();
         if (response.status === 429) {
           const raw = response.headers.get('retry-after') ?? '';
@@ -267,8 +272,10 @@ export class EtsyProvider {
         } else if (response.status === 400 || response.status === 401 || response.status === 403) throw new EtsyFailure('reconnect_required');
         throw new EtsyFailure('upstream_unavailable');
       }
+      diagnostic?.reject('body_missing');
       if (!response.body) throw new Error();
       const reader = response.body.getReader();
+      diagnostic?.reject('body_read');
       const abort = (): void => { void reader.cancel().catch(() => {}); };
       signal.addEventListener('abort', abort, { once: true });
       const chunks: Uint8Array[] = [];
@@ -280,22 +287,29 @@ export class EtsyProvider {
           signal.throwIfAborted();
           if (done) break;
           size += value.byteLength;
-          if (size > 65536) throw new Error();
+          if (size > 65536) {
+            diagnostic?.reject('body_oversize');
+            throw new Error();
+          }
           chunks.push(value);
         }
       } finally {
         signal.removeEventListener('abort', abort);
         await reader.cancel().catch(() => {});
       }
+      diagnostic?.reject('json_decode');
       const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
       const parsed: unknown = JSON.parse(text, (_key: string, value: unknown, context?: { source: string }) => {
         if (typeof value === 'number' && !Number.isSafeInteger(value) && context && /^-?\d+$/.test(context.source)
           && _key !== 'buyer_coupon' && _key !== 'shop_coupon') return context.source;
         return value;
       });
+      diagnostic?.reject('json_shape');
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
       return parsed as Record<string, unknown>;
     } catch (error) {
+      if (parent.aborted) diagnostic?.reject('cancelled');
+      else if (deadline.aborted) diagnostic?.reject('timeout');
       if (error instanceof EtsyFailure) throw error;
       throw new EtsyFailure('upstream_unavailable');
     }

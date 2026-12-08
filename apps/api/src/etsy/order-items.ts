@@ -1,8 +1,13 @@
 import type { components } from '../generated/api.js';
 import { EtsyFailure } from './credentials.js';
+import { ordersDiagnostic } from './orders-diagnostics.js';
 
 type Project = (value: unknown) => unknown;
-const fail = (): never => { throw new EtsyFailure('upstream_unavailable'); };
+const fail = (reason: 'invalid_value' | 'object_required' | 'array_required' | 'missing_field' | 'count_mismatch'
+  | 'receipt_mismatch' | 'duplicate_transaction' = 'invalid_value'): never => {
+  ordersDiagnostic.getStore()?.reject(reason);
+  throw new EtsyFailure('upstream_unavailable');
+};
 
 function int64(min = -9223372036854775808n): Project {
   return value => {
@@ -18,15 +23,30 @@ const flag: Project = value => typeof value === 'boolean' ? value : fail();
 const float: Project = value => typeof value === 'number' && Number.isFinite(value)
   && Math.abs(value) <= 3.4028234663852886e38 ? value : fail();
 const nullable = (project: Project): Project => value => value === null ? null : project(value);
-const array = (project: Project): Project => value => Array.isArray(value) ? value.map(project) : fail();
+const array = (project: Project): Project => value => {
+  if (!Array.isArray(value)) return fail('array_required');
+  const diagnostic = ordersDiagnostic.getStore(), field = diagnostic?.currentField();
+  if (!diagnostic) return value.map(project);
+  return value.map(entry => {
+    diagnostic.enter('transaction', 'invalid_value', field);
+    return project(entry);
+  });
+};
 
 // Only declared fields cross the boundary. Omitted optional fields remain omitted.
 function projectObject(value: unknown, fields: Readonly<Record<string, Project>>, required: readonly string[] = []): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fail('object_required');
   const input = value as Record<string, unknown>, output: Record<string, unknown> = {};
-  for (const key of required) if (!Object.hasOwn(input, key)) return fail();
+  const diagnostic = ordersDiagnostic.getStore();
+  for (const key of required) {
+    diagnostic?.enter('transaction', 'missing_field', key);
+    if (!Object.hasOwn(input, key)) return fail('missing_field');
+  }
   for (const [key, project] of Object.entries(fields)) {
-    if (Object.hasOwn(input, key)) output[key] = project(input[key]);
+    if (Object.hasOwn(input, key)) {
+      diagnostic?.enter('transaction', 'invalid_value', key);
+      output[key] = project(input[key]);
+    }
   }
   return output;
 }
@@ -51,12 +71,20 @@ const itemFields: Readonly<Record<string, Project>> = {
 };
 
 export function projectOrderItems(value: Record<string, unknown>, receiptId: string): Pick<components['schemas']['EtsyOrderItemsResponse'], 'count' | 'results'> {
+  const diagnostic = ordersDiagnostic.getStore();
+  diagnostic?.enter('transaction', 'invalid_value', 'count');
   const count = nonnegative(value.count) as string;
-  if (!Array.isArray(value.results) || BigInt(count) !== BigInt(value.results.length)) return fail();
+  diagnostic?.enter('transaction', 'array_required', 'results');
+  if (!Array.isArray(value.results)) return fail('array_required');
+  if (BigInt(count) !== BigInt(value.results.length)) return fail('count_mismatch');
   const ids = new Set<string>();
   const results = value.results.map((row: unknown) => {
+    diagnostic?.enter('transaction', 'object_required', 'transactions');
     const item = projectObject(row, itemFields, ['transaction_id', 'receipt_id']) as components['schemas']['EtsyOrderItem'];
-    if (item.receipt_id !== receiptId || ids.has(item.transaction_id)) return fail();
+    diagnostic?.enter('transaction', 'receipt_mismatch', 'receipt_id');
+    if (item.receipt_id !== receiptId) return fail('receipt_mismatch');
+    diagnostic?.enter('transaction', 'duplicate_transaction', 'transaction_id');
+    if (ids.has(item.transaction_id)) return fail('duplicate_transaction');
     ids.add(item.transaction_id);
     return item;
   });

@@ -11,6 +11,7 @@ import type { Envelope } from './credentials.js';
 import { etsyId, EtsyProvider, ETSY_READ_SCOPE, isEtsySampleResource } from './provider.js';
 import type { EtsyMetadata, EtsyReadCheck, EtsyTokens } from './provider.js';
 import { ordersPage } from './orders.js';
+import { ordersDiagnostic } from './orders-diagnostics.js';
 
 interface Connection {
   id: string; workspace_id: string; app_ref: string; intended_shop_id: string; etsy_user_id: string | null; shop_id: string | null;
@@ -595,14 +596,21 @@ export class EtsyService {
   async ordersWithItems(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
     const input = record(body, ['expectedRevision', 'limit', 'offset', 'maxCreated']);
     const expected = this.expected(input.expectedRevision), page = ordersPage(input);
+    const diagnostic = ordersDiagnostic.getStore();
+    diagnostic?.enter('read_grant');
     const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
     try {
       const result = await this.provider.ordersWithItems(tokens, connection.intended_shop_id, page, signal);
+      diagnostic?.enter('final_authority');
       await this.database.transaction(signal, currentGrant);
       return { shopId: connection.intended_shop_id, revision: connection.revision, ...result };
     } catch (error) {
       if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
-        await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);
+        try { await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant); }
+        catch (cooldownError) {
+          diagnostic?.enter('cooldown');
+          throw cooldownError;
+        }
       }
       throw error;
     }

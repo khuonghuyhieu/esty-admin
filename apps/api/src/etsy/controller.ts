@@ -3,6 +3,7 @@ import { AppAuthGuard, requestContext } from '../app-foundation/transport/auth-g
 import type { AppRequest } from '../app-foundation/transport/auth-guard.js';
 import { EtsyService } from './service.js';
 import { AppError } from '../app-foundation/application/errors.js';
+import { diagnoseOrders } from './orders-diagnostics.js';
 
 @Controller('v1/app/integrations/etsy')
 @UseGuards(AppAuthGuard)
@@ -86,9 +87,9 @@ export class EtsyController {
   @Post('orders-with-items')
   @HttpCode(200)
   ordersWithItems(@Req() request: AppRequest, @Body() body: unknown) {
-    const { identity, signal } = requestContext(request);
+    const { identity, requestId, signal } = requestContext(request);
     if (request.url !== '/v1/app/integrations/etsy/orders-with-items') throw new AppError('invalid_request');
-    return this.service.ordersWithItems(identity, body, signal);
+    return diagnoseOrders(requestId, () => this.service.ordersWithItems(identity, body, signal));
   }
 
   @Post('verify-read-access')
