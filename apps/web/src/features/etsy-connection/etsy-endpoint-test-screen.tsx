@@ -5,6 +5,7 @@ import { SessionFailure } from "../app-session/errors";
 import { useAppSession } from "../app-session/session-provider";
 import { etsyErrorMessage, requestEtsy } from "./client";
 import { isSampleLimit, isShopId, type EtsySample } from "./model";
+import type { OrdersPage } from "./orders";
 import styles from "./etsy-connection.module.css";
 
 type Resource = "shop" | "order_items" | EtsySample["resource"];
@@ -43,6 +44,11 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Partial<Record<Resource, Result>>>({});
   const [connectionNotice, setConnectionNotice] = useState<string | null>(null);
+  const [pageSize, setPageSize] = useState("5");
+  const [scan, setScan] = useState<{ state: "loading" | "complete" | "incomplete"; orders: number; items: number; pageCount: number; message: string } | null>(null);
+  const [selectedPage, setSelectedPage] = useState(0);
+  const [inspectedPage, setInspectedPage] = useState<OrdersPage | null>(null);
+  const pages = useRef<OrdersPage[]>([]);
   const receipts = results.orders?.receipts ?? [];
   const currentResult = (selected: Resource) => selected === "order_items" && results[selected]?.receiptId !== receiptId ? undefined : results[selected];
   const response = currentResult(resource);
@@ -55,7 +61,7 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
   const pending = useRef<AbortController | null>(null);
   const observation = useRef<AbortController | null>(null);
   const requestEpoch = useRef(0);
-  const hasCachedOrderData = receipts.length > 0 || results.order_items?.state === "passed" || results.order_items?.state === "empty";
+  const hasCachedOrderData = scan !== null || receipts.length > 0 || results.order_items?.state === "passed" || results.order_items?.state === "empty";
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     if (!hasCachedOrderData) return;
@@ -78,6 +84,10 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
         boundConnection.current = null;
         setResults({});
         setReceiptId("");
+        pages.current = [];
+        setScan(null);
+        setSelectedPage(0);
+        setInspectedPage(null);
         setConnectionNotice("Saved Etsy details were cleared because the current shop connection could not be confirmed. Reload Orders before continuing.");
         if (lostAuthority) void checkSession();
       }
@@ -94,6 +104,105 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
       observation.current = null;
     };
   }, [hasCachedOrderData, generation, checkSession]);
+
+  async function loadOrders() {
+    const amount = Number(pageSize);
+    if (pending.current || !isSampleLimit(amount)) return;
+    requestEpoch.current++;
+    observation.current?.abort();
+    observation.current = null;
+    const controller = new AbortController(), { signal } = controller;
+    pending.current = controller;
+    pages.current = [];
+    setSelectedPage(0);
+    setInspectedPage(null);
+    setConnectionNotice(null);
+    setBusy(true);
+    let loaded = 0, itemCount = 0, offset = "0", count: string | undefined, previous = BigInt(0);
+    let binding: string | null = null;
+    let maxCreated: string | null = null;
+    const transactionIds = new Set<string>();
+    setScan({ state: "loading", orders: 0, items: 0, pageCount: 0, message: "Loading orders…" });
+    try {
+      for (;;) {
+        const connection = await requestEtsy("status", undefined, generation, signal);
+        signal.throwIfAborted();
+        const currentBinding = `${connection.connectionId}:${connection.shopId}`;
+        if (connection.state !== "active" || !connection.shopId || (binding !== null && binding !== currentBinding)) {
+          throw new SessionFailure(409, "connection_changed");
+        }
+        if (boundConnection.current !== null && boundConnection.current !== currentBinding) {
+          setResults({});
+          setReceiptId("");
+        }
+        binding = currentBinding;
+        boundConnection.current = binding;
+        const page: OrdersPage = await requestEtsy("orders", { expectedRevision: connection.revision, limit: amount, offset, maxCreated }, generation, signal);
+        signal.throwIfAborted();
+        if (page.shopId !== connection.shopId) throw new SessionFailure(409, "connection_changed");
+        if ((count !== undefined && page.count !== count) || (page.results.length && BigInt(page.results[0].receipt_id) <= previous)) {
+          throw new Error("Etsy pagination changed or repeated orders. The scan is incomplete; restart to read again.");
+        }
+        for (const order of page.results) {
+          for (const item of order.transactions) {
+            if (transactionIds.has(item.transaction_id)) throw new Error("Etsy repeated an item across pages. The scan is incomplete.");
+            transactionIds.add(item.transaction_id);
+          }
+        }
+        count = page.count;
+        maxCreated = page.maxCreated;
+        if (page.results.length) previous = BigInt(page.results[page.results.length - 1].receipt_id);
+        loaded += page.results.length;
+        itemCount += page.results.reduce((total, order) => total + order.transactions.length, 0);
+        pages.current.push(page);
+        if (pages.current.length === 1) setInspectedPage(page);
+        const complete = page.nextOffset === null;
+        setScan({ state: complete ? "complete" : "loading", orders: loaded, items: itemCount, pageCount: pages.current.length,
+          message: complete ? "All reported pages loaded. Etsy data may have changed during the scan." : "Loading orders…" });
+        if (complete) break;
+        offset = page.nextOffset!;
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      let safe = false;
+      const lostAccess = error instanceof SessionFailure && ["unauthenticated", "forbidden", "session_changed", "csrf_denied"].includes(error.code);
+      if (!lostAccess && binding !== null) {
+        try {
+          const current = await requestEtsy("status", undefined, generation, signal);
+          safe = current.state === "active" && `${current.connectionId}:${current.shopId}` === binding;
+        } catch { /* Unconfirmed current authority conceals all cached data. */ }
+      }
+      if (signal.aborted) return;
+      if (!safe) {
+        pages.current = [];
+        loaded = 0; itemCount = 0;
+        setResults({}); setReceiptId(""); setSelectedPage(0);
+        setInspectedPage(null);
+        boundConnection.current = null;
+        if (lostAccess) void checkSession();
+      }
+      setScan({ state: "incomplete", orders: loaded, items: itemCount, pageCount: pages.current.length,
+        message: error instanceof SessionFailure ? `Incomplete. ${etsyErrorMessage(error)} Missing items, inconsistent pagination or an oversized page cannot be accepted. Try a smaller page size only after checking saved status.`
+          : error instanceof Error ? error.message : "Incomplete. The scan could not be confirmed." });
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  function stopOrders() {
+    pending.current?.abort();
+    setScan(current => current ? { ...current, state: "incomplete", message: "Stopped. These pages are incomplete; no further pages will be requested." } : current);
+  }
+
+  function inspectPage(index: number) {
+    const page = pages.current[index];
+    if (!page) return;
+    setSelectedPage(index);
+    setInspectedPage(page);
+  }
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -112,6 +221,8 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
       if (connection.state !== "active" || !connection.shopId) {
         setResults({});
         setReceiptId("");
+        pages.current = []; setScan(null); setSelectedPage(0);
+        setInspectedPage(null);
         boundConnection.current = null;
         saveResult("failed", { code: "no_active_shop", message: "Connect a shop in Etsy Connections." }, undefined, "");
         return;
@@ -120,6 +231,8 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
       if (boundConnection.current !== null && boundConnection.current !== binding) {
         setResults({});
         setReceiptId("");
+        pages.current = []; setScan(null); setSelectedPage(0);
+        setInspectedPage(null);
         boundConnection.current = binding;
         if (resource === "order_items") {
           saveResult("failed", { code: "connection_changed", message: "The connected shop changed. Reload Orders or enter a receipt ID again." }, undefined, "");
@@ -145,6 +258,8 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
       if (lostAccess) {
         setResults({});
         setReceiptId("");
+        pages.current = []; setScan(null); setSelectedPage(0);
+        setInspectedPage(null);
         boundConnection.current = null;
         void checkSession();
       }
@@ -194,6 +309,29 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
       </form>
       <p className={styles.help}>Uses the shop connected to this workspace.</p>
     </div>
+    <section className={styles.card} aria-labelledby="etsy-all-orders">
+      <h2 id="etsy-all-orders">Orders with items</h2>
+      <p className={styles.help}>Loads all receipt pages in ascending order with every supplied item. A fixed creation cutoff is not a consistent snapshot: Etsy orders can change during the scan. Results stay only on this page.</p>
+      <label className={styles.field}>Orders per page
+        <input type="number" min="1" max="5" value={pageSize} disabled={busy} onChange={event => setPageSize(event.target.value)} />
+      </label>
+      <div className={styles.actions}>
+        <button className={styles.primary} type="button" disabled={busy || !isSampleLimit(Number(pageSize))} onClick={() => void loadOrders()}>Load all orders with items</button>
+        {scan?.state === "loading" && <button type="button" onClick={stopOrders}>Stop</button>}
+      </div>
+      {scan && <>
+        <p role="status">{scan.state === "incomplete" ? "Incomplete" : scan.state === "complete" ? "Loaded" : "Loading"}: {scan.orders} orders, {scan.items} items, {scan.pageCount} pages.</p>
+        <p className={styles.help}>{scan.message}</p>
+        {inspectedPage && <>
+          <div className={styles.actions} aria-label="Loaded order pages">
+            <button type="button" disabled={selectedPage === 0} onClick={() => inspectPage(selectedPage - 1)}>Previous page</button>
+            <span>Page {selectedPage + 1} of {scan.pageCount}</span>
+            <button type="button" disabled={selectedPage + 1 >= scan.pageCount} onClick={() => inspectPage(selectedPage + 1)}>Next page</button>
+          </div>
+          <pre className={styles.endpointResponse} aria-label="Orders page JSON">{JSON.stringify(inspectedPage, null, 2)}</pre>
+        </>}
+      </>}
+    </section>
     <section className={styles.card} aria-labelledby="etsy-response" aria-busy={busy}>
       <h2 id="etsy-response">JSON response</h2>
       <p className={styles.help} role="status">{busy ? "Sending…" : connectionNotice ?? (response ? resultLabels[response.state] : "Send a request to see its response.")}</p>

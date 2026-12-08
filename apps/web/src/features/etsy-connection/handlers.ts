@@ -7,8 +7,9 @@ import { isAppError } from "../app-session/model.ts";
 import { boundedJson, objectBody, upstreamJson, type Fetcher } from "../app-session/transport.ts";
 import { isEtsyOutput, isLookup, isRevision, isSample, isSampleLimit, isSampleResource, isShopId, isUuid, type EtsyOperation } from "./model.ts";
 import { isOrderItems } from "./order-items.ts";
+import { isOrdersInput, isOrdersPage, matchesOrdersInput } from "./orders.ts";
 
-const suffixes: Record<EtsyOperation, string> = { status: "", history: "/invitations", lookup: "/shops/lookup", create: "/invitations", cancel: "/invitations", disconnect: "/disconnect", sync: "/read", sample: "/read-sample", orderItems: "/order-items" };
+const suffixes: Record<EtsyOperation, string> = { status: "", history: "/invitations", lookup: "/shops/lookup", create: "/invitations", cancel: "/invitations", disconnect: "/disconnect", sync: "/read", sample: "/read-sample", orderItems: "/order-items", orders: "/orders-with-items" };
 const readOperations: Partial<Record<EtsyOperation, true>> = { status: true, history: true, lookup: true };
 const invalid = (): never => { throw new SessionFailure(400, "invalid_request"); };
 
@@ -65,12 +66,14 @@ export async function handleEtsyRequest(operation: EtsyOperation, request: Reque
       const fields = operation === "create" ? ["expectedShopId", "expectedRevision", "idempotencyKey"]
         : operation === "sync" ? ["expectedRevision"]
         : operation === "orderItems" ? ["expectedRevision", "receiptId"]
+        : operation === "orders" ? ["expectedRevision", "limit", "offset", "maxCreated"]
         : operation === "sample" ? ["expectedRevision", "resource", "limit"] : ["expectedRevision", "idempotencyKey"];
       const input = objectBody(await boundedJson(request, 16 * 1024, signal, true), [...fields, "generation"], [...fields, "generation"]);
       requireGeneration(context, input.generation);
-      if (!isRevision(input.expectedRevision) || (operation !== "sync" && operation !== "sample" && operation !== "orderItems" && !isUuid(input.idempotencyKey))
+      if (!isRevision(input.expectedRevision) || (operation !== "sync" && operation !== "sample" && operation !== "orderItems" && operation !== "orders" && !isUuid(input.idempotencyKey))
         || (operation === "sample" && (!isSampleResource(input.resource) || !isSampleLimit(input.limit)))
         || (operation === "orderItems" && !isShopId(input.receiptId))
+        || (operation === "orders" && !isOrdersInput(input))
         || (operation === "create" && !isShopId(input.expectedShopId))) return invalid();
       body = Object.fromEntries(fields.map(key => [key, input[key]]));
     }
@@ -84,6 +87,7 @@ export async function handleEtsyRequest(operation: EtsyOperation, request: Reque
       if (operation === "sample" && (!isSample(result.body) || result.body.resource !== body?.resource
         || !isSampleLimit(body?.limit) || result.body.results.length > body.limit)) throw new SessionFailure(503, "upstream_unavailable");
       if (operation === "orderItems" && (!isOrderItems(result.body) || result.body.receiptId !== body?.receiptId)) throw new SessionFailure(503, "upstream_unavailable");
+      if (operation === "orders" && (!isOrdersPage(result.body) || !body || !matchesOrdersInput(result.body, body))) throw new SessionFailure(503, "upstream_unavailable");
       return Response.json(result.body, { headers });
     }
     if (isAppError(result.body, result.status)) throw new SessionFailure(result.status, result.body.code, result.body.requestId, result.body.retryAfterSeconds);

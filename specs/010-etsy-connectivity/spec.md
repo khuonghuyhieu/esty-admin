@@ -1,5 +1,11 @@
 # Feature Specification: Existing Etsy Account and Shop Connectivity
 
+## Load all orders with nested items
+
+An explicit Owner action on `/test-endpoint-etsy` traverses all receipt pages with every returned receipt's complete nested `transactions`, without one request per receipt. Preserve existing individual sample/item reads. Use fixed ascending receipt-ID order and a creation cutoff captured at start, strict page/count/progress/duplicate validation and existing saved-grant/Owner/shop/final-authority gates. Missing/null item arrays or inconsistent pagination are visible incomplete errors; explicit empty arrays are valid. Preserve full item projection and nullable product data, exact int64 strings, and exclude receipt contact/address/raw payloads.
+
+Bound individual provider/BE/BFF responses and deadlines, never arbitrarily cap total orders. Show progressive counts, Stop/cancel, safe incomplete partial results and a bounded page inspector. Respect429 Retry-After without autonomous retry. Clear results on connection/session loss using the existing watcher and page-memory lifecycle; no persistence or background sync. State that a cutoff-based scan is not a fully consistent snapshot of changing Etsy data.
+
 ## Order items on the Owner endpoint test page
 
 The owner-authorized increment adds **Order items** under `transactions_r`: load Orders, choose a returned receipt (first selected by default) or paste a positive int64 `receipt_id`, then Send. Hide Limit for this operation. Return every item for that receipt or a safe visible failure; never clip an order. Selection and JSON exist only in the current page/session.

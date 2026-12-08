@@ -2,6 +2,7 @@ import { SessionFailure } from "../app-session/errors.ts";
 import { isAppError } from "../app-session/model.ts";
 import { isEtsyOutput, isLookup, isUuid, type EtsyOperation, type EtsyOperations } from "./model.ts";
 import { isOrderItems } from "./order-items.ts";
+import { isOrdersPage, matchesOrdersInput } from "./orders.ts";
 
 const root = "/api/app/integrations/etsy";
 const nonce = /^[A-Za-z0-9_-]{43}$/;
@@ -38,6 +39,7 @@ export async function requestEtsy<K extends EtsyOperation>(operation: K, input: 
   } else if (operation === "disconnect" || operation === "sync") { path += operation === "disconnect" ? "/disconnect" : "/read"; body = input as EtsyOperations["disconnect" | "sync"]["input"]; }
   else if (operation === "sample") { path += "/read-sample"; body = input as EtsyOperations["sample"]["input"]; }
   else if (operation === "orderItems") { path += "/order-items"; body = input as EtsyOperations["orderItems"]["input"]; }
+  else if (operation === "orders") { path += "/orders-with-items"; body = input as EtsyOperations["orders"]["input"]; }
   try {
     const perform = async () => {
       bounded.throwIfAborted();
@@ -59,6 +61,7 @@ export async function requestEtsy<K extends EtsyOperation>(operation: K, input: 
         if (!isLookup(result) || result.query !== query.shopName || result.page.offset !== query.offset) throw new SessionFailure(503, "upstream_unavailable");
       }
       if (operation === "orderItems" && (!isOrderItems(result) || result.receiptId !== (input as EtsyOperations["orderItems"]["input"]).receiptId)) throw new SessionFailure(503, "upstream_unavailable");
+      if (operation === "orders" && (!isOrdersPage(result) || !matchesOrdersInput(result, input as EtsyOperations["orders"]["input"]))) throw new SessionFailure(503, "upstream_unavailable");
       return result as EtsyOperations[K]["output"];
     };
     if (read) return await perform();

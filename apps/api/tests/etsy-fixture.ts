@@ -44,6 +44,9 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
   const codes = new Map<string, string>();
   const provider = { lookup: 0, token: 0, refresh: 0, getMe: 0, getShop: 0, callback: 0, activeLookup: 0 };
   let mode: 'exact' | 'ambiguous' | 'incomplete' | 'delay' | '429' = 'exact', delayMs = 2500;
+  let ordersMode = 'valid';
+  const orderReads: string[] = [];
+  let itemReads = 0;
   const json = (value: unknown, status = 200, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json', ...headers } });
   globalThis.fetch = async (input, init) => {
@@ -94,6 +97,32 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
       provider.getShop++;
       return json({ user_id: 7, shop_id: 8, shop_name: 'SyntheticShop', currency_code: 'USD' });
     }
+    if (url.pathname === '/v3/application/shops/8/receipts' && url.searchParams.has('offset')) {
+      assert.equal(init?.method, 'GET');
+      assert.equal(url.searchParams.get('sort_on'), 'receipt_id');
+      assert.equal(url.searchParams.get('sort_order'), 'asc');
+      assert.match(url.searchParams.get('max_created') ?? '', /^[1-9][0-9]+$/);
+      orderReads.push(url.search);
+      const offset = Number(url.searchParams.get('offset')), limit = Number(url.searchParams.get('limit'));
+      assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 5);
+      const scenario = ordersMode;
+      if (offset > 0 && scenario === 'delay') await delay(1200, undefined, { signal: init?.signal ?? undefined });
+      if (offset > 0 && scenario === '429') return json({}, 429, { 'Retry-After': '17' });
+      if (offset > 0 && scenario === 'demote') await membership(false);
+      const rows: Record<string, unknown>[] = [
+        { receipt_id: 20, create_timestamp: 1700000000, status: 'paid', is_paid: true, is_shipped: false,
+          buyer_email: 'private@example.invalid', formatted_address: 'must-not-forward',
+          transactions: [orderItemFixture, { transaction_id: 24, receipt_id: 20, product_data: null }] },
+        { receipt_id: 21, created_timestamp: 1700000001, transactions: [] },
+        { receipt_id: '9007199254740993', create_timestamp: 1700000002,
+          transactions: [{ transaction_id: '9007199254740994', receipt_id: '9007199254740993', product_data: [] }] },
+      ];
+      if (scenario === 'missing') delete rows[2]!.transactions;
+      if (scenario === 'null') rows[2]!.transactions = null;
+      if (scenario === 'duplicate') rows[2] = rows[0]!;
+      if (scenario === 'duplicate-item') rows[2]!.transactions = [{ transaction_id: 23, receipt_id: '9007199254740993' }];
+      return json({ count: scenario === 'count' && offset > 0 ? 4 : rows.length, results: rows.slice(offset, offset + limit) });
+    }
     if (url.pathname === '/v3/application/shops/8/listings' || url.pathname === '/v3/application/shops/8/receipts') {
       assert.equal(init?.method, 'GET');
       assert.equal(url.search, '?limit=1');
@@ -121,6 +150,7 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
         quantity: 1, buyer_user_id: 777, file_data: 'never-display' }] });
     }
     if (url.pathname === '/v3/application/shops/8/receipts/20/transactions') {
+      itemReads++;
       assert.equal(init?.method, 'GET');
       assert.equal(url.search, '');
       return json({ count: 2, results: [
@@ -181,11 +211,19 @@ export function etsyRecipientFixture(config: EtsyConfig, admin: Pool, workspace:
   async function control(input: Record<string, unknown>) {
     await guard();
     const fields: Record<string, string[]> = { 'etsy-reset': [], 'etsy-counts': [], 'etsy-membership': ['allowed'],
-      'etsy-lookup': ['mode', 'delayMs'], 'etsy-complete': ['state', 'codeChallenge'] };
+      'etsy-lookup': ['mode', 'delayMs'], 'etsy-complete': ['state', 'codeChallenge'], 'etsy-orders': ['mode'], 'etsy-order-counts': [] };
     assert.ok(typeof input.operation === 'string' && Object.hasOwn(fields, input.operation));
     assert.ok(Object.keys(input).every(key => ['nonce', 'operation', ...fields[input.operation as string]!].includes(key)));
     if (input.operation === 'etsy-reset') return reset();
     if (input.operation === 'etsy-counts') return counts();
+    if (input.operation === 'etsy-order-counts') return { orderReads: [...orderReads], itemReads };
+    if (input.operation === 'etsy-orders') {
+      assert.ok(typeof input.mode === 'string' && ['valid', 'missing', 'null', 'duplicate', 'duplicate-item', 'count', 'delay', '429', 'demote'].includes(input.mode));
+      ordersMode = input.mode as string;
+      orderReads.length = 0; itemReads = 0;
+      await admin.query('DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1', [config.clientId]);
+      return { mode: ordersMode };
+    }
     if (input.operation === 'etsy-membership') {
       assert.equal(typeof input.allowed, 'boolean');
       return membership(input.allowed as boolean);

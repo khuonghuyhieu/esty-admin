@@ -165,6 +165,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/integrations/etsy/orders-with-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only bounded page of receipts with all supplied nested transactions. One receipts GET, ascending receipt_id, fixed max_created; not a consistent snapshot. Missing items, oversized bodies or inconsistent pages fail, never truncate. Existing grant and final authorization apply. */
+        post: operations["readEtsyOrdersWithItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/integrations/etsy/verify-read-access": {
         parameters: {
             query?: never;
@@ -610,6 +627,32 @@ export interface components {
             revision: number;
             count: components["schemas"]["EtsyNonnegativeInt64"];
             results: components["schemas"]["EtsyOrderItem"][];
+        };
+        EtsyOrdersRequest: {
+            expectedRevision: number;
+            limit: number;
+            offset: components["schemas"]["EtsyNonnegativeInt64"];
+            /** @description Null only at offset0 selects server time once; echo the returned decimal cutoff on continuation. Explicit cutoff must be at least 946684800 and no later than server time. */
+            maxCreated: string | null;
+        };
+        EtsyOrderWithItems: {
+            receipt_id: components["schemas"]["EtsyPositiveInt64"];
+            /** @enum {string} */
+            status?: "paid" | "completed" | "open" | "payment processing" | "canceled" | "fully refunded" | "partially refunded";
+            is_paid?: boolean;
+            is_shipped?: boolean;
+            create_timestamp: components["schemas"]["EtsyPositiveInt64"];
+            transactions: components["schemas"]["EtsyOrderItem"][];
+        };
+        EtsyOrdersResponse: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            revision: number;
+            count: components["schemas"]["EtsyNonnegativeInt64"];
+            limit: number;
+            offset: components["schemas"]["EtsyNonnegativeInt64"];
+            maxCreated: components["schemas"]["EtsyPositiveInt64"];
+            nextOffset: string | null;
+            results: components["schemas"]["EtsyOrderWithItems"][];
         };
         EtsySampleRequest: {
             /** @enum {string} */
@@ -1254,6 +1297,39 @@ export interface operations {
                 };
             };
             /** @description Safe error, including oversized, incomplete or malformed upstream response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+        };
+    };
+    readEtsyOrdersWithItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EtsyOrdersRequest"];
+            };
+        };
+        responses: {
+            /** @description Validated complete page, not necessarily the complete scan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtsyOrdersResponse"];
+                };
+            };
+            /** @description Safe application error; no automatic retry */
             default: {
                 headers: {
                     [name: string]: unknown;

@@ -1,5 +1,19 @@
 # Proposed Etsy Integration Contracts
 
+## Owner orders with nested items
+
+Additive `POST /v1/app/integrations/etsy/orders-with-items` (`readEtsyOrdersWithItems`), mirrored by the existing same-origin session BFF. Existing Orders samples and receipt-specific Order items contracts are unchanged. Accept exactly `{expectedRevision, limit, offset, maxCreated}` with revision0–2147483646, limit1–5, offset as a nonnegative decimal int64 string, and a fixed creation cutoff as a decimal epoch-seconds string between946684800 and server time. No arbitrary provider path, shop, credential or query parameter.
+
+For the initial offset0 request, `maxCreated: null` asks BE to capture the server cutoff once. This is the UI's default and avoids relying on the browser clock. The response always supplies the exact non-null decimal string; continuation pages must echo it, and null with a nonzero offset is invalid. An explicit valid past cutoff remains accepted.
+
+Reuse current Owner/session/technical bearer, saved exact three-scope grant, bound shop, refresh/concurrency fencing, cooldown and final authorization. Make one fixed `getShopReceipts` GET per page using `limit`, `offset`, `max_created`, `sort_on=receipt_id`, `sort_order=asc`; no per-receipt fetch. Keep1500ms/64KiB provider,6500ms upstream BFF,8000ms BFF and9000ms client per-request budgets, with cancellation.
+
+HTTP200 returns `{shopId, revision, count, limit, offset, maxCreated, nextOffset, results}`. Decimal-string count describes the filtered provider total; null nextOffset means exact exhaustion, otherwise it equals offset plus returned length. Require exactly `min(limit, count-offset)` rows and reject offset beyond count. Each row requires positive int64-string receipt_id, normalized create_timestamp and transactions; optional status/is_paid/is_shipped are strictly validated if supplied. Accept provider created_timestamp only when create_timestamp is absent; if both are supplied they must agree. Neither missing/null/invalid timestamp nor missing/null transactions is repaired into success. An explicit empty item array is valid.
+
+Project all documented item fields through the existing `projectOrderItems`, preserving optional absence, allowed nulls (including product_data), zero/false and exact int64 strings. Reject mismatched receipt IDs, duplicate transaction IDs, duplicate/nonascending receipt IDs and dates beyond cutoff. Exclude all other receipt fields, including buyer/contact/address data; unexpected item fields are never forwarded. Provider body overflow, malformed/incomplete pages and invalid nested fields return safe503 upstream_unavailable, never clipped200.429 retains the existing Retry-After/cooldown contract; no automatic retry.
+
+The browser traverses pages from zero after one explicit action, enforces unchanged count and strictly advancing IDs across pages, and stops on duplicate items or inconsistent pagination. Each page is independently authorized; the scan is **not a transactionally consistent Etsy snapshot**, even when every page validates. Stop/error marks safe retained pages incomplete; lost session or unconfirmed same-shop authority conceals them. Only one selected page is rendered; complete fetched pages remain in ephemeral page memory, with no total-order cap, database/browser persistence or background sync. A smaller page size may avoid an oversized multi-order response; a single oversized receipt still fails honestly.
+
 ## T047 Owner-only read verification
 
 `POST /v1/app/integrations/etsy/verify-read-access` (`verifyEtsyReadAccess`) accepts exactly `{expectedRevision}` (integer0–2147483646), no query parameters or caller-selected identity, shop, URL, token, scope or limit. Existing technical bearer and current app session/active Owner membership apply. It is a backend operation, not a new BFF route or UI action. The canonical001 schema and generated BE/FE consumers carry the additive contract.
