@@ -170,3 +170,9 @@ The original coordinator-run Luna review reported one confirmed P2: cached recei
 - [x] T057 Implement one receipts GET per validated page, canonical generated contracts, existing authorization/cooldown/final checks and strict BFF validation; preserve legacy calls.
 - [x] T058 Implement explicit sequential all-orders loading, progressive counts, Stop, bounded inspector and existing connection/session invalidation without persistence.
 - [x] T059 Run focused provider/BFF and production Playwright acceptance, record actual checks/limitations and freeze for coordinator-owned review; no publication or live Etsy. Final provider5/5, web functional14/14, production browser6/6, compiler/generation/lint pass; stage130 inputs match and owned cleanup complete. Earlier failed runs remain in plan.md; independent review remains coordinator-owned.
+
+## Orders-with-items private diagnostics
+
+- [x] T060 Check clean task worktree/base, create the authorized diagnostic branch and record the bounded design before code.
+- [x] T061 Add one request-correlated private structural failure diagnostic without changing public or validation behavior.
+- [x] T062 Verify native error-envelope correlation, representative failures/redaction and existing successes; record results and freeze for coordinator review. Node24 build0; focused36/36 with29 native HTTP failure subcases, zero skips; loopback app closed. Independent Luna review and hosted diagnosis remain coordinator-owned.

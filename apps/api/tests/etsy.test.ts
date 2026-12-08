@@ -40,6 +40,14 @@ import { Client } from 'pg';
 import fs from 'node:fs';
 import type { MigrationReport } from '../scripts/migrations.js';
 import { checkHostedHttp } from '../scripts/hosted-acceptance.js';
+import { Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { PoolClient } from 'pg';
+import type { EtsyFetch } from '../src/etsy/provider.js';
+import { EtsyController } from '../src/etsy/controller.js';
+import { AuthVerifier } from '../src/app-foundation/adapters/auth-verifier.js';
+import { AppErrorFilter } from '../src/app-foundation/transport/error-filter.js';
+import { diagnoseOrders, OrdersDiagnostic, ordersDiagnostic } from '../src/etsy/orders-diagnostics.js';
 
 test('foundation-enabled held phase rehearsal preserves strict pending HTTP through real suffix SQL and same-ID acceptance',
   { skip: !process.env.ETSY_TEST_FIXTURE_DIRECTORY, timeout: 120000 }, async t => {
@@ -684,6 +692,167 @@ test('orders with items refuse incomplete pages, invalid items, cutoff violation
   })));
   await assert.rejects(partial.ordersWithItems(tokens, '8', input, AbortSignal.timeout(30)), { code: 'upstream_unavailable' });
   assert.equal(cancelled, true);
+});
+
+test('orders diagnostics correlate native HTTP failures with bounded private structure and preserve public behavior', async t => {
+  const sentinel = 'SECRET_PII_SENTINEL_diagnostic_no_echo', workspaceId = randomUUID(), connectionId = randomUUID();
+  const tokens = { accessToken: `7.${sentinel}`, refreshToken: sentinel, tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 600000 };
+  const connection = { id: connectionId, app_ref: config.clientId, intended_shop_id: '987654321', shop_id: '987654321',
+    etsy_user_id: '7', revision: 1, link_epoch: 1, active_version: 1, state: 'active' };
+  const credential = { version: 1, expires_at: new Date(tokens.expiresAt),
+    envelope: new EtsyCredentials(config).seal(JSON.stringify(tokens), `${workspaceId}/${connectionId}/1/credential`) };
+  const logs: string[] = [];
+  t.mock.method(console, 'info', (message: string) => { logs.push(message); });
+  let transaction = 0, failAt = 0, demote = false, providerCalls = 0, cooldownWrites = 0;
+  const client = { async query(sql: string) {
+    let rows: unknown[];
+    if (sql.includes('FROM app_private.workspaces')) rows = [{ id: workspaceId }];
+    else if (sql.includes('has_current_session')) rows = [{ active: true }];
+    else if (sql.includes('FROM app_private.memberships')) rows = [{ role_code: demote && transaction === 3 ? 'member' : 'owner', status: 'active', revision: 1 }];
+    else if (sql.includes('FROM app_private.etsy_connections')) rows = [connection];
+    else if (sql.includes('FROM app_private.etsy_credentials')) rows = [credential];
+    else if (sql.includes('FROM app_private.etsy_cooldowns') || sql.includes('FROM app_private.etsy_authorization_attempts')
+      || sql.includes('FROM app_private.etsy_refresh_attempts')) rows = [];
+    else if (sql.includes('INSERT INTO app_private.etsy_cooldowns')) { cooldownWrites++; rows = []; }
+    else assert.fail('Unexpected synthetic database query');
+    return { rows, rowCount: rows.length };
+  } } as unknown as PoolClient;
+  const database = { async transaction(_signal: AbortSignal, work: (client: PoolClient) => Promise<unknown>) {
+    transaction++;
+    if (transaction === failAt) throw new Error(sentinel, { cause: { secret: sentinel } });
+    return work(client);
+  } } as unknown as AppDatabase;
+  const row = { receipt_id: 20, create_timestamp: 1700000000, transactions: [{ transaction_id: 30, receipt_id: 20, product_data: null }] };
+  let transport: EtsyFetch = async () => Response.json({ count: 1, results: [row] });
+  const service = new EtsyService(workspaceId, config, database, new EtsyProvider(config, async (url, init) => {
+    providerCalls++;
+    assert.equal(init.method, 'GET');
+    assert.equal(new URL(url).pathname, '/v3/application/shops/987654321/receipts');
+    return transport(url, init);
+  }));
+  @Module({ controllers: [EtsyController], providers: [
+    { provide: EtsyService, useValue: service },
+    { provide: AuthVerifier, useValue: { verify: async () => ({ userId: randomUUID(), sessionId: randomUUID() }) } },
+  ] })
+  class DiagnosticTestModule {}
+  const app = await NestFactory.create(DiagnosticTestModule, { logger: false, abortOnError: false });
+  t.after(() => app.close());
+  app.useGlobalFilters(new AppErrorFilter());
+  await app.listen(0, '127.0.0.1');
+  const origin = await app.getUrl();
+  const request = () => fetch(`${origin}/v1/app/integrations/etsy/orders-with-items`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-App-Access-Token': sentinel, 'X-Request-ID': sentinel },
+    body: JSON.stringify({ expectedRevision: 1, limit: 1, offset: '0', maxCreated: '1750000000' }), signal: signal() });
+  type Case = { name: string; fetch: EtsyFetch; stage: string; reason: string; field?: string; providerStatus?: number;
+    status?: number; code?: string; failAt?: number; demote?: boolean };
+  const bodyCase = (name: string, body: unknown, stage: string, reason: string, field: string): Case =>
+    ({ name, fetch: async () => Response.json(body), stage, reason, field, providerStatus: 200 });
+  const cases: Case[] = [
+    { name: 'HTTP 502', fetch: async () => new Response(sentinel, { status: 502 }), stage: 'provider', reason: 'http_status', providerStatus: 502 },
+    { name: 'HTTP 429 cooldown preserved', fetch: async () => new Response(sentinel, { status: 429, headers: { 'retry-after': '17' } }),
+      stage: 'provider', reason: 'http_status', providerStatus: 429, status: 429, code: 'upstream_rate_limited' },
+    { name: 'HTTP denied', fetch: async () => new Response(sentinel, { status: 403 }), stage: 'provider', reason: 'http_status',
+      providerStatus: 403, status: 409, code: 'reconnect_required' },
+    { name: 'transport exception', fetch: async () => { throw new Error(sentinel, { cause: sentinel }); }, stage: 'provider', reason: 'transport' },
+    { name: 'provider deadline', fetch: async (_url, init) => {
+      const { promise, reject } = Promise.withResolvers<Response>();
+      init.signal!.addEventListener('abort', () => reject(new Error(sentinel)), { once: true });
+      return promise;
+    }, stage: 'provider', reason: 'timeout' },
+    { name: 'oversize', fetch: async () => new Response(sentinel + 'x'.repeat(65536)), stage: 'provider', reason: 'body_oversize', providerStatus: 200 },
+    { name: 'missing body', fetch: async () => new Response(null), stage: 'provider', reason: 'body_missing', providerStatus: 200 },
+    { name: 'read failure', fetch: async () => new Response(new ReadableStream({ start(controller) { controller.error(new Error(sentinel)); } })),
+      stage: 'provider', reason: 'body_read', providerStatus: 200 },
+    { name: 'invalid JSON', fetch: async () => new Response(sentinel), stage: 'provider', reason: 'json_decode', providerStatus: 200 },
+    { name: 'JSON root array', fetch: async () => Response.json([sentinel]), stage: 'provider', reason: 'json_shape', providerStatus: 200 },
+    bodyCase('invalid count', { count: sentinel, results: [row] }, 'pagination', 'invalid_value', 'count'),
+    bodyCase('count mismatch', { count: 1, results: [] }, 'pagination', 'count_mismatch', 'results'),
+    bodyCase('results missing', { count: 1, [sentinel]: sentinel }, 'pagination', 'array_required', 'results'),
+    bodyCase('null receipt', { count: 1, results: [null] }, 'receipt', 'object_required', 'results'),
+    bodyCase('null transactions', { count: 1, results: [{ ...row, transactions: null }] }, 'receipt', 'array_required', 'transactions'),
+    bodyCase('missing transactions', { count: 1, results: [{ receipt_id: 20, create_timestamp: 1700000000 }] }, 'receipt', 'array_required', 'transactions'),
+    bodyCase('invalid receipt ID', { count: 1, results: [{ ...row, receipt_id: sentinel }] }, 'receipt', 'invalid_value', 'receipt_id'),
+    bodyCase('invalid status', { count: 1, results: [{ ...row, status: sentinel }] }, 'receipt', 'invalid_value', 'status'),
+    bodyCase('timestamp conflict', { count: 1, results: [{ ...row, created_timestamp: 1700000001 }] }, 'receipt', 'timestamp_conflict', 'created_timestamp'),
+    bodyCase('after cutoff', { count: 1, results: [{ ...row, create_timestamp: 1800000000 }] }, 'receipt', 'after_cutoff', 'create_timestamp'),
+    bodyCase('missing item ID', { count: 1, results: [{ ...row, transactions: [{ receipt_id: 20, [sentinel]: sentinel }] }] }, 'transaction', 'missing_field', 'transaction_id'),
+    bodyCase('item receipt mismatch', { count: 1, results: [{ ...row, transactions: [{ transaction_id: 30, receipt_id: 21 }] }] }, 'transaction', 'receipt_mismatch', 'receipt_id'),
+    bodyCase('duplicate item', { count: 1, results: [{ ...row, transactions: [row.transactions[0], row.transactions[0]] }] }, 'transaction', 'duplicate_transaction', 'transaction_id'),
+    bodyCase('nested field', { count: 1, results: [{ ...row, transactions: [{ ...row.transactions[0], price: { currency_code: { [sentinel]: sentinel } } }] }] },
+      'transaction', 'invalid_value', 'currency_code'),
+    bodyCase('second nested object', { count: 1, results: [{ ...row, transactions: [{ ...row.transactions[0], variations: [{ formatted_value: sentinel }, null] }] }] },
+      'transaction', 'object_required', 'variations'),
+    { name: 'grant database failure', fetch: async () => assert.fail('Grant failure must not call Etsy'), stage: 'read_grant', reason: 'unexpected', failAt: 1, code: 'dependency_unavailable' },
+    { name: 'final database failure', fetch: async () => Response.json({ count: 1, results: [row] }), stage: 'final_authority', reason: 'unexpected', providerStatus: 200, failAt: 3, code: 'dependency_unavailable' },
+    { name: 'final Owner demotion', fetch: async () => Response.json({ count: 1, results: [row] }), stage: 'final_authority', reason: 'unexpected', providerStatus: 200, demote: true, status: 403, code: 'forbidden' },
+    { name: 'cooldown database failure', fetch: async () => new Response(null, { status: 429 }), stage: 'cooldown', reason: 'unexpected', providerStatus: 429, failAt: 3, code: 'dependency_unavailable' },
+  ];
+  for (const scenario of cases) await t.test(scenario.name, async () => {
+    logs.length = 0; transaction = 0; providerCalls = 0; cooldownWrites = 0;
+    failAt = scenario.failAt ?? 0; demote = scenario.demote ?? false; transport = scenario.fetch;
+    const response = await request(), body = await response.json() as { code: string; requestId: string; retryAfterSeconds?: number };
+    assert.equal(response.status, scenario.status ?? 503);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.match(body.requestId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(body, { code: scenario.code ?? 'upstream_unavailable', requestId: body.requestId,
+      ...(scenario.status === 429 ? { retryAfterSeconds: 17 } : {}) });
+    assert.equal(logs.length, 1);
+    assert.deepEqual(JSON.parse(logs[0]!), { event: 'etsy_orders_with_items_failure', requestId: body.requestId,
+      stage: scenario.stage, reason: scenario.reason, ...(scenario.field ? { field: scenario.field } : {}),
+      ...(scenario.providerStatus ? { providerStatus: scenario.providerStatus } : {}) });
+    for (const secret of [sentinel, workspaceId, connectionId, connection.shop_id, config.clientId, config.sharedSecret, config.callbackUrl]) {
+      assert.equal(logs[0]!.includes(secret), false);
+    }
+    assert.ok(Buffer.byteLength(logs[0]!) < 320);
+    assert.equal(providerCalls, scenario.failAt === 1 ? 0 : 1);
+    if (scenario.status === 429) { assert.equal(response.headers.get('retry-after'), '17'); assert.equal(cooldownWrites, 1); }
+  });
+  failAt = 0; demote = false;
+  for (const transactions of [[], row.transactions, [{ ...orderItemFixture, product_data: null }]]) {
+    logs.length = 0; transaction = 0;
+    transport = async () => Response.json({ count: 1, results: [{ ...row, transactions, buyer_email: sentinel }] });
+    const response = await request(), body = await response.json() as { count: string; nextOffset: null; results: Array<{ receipt_id: string; transactions: Array<{ transaction_id: string; receipt_id: string; product_data: null }> }> };
+    assert.equal(response.status, 200); assert.equal(body.count, '1'); assert.equal(body.nextOffset, null);
+    assert.equal(body.results[0]!.receipt_id, '20');
+    assert.deepEqual(body.results[0]!.transactions.map(item => ({ transaction_id: item.transaction_id, receipt_id: item.receipt_id, product_data: item.product_data })),
+      transactions.map(item => ({ transaction_id: String(item.transaction_id), receipt_id: String(item.receipt_id), product_data: null })));
+    assert.equal(JSON.stringify(body).includes(sentinel), false); assert.deepEqual(logs, []);
+  }
+});
+
+test('orders diagnostics isolate concurrent failures, cancellation, field allowlist and logging failures', async t => {
+  const logs: string[] = [], sentinel = 'SECRET_SENTINEL_untrusted_field';
+  t.mock.method(console, 'info', (message: string) => { logs.push(message); });
+  const tokens = { accessToken: `7.${sentinel}`, refreshToken: sentinel, tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const input = { limit: 1, offset: '0', maxCreated: '1750000000' };
+  const ids = [randomUUID(), randomUUID()];
+  const pending = new EtsyProvider(config, async () => new Response(new ReadableStream({ start(controller) {
+    controller.enqueue(new TextEncoder().encode('{"count":'));
+  } })));
+  const invalid = new EtsyProvider(config, async () => Response.json({ count: 1, results: [{ receipt_id: sentinel }] }));
+  await Promise.all([
+    assert.rejects(diagnoseOrders(ids[0]!, () => pending.ordersWithItems(tokens, '8', input, AbortSignal.timeout(20))), { code: 'upstream_unavailable' }),
+    assert.rejects(diagnoseOrders(ids[1]!, () => invalid.ordersWithItems(tokens, '8', input, signal())), { code: 'upstream_unavailable' }),
+  ]);
+  assert.equal(logs.length, 2);
+  const byId = new Map(logs.map(log => { const entry = JSON.parse(log); return [entry.requestId, entry]; }));
+  assert.equal(byId.get(ids[0])?.reason, 'cancelled'); assert.equal(byId.get(ids[0])?.stage, 'provider');
+  assert.equal(byId.get(ids[1])?.field, 'receipt_id'); assert.equal(byId.get(ids[1])?.stage, 'receipt');
+  assert.equal(logs.join('').includes(sentinel), false);
+  for (const status of [NaN, Infinity, -1, 600, 200.5]) {
+    logs.length = 0;
+    const diagnostic = new OrdersDiagnostic(randomUUID());
+    diagnostic.enter('transaction', 'invalid_value', sentinel);
+    diagnostic.status(status);
+    diagnostic.finish(); diagnostic.finish();
+    assert.equal(logs.length, 1); assert.equal(JSON.parse(logs[0]!).field, undefined); assert.equal(JSON.parse(logs[0]!).providerStatus, undefined);
+    assert.equal(logs[0]!.includes(sentinel), false);
+  }
+  t.mock.method(console, 'info', () => { throw new Error(sentinel); });
+  await assert.rejects(diagnoseOrders(randomUUID(), () => invalid.ordersWithItems(tokens, '8', input, signal())), { code: 'upstream_unavailable' });
+  assert.equal(ordersDiagnostic.getStore(), undefined);
 });
 
 test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback and lifecycle boundaries',

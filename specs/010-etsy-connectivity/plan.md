@@ -1,5 +1,34 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## Orders-with-items private diagnostics — approved bounded increment
+
+**Problem:** Coordinator t1ph reports four production503 responses on the PR29 deployment, while saved status and read-sample return200; no matching runtime log, including the limit1 fault `f0b8f363-17e0-45e4-99ac-e6f2be50065b`. The production cause is unknown and will not be inferred from synthetic data. The clean task worktree was checked and branch `fix/etsy-orders-with-items-diagnostics` created from supplied/authenticated `origin/main@3f9f0238c6c111c2120d6b2df0f55a7248d2887c`.
+
+**Solution:** Reuse the existing private diagnostic pattern: request-isolated AsyncLocalStorage, static allowlisted structural labels, one guarded JSON console record on failure only. Scope the context to this controller operation and correlate with the existing guard-generated requestId used by the unchanged error filter. Record provider HTTP/transport/timeout/cancellation/size/JSON distinctions; projection pagination/receipt/transaction stage, known reason and closed field labels; and coarse grant/final-authority/cooldown stage for otherwise unexpected failures. Never serialize an exception, cause, body, token, URL, configuration, provider ID or raw value. Only bounded HTTP status numerics may enter the record. Shared validators remain behavior-identical and silent outside this operation.
+
+**Impact / proof plan:** No public response, status, schema, field validation, page/body/deadline limit, GET/retry behavior, authorization, FE, workflow or shared-document change. Use synthetic provider inputs and a loopback native Nest HTTP error-envelope check without DB or new persistent fixture services; prove exact requestId correlation, one record, representative structural reasons, redaction sentinels, unchanged successes and logger-failure isolation. Run affected Node24 build/tests. No production/provider/credential/env reads, commit/push/deploy or worker. Coordinator owns independent Luna review.
+
+**Actual source/local evidence — READY_FOR_REVIEW:** Node24.22.1 API build/migration-manifest check passed (exit0); focused tests **36/36 passed, zero failures/skips**. Seven top-level tests include29 native HTTP failure subcases. The ephemeral Nest server used the actual controller, request-ID-generating auth guard, Etsy service/provider/projections and public error filter, with explicitly synthetic auth verification, in-memory database responses and provider transport; it listened only on loopback and closed at test completion. This is not PostgreSQL or hosted acceptance.
+
+- Actual HTTP responses retained exact existing status/code/body shape and no-store headers; each failure produced exactly one private record with the same generated requestId. A supplied request-ID header was not trusted.
+- Provider502/403/429, real1500ms provider timeout, transport/read failure, missing/oversized body, invalid JSON/root shape, pagination count/array, receipt timestamp/status/items and transaction identity/nested-field failures were distinguished.429 retained Retry-After17 and one provider GET; successful cooldown persistence preserves `provider/http_status/429`, while failed persistence records `cooldown/unexpected`. This incorporates coordinator t1ph's pre-freeze observation.
+- Synthetic grant/final-database failures and final Owner demotion retained the existing error envelope and final-authority rejection. No result leaked after demotion.
+- Secret/PII sentinels in token/header/body/key/exception/cause and configuration/identity values were absent from captured records. Each captured native failure record was below320 bytes. HTTP status is an integer bounded100–599; unknown field labels and invalid numeric statuses are omitted.
+- Concurrent failure contexts stayed isolated; caller cancellation was distinct from provider timeout. A throwing console sink did not replace the original public error. Empty transactions, nullable product data/full items and existing sample/individual-item/multi-page successes remained valid without failure records.
+
+Executed commands (existing Node24 first on PATH):
+
+```sh
+npm run build --workspace=@esty-admin/api
+node --test --test-name-pattern='orders diagnostics|orders with items|order items preserve|order items reject|Etsy samples use' apps/api/build/tests/etsy.test.js
+```
+
+Exact scope: six API source files (`etsy/orders-diagnostics.ts`, `controller.ts`, `service.ts`, `provider.ts`, `orders.ts`, `order-items.ts`), existing `tests/etsy.test.ts`, and this feature's `plan.md`/`tasks.md`. No source contract, generated client, dependency, FE, workflow, shared document or existing fixture-service change. No failed build/test run in this increment. Existing unrelated suites and production behavior were not rerun. **STOP SOURCE WRITES / NO_INFLIGHT** after freeze; return ownership to t1ph for the separate Luna review. Production root cause remains unknown until an actual correlated hosted diagnostic exists.
+
+
+
+Independent read-only review on `gpt-6-luna` (Herdr `t1pq`, turn 6) found no actionable issues in request isolation, log correlation, redaction, or unchanged public behavior. The reviewer did not rerun tests. Production diagnosis remains open.
+
 ## All orders with nested items — approved source/local design
 
 **Problem / authority:** The owner, through coordinator t1ph, authorized this sole-writer increment on `feat/etsy-orders-with-items`, supplied base `e231131` (#28 nullable compatibility fix). The existing Orders sample and receipt-specific Order items reads remain unchanged. Enhance only `/test-endpoint-etsy`; no import, persistence, supplier, live shop call, shared-document change, publication, deployment or worker.
