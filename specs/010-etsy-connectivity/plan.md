@@ -1,5 +1,77 @@
 # Implementation Plan: Existing Etsy Connectivity
 
+## Order items — approved source/local design
+
+Problem: the shop-wide transaction sample cannot inspect all purchased items of one selected order. The owner approved the receipt-bound flow on the existing protected page; existing sample callers remain unchanged.
+
+Solution: add fixed `POST /v1/app/integrations/etsy/order-items` and same-origin BFF with only `{expectedRevision, receiptId}` (plus existing browser generation/CSRF). Call `GET /v3/application/shops/{boundShop}/receipts/{receiptId}/transactions` without limit/offset or additional requests. Reuse `readGrant`, final current-grant recheck and cooldown handling. Require count equal to the full results length and every returned receipt ID equal to the requested ID. Keep the 64 KiB provider body cap, 1500 ms provider call, and existing enclosing deadlines; overflow/incompleteness is a safe failure, not partial success.
+
+Contract evidence: the [official Etsy OpenAPI](https://www.etsy.com/openapi/generated/oas/3.0.0.json) was fetched and its `ShopReceiptTransaction`, `Money`, `TransactionVariations` and `ListingPropertyValue` schemas match the supplied read-only original-checkout snapshot. The operation is named `getShopReceiptTransactionsByReceipt`, needs `transactions_r`, and documents no limit/offset. All 30 top-level fields are projected explicitly. All int64 fields, including count, timestamps, quantities, Money and product `value_ids`, become bounded decimal strings; preserve signed values where the schema has no minimum, listing ID zero, documented nullable values and missing optional properties. Require transaction/receipt IDs for identity/completeness. Coupons remain finite float numbers. Unexpected upstream properties are discarded, never forwarded; malformed allowed properties fail. BFF/browser validators reject unexpected output properties at every nesting level.
+
+The [personalization migration guide](https://developers.etsy.com/documentation/tutorials/personalization-migration/) confirms multiple `property_id: 54` entries, seller-defined labels and file URLs in `formatted_value`. The richer current reference also documents `question_id` and nullable enumerated `mime_type`; preserve both. Render only escaped JSON text with no asset navigation, caching, logging or persistence.
+
+UI: preserve the existing application typography, card/form tokens and scope-group radios, inspected against the application reference at 1440 px. Add an accessible receipt selector from the current successful Orders result and a text receipt-ID input; default to the first loaded receipt, allow pasted IDs, and hide Limit only for Shop info/Order items. No new global/session store or automatic Etsy read; existing keyed session reset clears page data, supplemented by the saved-status invalidation correction below. Retain mobile wrapping, focus states and status/error announcements.
+
+Verification plan: focused provider boundary/numeric/null/unknown-field tests; actual owned Nest/PostgreSQL route success with multiple items, Member denial and identity binding; BFF contract rejection and projection tests; existing Playwright journey extended through Orders → selected receipt → Order items at desktop/mobile. Reuse existing fixtures, no Postman publication/setup or new worker. No rerun of the known 13 unrelated baseline Etsy failures. Coordinator alone owns independent Luna review and later publication/hosted gates.
+
+### Confirmed review P2 — cached receipt visibility correction
+
+The original Luna pass confirmed one P2: the page only discovered a disconnected or changed shop on Send, so cached receipt IDs and item JSON could remain visible afterward. The coordinator authorized this fix only; the original review must not be described as no-findings.
+
+Reuse the existing saved-state status API, not Etsy reads: while cached receipt choices or a successful item response exist, recheck on window focus and visible-document return, plus one 30-second visible-tab interval for changes made elsewhere. Skip concurrent observations and submissions. Abort/fence any earlier observation when a newer explicit request starts, and remove listeners/timer/in-flight work on unmount or after clearing cached data. Inactive connection, changed stable connectionId/shopId or failed current-authority verification conceals cached data with a safe notice; revision alone does not invalidate it. No new endpoint, storage, Etsy polling or shared session policy change.
+
+The existing production browser journey now covers simulated saved-state revision-only, stale-observation, changed-shop and disconnected observations. The coordinator's targeted gpt-6-luna rereview found no remaining actionable issue in the P2 correction. It verified the saved-status watcher, stale-observation fencing, cleanup, and focused browser coverage by inspection. The reviewer did not rerun tests. Fix-only checks are recorded below. API source, contract and earlier checks are unchanged.
+
+Fix-only evidence:
+
+- `node node_modules/typescript/bin/tsc -p apps/web/tsconfig.json --noEmit`: exit 0.
+- From `apps/web`, `node ../../node_modules/eslint/bin/eslint.js src/features/etsy-connection/etsy-endpoint-test-screen.tsx tests/e2e/etsy-connection.spec.ts`: exit 0. Both commands used the installed Node24 binary.
+- `bash /tmp/esty-order-items-browser.fPgmtD`: exit 0; isolated production Playwright **6/6 passed** at1440×1000,360×800,390×844. This is the existing Owner journey plus Member/revocation journey, not a new duplicate suite. The first build stopped on the existing Next16.4.3 security advisory; the permitted same-command retry passed without an upgrade.
+- With actual browser/BFF/Nest/session fixtures and synthetic Etsy, page-scoped saved-status response injection retained cached IDs/items for revision-only focus checks, fenced a delayed disconnected observation after a newer successful Send, cleared cached JSON/receipt choices on changed shop through the 30-second timer, and cleared them on a disconnected visibility event without Send. Playwright accelerated the interval; focus/visibility events were simulated, not a claim of live multi-device execution. Browser request counts confirmed no automatic item/sample POSTs; only the three explicit Send actions occurred within this regression segment.
+- Staged verification: **128 inputs matched**, protected inputs unchanged, no output symlinks. No runtime source changed afterward. The run-bound forwarder and fixture stopped; the runner completed owned process cleanup.
+
+Evidence directory: `apps/web/.openai/app-session-2c6abee3df8f71ebaf86eeda1bdb66e2/` (build/build-retry/browser logs; screenshots under `project/test-results/etsy-integration-evidence/*-order-items-cleared.png`). Desktop and360px screenshots were inspected: receipt input empty, old choices and JSON absent, safe notice visible and wrapping within the existing form. README/PROJECT_STATE remain unchanged.
+
+**READY_FOR_TARGETED_REREVIEW / STOP SOURCE WRITES.** The original review remains one confirmed P2; this fix has passed source/local checks, not independent rereview. Return ownership to coordinator t1ph for that targeted pass only. No API/contract change, unrelated suite rerun, new reviewer, publication or hosted/live Etsy acceptance.
+
+### Order items source/local evidence — READY_FOR_REVIEW
+
+Implemented the additive fixed route, canonical BE/FE generated types, full explicit projection and strict downstream validators, plus the existing page's receipt selector/manual input and item-only JSON. Results/status are keyed to the selected receipt; changing the input hides unrelated previous results. Saved receipt choices clear on session or stable connection/shop identity changes, not a routine token-refresh revision. Access loss clears sensitive state while retaining a safe visible error until the session gate takes over.
+
+Actual Node 24.22.1 checks:
+
+- API workspace build and migration-manifest check: exit 0. Both canonical codegen drift checks: exit 0.
+- Focused provider/sample tests: **3/3 passed**, no skips. Covers the 30-field shape, nested personalization/product data, raw signed/unsigned unsafe-number tokens, missing versus null, listing ID zero, false/zero, numeric minima/maxima, invalid fields, count mismatch, wrong receipt, duplicates, overflow, cancellation, stored scopes and 429.
+- Actual owned PostgreSQL/Nest/TLS lifecycle group: **28/28 passed**, no skips, including the new two-item route, Member denial before provider work, exact input/revision/shop restrictions, wrong receipt/incomplete response refusal and Owner demotion during the provider call. Existing lifecycle/refresh/concurrency fencing passed within that affected group. Temporary Docker fixture `esty-etsy-d934640f8f1855bc`, loopback32771, tmpfs only; fixture and synthetic scratch removed.
+- Etsy BFF/client functional files: **13/13 passed**, no skips, including strict nested response rejection, matching receipt, full multi-item result, overflow and Member error propagation.
+- Web TypeScript and affected-file ESLint: exit 0.
+- Isolated Next.js production build: passed on the same-command retry after the pinned **Next.js 16.4.3 security advisory** stopped the first invocation. No dependency upgrade occurred; the advisory remains a separate risk.
+- Actual Playwright browser → BFF → Nest → owned GoTrue/PostgreSQL with synthetic Etsy: **6/6 passed** (Owner journey plus current-Member/revocation boundary at1440×1000,360×800,390×844). The extended journey loads Orders, preselects20, hides Limit, displays both23/24 with nested data, preserves exact IDs, excludes contact/address fields, never renders asset links, hides stale results after receipt changes, displays empty21 and safe incomplete22 failure, retains same-shop choices after that failure, and rejects out-of-range input. Mobile document overflow assertions passed.
+- Final staged verification: **128 inputs matched**, protected inputs unchanged at verification, no output symlinks. Runtime source was unchanged after this receipt. README/PROJECT_STATE remain unchanged; evidence is scoped to feature010.
+
+Evidence: `apps/web/.openai/app-session-b5d8ea13d7e19098ce023079c2de67a4/` retains build/build-retry/browser logs and production screenshots under `project/test-results/etsy-integration-evidence/*-order-items.png`. Desktop and360px screenshots were inspected: existing frame/form typography retained, controls wrap and all JSON remains text; no claim of new whole-frame visual fidelity or owner acceptance. The run-bound API, forwarder, browser server and owned fixture stopped successfully. The coordinator-supplied runner was reused; no new worker/reviewer or shared-resource adoption.
+
+Failures retained, not silently upgraded: initial API compile rejected an unknown test revision until an explicit numeric assertion narrowed it; initial web compile/build rejected bigint literals under the existing target (fixed with `BigInt()` without config changes). Browser run `e36597a2ab2215b2465ed1bf1b633f3a` passed3 Member cases and failed3 Owner cases because `getByLabel` included select option text; its snapshot already showed selected20. Using the actual combobox role fixed only the test selector. The first native scratch run failed its strict directory-prefix guard before DB work; corrected scratch naming preserved the production/test ownership guard, and both runs cleaned their resources. The known13 unrelated baseline Etsy failures were not rerun.
+
+Executed command selection (installed Node24 first on PATH):
+
+```sh
+npm run build --workspace=@esty-admin/api
+node apps/api/scripts/codegen.mjs --check
+node apps/web/scripts/codegen.mjs --check
+node --test --test-name-pattern='order items preserve|order items reject|Etsy samples use' apps/api/build/tests/etsy.test.js
+node --experimental-strip-types --test apps/web/tests/functional/etsy-connection.test.ts apps/web/tests/functional/etsy-client.test.ts
+node node_modules/typescript/bin/tsc -p apps/web/tsconfig.json --noEmit
+# With the freshly owned, nonce/port-checked native fixture only:
+node --test --test-name-pattern='owned PostgreSQL and actual Nest HTTP' apps/api/build/tests/etsy.test.js
+# Coordinator-provided owned011 lifecycle/stage/build/Playwright/cleanup procedure:
+bash /tmp/esty-order-items-browser.fPgmtD
+```
+
+Affected ESLint ran from `apps/web` over the six changed Etsy source/route TypeScript files and both changed test files; exit0. The browser procedure runs Playwright `--grep 'actual Owner creates|current Member is denied'` against its isolated production build. These are recorded execution commands, not permission to adopt shared fixture services or access production.
+
+Remaining gates: coordinator-owned independent Luna review; publication/compatible hosted FE+BE and live Etsy acceptance; existing Next security upgrade decision. No new scope, migration, supplier, credential access, Postman publication, commit/PR/deployment or real Etsy call occurred. **READY_FOR_REVIEW / STOP SOURCE WRITES; ownership returned to t1ph.**
+
 ## Grouped basic read checks
 
 The existing Owner test page shows individual results for the following operations. It selects Listings initially and defaults to one record. A successful empty list is displayed separately from a failure.

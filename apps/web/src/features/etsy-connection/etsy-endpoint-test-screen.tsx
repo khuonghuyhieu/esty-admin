@@ -4,11 +4,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SessionFailure } from "../app-session/errors";
 import { useAppSession } from "../app-session/session-provider";
 import { etsyErrorMessage, requestEtsy } from "./client";
-import { isSampleLimit, type EtsySample } from "./model";
+import { isSampleLimit, isShopId, type EtsySample } from "./model";
 import styles from "./etsy-connection.module.css";
 
-type Resource = "shop" | EtsySample["resource"];
-type Result = { state: "passed" | "empty" | "failed"; json: string };
+type Resource = "shop" | "order_items" | EtsySample["resource"];
+type Result = { state: "passed" | "empty" | "failed"; json: string; receiptId?: string; receipts?: string[] };
 
 const endpointGroups = [
   { scope: "shops_r", endpoints: [
@@ -19,6 +19,7 @@ const endpointGroups = [
   { scope: "listings_r", endpoints: [{ resource: "listings", label: "Listings" }] },
   { scope: "transactions_r", endpoints: [
     { resource: "orders", label: "Orders" },
+    { resource: "order_items", label: "Order items" },
     { resource: "transactions", label: "Transactions" },
   ] },
 ] as const satisfies ReadonlyArray<{ scope: string; endpoints: ReadonlyArray<{ resource: Resource; label: string }> }>;
@@ -38,21 +39,70 @@ export function EtsyEndpointTestScreen() {
 function EndpointForm({ generation, checkSession }: { generation: string; checkSession: () => Promise<void> }) {
   const [resource, setResource] = useState<Resource>("listings");
   const [limit, setLimit] = useState("1");
+  const [receiptId, setReceiptId] = useState("");
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Partial<Record<Resource, Result>>>({});
-  const response = results[resource];
+  const [connectionNotice, setConnectionNotice] = useState<string | null>(null);
+  const receipts = results.orders?.receipts ?? [];
+  const currentResult = (selected: Resource) => selected === "order_items" && results[selected]?.receiptId !== receiptId ? undefined : results[selected];
+  const response = currentResult(resource);
 
-  function saveResult(state: Result["state"], value: unknown) {
+  function saveResult(state: Result["state"], value: unknown, receipts?: string[], resultReceiptId = receiptId) {
     const json = JSON.stringify(value, null, 2);
-    setResults(previous => ({ ...previous, [resource]: { state, json } }));
+    setResults(previous => ({ ...previous, [resource]: { state, json, receipts, ...(resource === "order_items" ? { receiptId: resultReceiptId } : {}) } }));
   }
+  const boundConnection = useRef<string | null>(null);
   const pending = useRef<AbortController | null>(null);
+  const observation = useRef<AbortController | null>(null);
+  const requestEpoch = useRef(0);
+  const hasCachedOrderData = receipts.length > 0 || results.order_items?.state === "passed" || results.order_items?.state === "empty";
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (!hasCachedOrderData) return;
+    async function checkConnection() {
+      if (document.visibilityState !== "visible" || pending.current || observation.current || !boundConnection.current) return;
+      const controller = new AbortController(), epoch = requestEpoch.current, binding = boundConnection.current;
+      observation.current = controller;
+      let conceal = false, lostAuthority = false;
+      try {
+        const current = await requestEtsy("status", undefined, generation, controller.signal);
+        conceal = current.state !== "active" || `${current.connectionId}:${current.shopId}` !== binding;
+      } catch (error) {
+        conceal = true;
+        lostAuthority = error instanceof SessionFailure && ["unauthenticated", "forbidden", "session_changed", "csrf_denied"].includes(error.code);
+      } finally {
+        if (observation.current === controller) observation.current = null;
+      }
+      if (controller.signal.aborted || requestEpoch.current !== epoch || pending.current) return;
+      if (conceal) {
+        boundConnection.current = null;
+        setResults({});
+        setReceiptId("");
+        setConnectionNotice("Saved Etsy details were cleared because the current shop connection could not be confirmed. Reload Orders before continuing.");
+        if (lostAuthority) void checkSession();
+      }
+    }
+    const recheck = () => { void checkConnection(); };
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    const timer = window.setInterval(recheck, 30_000);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+      window.clearInterval(timer);
+      observation.current?.abort();
+      observation.current = null;
+    };
+  }, [hasCachedOrderData, generation, checkSession]);
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const amount = Number(limit);
-    if (pending.current || (resource !== "shop" && !isSampleLimit(amount))) return;
+    if (pending.current || (resource === "order_items" ? !isShopId(receiptId) : resource !== "shop" && !isSampleLimit(amount))) return;
+    requestEpoch.current++;
+    observation.current?.abort();
+    observation.current = null;
+    setConnectionNotice(null);
     const controller = new AbortController();
     const { signal } = controller;
     pending.current = controller;
@@ -60,19 +110,45 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
     try {
       const connection = await requestEtsy("status", undefined, generation, signal);
       if (connection.state !== "active" || !connection.shopId) {
-        saveResult("failed", { code: "no_active_shop", message: "Connect a shop in Etsy Connections." });
+        setResults({});
+        setReceiptId("");
+        boundConnection.current = null;
+        saveResult("failed", { code: "no_active_shop", message: "Connect a shop in Etsy Connections." }, undefined, "");
         return;
       }
+      const binding = `${connection.connectionId}:${connection.shopId}`;
+      if (boundConnection.current !== null && boundConnection.current !== binding) {
+        setResults({});
+        setReceiptId("");
+        boundConnection.current = binding;
+        if (resource === "order_items") {
+          saveResult("failed", { code: "connection_changed", message: "The connected shop changed. Reload Orders or enter a receipt ID again." }, undefined, "");
+          return;
+        }
+      }
+      boundConnection.current = binding;
       const input = { expectedRevision: connection.revision };
       const result = resource === "shop"
         ? await requestEtsy("sync", input, generation, signal)
-        : await requestEtsy("sample", { ...input, resource, limit: amount }, generation, signal);
-      if (!signal.aborted) saveResult("results" in result && result.results.length === 0 ? "empty" : "passed", result);
+        : resource === "order_items"
+          ? await requestEtsy("orderItems", { ...input, receiptId }, generation, signal)
+          : await requestEtsy("sample", { ...input, resource, limit: amount }, generation, signal);
+      if (!signal.aborted) {
+        const loaded = "resource" in result && result.resource === "orders" ? result.results.map(row => row.receipt_id) : undefined;
+        if (loaded) setReceiptId(loaded[0] ?? "");
+        saveResult("results" in result && result.results.length === 0 ? "empty" : "passed", result, loaded);
+      }
     } catch (error) {
       if (signal.aborted) return;
       const failure = error instanceof SessionFailure ? error : null;
-      saveResult("failed", { status: failure?.status, code: failure?.code, requestId: failure?.requestId, message: etsyErrorMessage(error) });
-      if (failure && ["unauthenticated", "forbidden", "session_changed", "csrf_denied"].includes(failure.code)) void checkSession();
+      const lostAccess = failure && ["unauthenticated", "forbidden", "session_changed", "csrf_denied"].includes(failure.code);
+      if (lostAccess) {
+        setResults({});
+        setReceiptId("");
+        boundConnection.current = null;
+        void checkSession();
+      }
+      saveResult("failed", { status: failure?.status, code: failure?.code, requestId: failure?.requestId, message: etsyErrorMessage(error) }, undefined, lostAccess ? "" : receiptId);
     } finally {
       pending.current = null;
       if (!signal.aborted) setBusy(false);
@@ -87,7 +163,7 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
           {endpointGroups.map(group => <fieldset key={group.scope} disabled={busy}>
             <legend><code>{group.scope}</code></legend>
             {group.endpoints.map(endpoint => {
-              const result = results[endpoint.resource];
+              const result = currentResult(endpoint.resource);
               const statusId = `etsy-read-${endpoint.resource}`;
               return <div className={styles.endpointOption} key={endpoint.resource}>
                 <label>
@@ -99,16 +175,28 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
             })}
           </fieldset>)}
         </div>
-        {resource !== "shop" && <label className={styles.field}>Limit
+        {resource === "order_items" && <>
+          {receipts.length > 0 && <label className={styles.field}>Loaded order
+            <select name="loadedReceipt" value={receipts.includes(receiptId) ? receiptId : ""} disabled={busy} onChange={event => setReceiptId(event.target.value)}>
+              <option value="">Enter a receipt ID</option>
+              {receipts.map(id => <option key={id} value={id}>{id}</option>)}
+            </select>
+          </label>}
+          <label className={styles.field}>Receipt ID
+            <input name="receiptId" type="text" inputMode="numeric" autoComplete="off" spellCheck={false} required pattern="[1-9][0-9]{0,18}" value={receiptId} disabled={busy} onChange={event => setReceiptId(event.target.value)} aria-describedby="etsy-receipt-help" />
+          </label>
+          <p id="etsy-receipt-help" className={styles.help}>Choose a loaded order or paste its receipt ID. Returns every item, or an error if the complete response cannot be confirmed.</p>
+        </>}
+        {resource !== "shop" && resource !== "order_items" && <label className={styles.field}>Limit
           <input type="number" min="1" max="5" required value={limit} disabled={busy} onChange={event => setLimit(event.target.value)} />
         </label>}
-        <button className={styles.primary} disabled={busy} type="submit">Send</button>
+        <button className={styles.primary} disabled={busy || (resource === "order_items" && !isShopId(receiptId))} type="submit">Send</button>
       </form>
       <p className={styles.help}>Uses the shop connected to this workspace.</p>
     </div>
     <section className={styles.card} aria-labelledby="etsy-response" aria-busy={busy}>
       <h2 id="etsy-response">JSON response</h2>
-      <p className={styles.help} role="status">{busy ? "Sending…" : response ? resultLabels[response.state] : "Send a request to see its response."}</p>
+      <p className={styles.help} role="status">{busy ? "Sending…" : connectionNotice ?? (response ? resultLabels[response.state] : "Send a request to see its response.")}</p>
       {!busy && response && <pre className={styles.endpointResponse}>{response.json}</pre>}
     </section>
   </section>;
