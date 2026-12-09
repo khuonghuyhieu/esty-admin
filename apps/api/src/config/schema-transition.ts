@@ -30,7 +30,7 @@ export const teamTransitionSchema = Object.freeze({
   beforeDigest: '1abeceddcc07eadf5b7929ed52a786ec8a807a73568f1e214bfab556c3859540',
   targetDigest: '0ed318b24125f9355a013da3303bd0c3cc95b78b82d072c59d732dc5b63b0dd1',
   beforeNames: Object.freeze(expectedMigrations.slice(0, 4)),
-  targetNames: Object.freeze([...expectedMigrations]),
+  targetNames: Object.freeze(expectedMigrations.slice(0, 5)),
 });
 export function assertTeamTransitionManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
   if (manifest.length !== 5
@@ -38,6 +38,11 @@ export function assertTeamTransitionManifest(manifest: readonly { name: string; 
     || createHash('sha256').update(JSON.stringify(manifest.slice(0, 4))).digest('hex') !== teamTransitionSchema.beforeDigest) {
     throw new Error('The exact Team transition migration identity differs.');
   }
+}
+export function assertTeamAppManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
+  // Current strict runtime may add reviewed migrations; the historical bridge may not.
+  assertAppManifest(manifest);
+  assertTeamTransitionManifest(manifest.slice(0, 5));
 }
 // Compute once; never hash the compiled manifest on each readiness request.
 const validTeamManifest = (() => {

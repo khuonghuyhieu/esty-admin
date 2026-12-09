@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cp, mkdtemp, mkdir, rm, writeFile, readFile, stat, symlink } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, rm, writeFile, readFile, stat, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,9 +11,10 @@ import { fixtureProfile } from '../scripts/app-fixture-profile.mjs';
 import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDigest } from '../src/config/activation-config.js';
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
 import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
-import { assertAppManifest, assertTeamTransitionManifest, readyHistory } from '../src/config/schema-transition.js';
+import { assertAppManifest, assertTeamTransitionManifest, assertTeamAppManifest, readyHistory } from '../src/config/schema-transition.js';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
+import { historicalTeamRuntime } from './historical-team-fixture.js';
 
 const valid = { DATABASE_URL: 'postgresql://fixture:secret%40value@127.0.0.1:55432/foundation_local' };
 
@@ -331,9 +332,10 @@ test('retired activation bridge refuses the additive application manifest', () =
   assert.equal(parseConfig(appLocal).schemaMode, 'strict');
 });
 
-test('Team schema bridge accepts only exact four/five histories without activating provisioning', () => {
+test('Team schema bridge accepts only exact four/five histories without activating provisioning', async t => {
+  const {parseConfig,ConfigurationError,readyHistory,names}=await historicalTeamRuntime(t);
   const values = { ...appLocal, APP_SCHEMA_MODE: 'team-schema-bridge' };
-  const bridge = parseConfig(values), names = migrationManifest.map(entry => entry.name);
+  const bridge = parseConfig(values);
   assert.equal(bridge.schemaMode, 'team-schema-bridge');
   assert.equal(bridge.appFoundation?.provisioningKey, undefined);
   const rows = (history: readonly string[]) => history.map(name => ({ name }));
@@ -359,14 +361,31 @@ test('Team schema bridge accepts only exact four/five histories without activati
 });
 
 test('Team transition manifest refuses checksum, order, missing and additional migration drift', () => {
-  assertTeamTransitionManifest();
+  const historical=migrationManifest.slice(0,5);
+  assertTeamTransitionManifest(historical);
   for (const manifest of [
-    migrationManifest.slice(0, 4),
-    [...migrationManifest, { name: '1796137200001-future', sha256: 'f'.repeat(64) }],
-    [migrationManifest[1], migrationManifest[0], ...migrationManifest.slice(2)],
-    ...migrationManifest.map((_, changed) => migrationManifest.map((entry, index) =>
+    historical.slice(0, 4),
+    [...historical, { name: '1796137200001-future', sha256: 'f'.repeat(64) }],
+    [historical[1]!, historical[0]!, ...historical.slice(2)],
+    ...historical.map((_, changed) => historical.map((entry, index) =>
       index === changed ? { ...entry, sha256: 'f'.repeat(64) } : entry)),
   ]) assert.throws(() => assertTeamTransitionManifest(manifest));
+});
+
+test('current provisioning requires exact Team prefix and valid suffix without reviving historical bridge', () => {
+  assertTeamAppManifest(migrationManifest);
+  const historical=migrationManifest.slice(0,5), names=migrationManifest.map(row=>row.name);
+  assertTeamAppManifest(historical);
+  for(const manifest of [historical.slice(0,4),[...historical,historical[4]!],
+    [...historical,{name:'1796860800000-invalid',sha256:'invalid'}],
+    migrationManifest.map((row,index)=>index===4?{...row,sha256:'f'.repeat(64)}:row),
+    [...historical,{name:'invalid',sha256:'f'.repeat(64)}]])assert.throws(()=>assertTeamAppManifest(manifest));
+  assert.throws(()=>parseConfig({...appLocal,APP_SCHEMA_MODE:'team-schema-bridge'}));
+  assert.equal(readyHistory(migrationManifest,names,'strict'),true);
+  assert.equal(readyHistory(historical,names,'strict'),false);
+  assert.equal(readyHistory([...migrationManifest,{name:'1796860800001-unknown'}],names,'strict'),false);
+  assert.equal(readyHistory([...migrationManifest].reverse(),names,'strict'),false);
+  assert.equal(readyHistory(historical,historical.map(row=>row.name),'team-schema-bridge'),false);
 });
 
 test('owned fixture profiles reject cross-lane ports and normal-session timeboxing', () => {
@@ -438,7 +457,7 @@ function setupInput() {
     Object.entries(setupRuntime()).filter(([, value]) => value !== undefined)) };
 }
 
-test('hosted Team authority binds the raw secret and explicit strict-five production opt-in', () => {
+test('hosted Team authority binds the raw secret and explicit strict-current production opt-in', () => {
   const runtime = setupInput().runtime, legacy = runtimeConfigDigest(runtime);
   const values = { ...runtime, VERCEL: '1', VERCEL_ENV: 'production',
     APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_provisioning_canary' };
@@ -497,7 +516,7 @@ test('Team offline preparation validates actual input without authority injectio
 });
 
 test('Team preparation writes a new private output and never overwrites an original', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'team-setup-'));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'team-setup-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, 'prepared.json'), input = { runtime: setupInput().runtime, provisioningKey: 'sb_secret_owned_fixture' };
   saveTeamProvisioningConfiguration(input, path);

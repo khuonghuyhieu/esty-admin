@@ -17,6 +17,7 @@ import { AuthAdmin } from '../src/app-foundation/adapters/auth-admin.js';
 import { AppError } from '../src/app-foundation/application/errors.js';
 import { capabilities, capabilitiesFor, permits } from '../src/app-foundation/application/policy.js';
 import { displayName, record, revision } from '../src/app-foundation/application/validation.js';
+import { historicalTeamRuntime } from './historical-team-fixture.js';
 
 function url(port: number) {
   return `postgresql://fixture:private-test-password@127.0.0.1:${port}/fixture`;
@@ -521,9 +522,11 @@ test('activation health attests actual bound configuration only after technical 
 
 test('Team bridge health marks transitional readiness only behind technical authorization', async t => {
   const peer = await silentPeer(); t.after(() => peer.close());
+  const historical=await historicalTeamRuntime(t);
   for (const mode of ['strict', 'team-schema-bridge']) await t.test(mode, async t => {
     const key = 'a'.repeat(64);
-    const app = await createApplication(parseConfig({
+    const parse = mode === 'team-schema-bridge' ? historical.parseConfig : parseConfig;
+    const app = await createApplication(parse({
       DATABASE_URL: `postgresql://app_runtime:synthetic-only@127.0.0.1:${peer.port}/fixture`,
       APP_SCHEMA_MODE: mode, APP_FOUNDATION_ENABLED: 'true', APP_WORKSPACE_ID: randomUUID(),
       APP_AUTH_URL: `http://127.0.0.1:${peer.port}`, APP_AUTH_API_KEY: 'synthetic-key', PREVIEW_ACCESS_KEY: key,

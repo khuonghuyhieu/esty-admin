@@ -3,7 +3,7 @@ import { X509Certificate } from 'node:crypto';
 import { parseEnv } from 'node:util';
 import type { ClientConfig } from 'pg';
 import approvedTarget from '../../config/hosted-target.example.json' with { type: 'json' };
-import { assertActivationManifest, assertAppManifest, assertTeamTransitionManifest } from './schema-transition.js';
+import { assertActivationManifest, assertAppManifest, assertTeamTransitionManifest, assertTeamAppManifest } from './schema-transition.js';
 import type { AppSchemaMode } from './schema-transition.js';
 import { runtimeConfigDigest } from './activation-config.js';
 
@@ -270,7 +270,7 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
       || env.APP_ACTIVATION_CONFIG_DIGEST === undefined) {
       throw new ConfigurationError('APP_ACCOUNT_PROVISIONING_MODE', 'hosted-v1 requires strict production application configuration, a separate secret key and actual-value attestation; invitation authority is forbidden.');
     }
-    assertTeamTransitionManifest();
+    assertTeamAppManifest();
   } else if (hosted && env.APP_ACCOUNT_PROVISIONING_KEY !== undefined) {
     throw new ConfigurationError('APP_ACCOUNT_PROVISIONING_KEY', 'hosted account authority requires the explicitly attested provisioning mode.');
   }

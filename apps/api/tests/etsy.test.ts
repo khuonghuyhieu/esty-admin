@@ -1844,8 +1844,9 @@ test('prune authority fails closed for operator and runtime despite known Owner 
 async function ownerApprovalFixture(t: TestContext, settings: EtsyOwnerSettings) {
   // Independently pinned synthetic approval, never a native/published artifact.
   const base = await artifactFixture(); t.after(base.dispose);
+  const historicalManifest = migrationManifest.slice(0,4);
   const files = base.artifact.manifest.source.files.filter(file => !file.path.startsWith('apps/api/migrations/'));
-  for (const entry of migrationManifest) {
+  for (const entry of historicalManifest) {
     const path = `apps/api/migrations/${entry.name}.mjs`;
     const bytes = await readFile(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url));
     await writeFile(join(base.operator, path), bytes);
@@ -1853,11 +1854,11 @@ async function ownerApprovalFixture(t: TestContext, settings: EtsyOwnerSettings)
   }
   const artifact = await assembleArtifact({ raw: base.raw, operator: base.operator, destination: join(base.root, 'owner-artifact'),
     config: base.config, source: { ...base.artifact.manifest.source, repository: 'https://github.com/khuonghuyhieu/esty-admin',
-      files, digest: sha256(canonical(files)) }, migrations: [...migrationManifest], build: base.artifact.manifest.build });
+      files, digest: sha256(canonical(files)) }, migrations: historicalManifest, build: base.artifact.manifest.build });
   const packet: EtsyReleasePacket = { version: 1, runId: randomUUID(), ledgerRoot: base.root,
     revision: artifact.manifest.source.revision, tree: artifact.manifest.source.tree, sourceDigest: artifact.manifest.source.digest,
     artifactDigest: artifact.digest, runtimeDigest: 'e'.repeat(64), configBundleDigest: 'f'.repeat(64),
-    migrationInputDigest: '1'.repeat(64), previousDigest: manifestDigest(migrationManifest.slice(0, 3)), targetDigest: manifestDigest(migrationManifest),
+    migrationInputDigest: '1'.repeat(64), previousDigest: manifestDigest(historicalManifest.slice(0, 3)), targetDigest: manifestDigest(historicalManifest),
     target: 'supabase:abcdefghijklmnopqrst', driverDigest: '2'.repeat(64), nodeDigest: '3'.repeat(64), cliDigest: '4'.repeat(64), cliOwnFilesDigest: '5'.repeat(64),
     browserOrigin: 'https://app.lovora.us', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(), metadataDigest: '6'.repeat(64),
     predecessor: { id: 'dpl_old', revision: '7'.repeat(40), tree: '8'.repeat(40), sourceDigest: '9'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: 'b'.repeat(64) },
