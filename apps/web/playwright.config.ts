@@ -10,6 +10,7 @@ if (etsy && !session) throw new Error("Etsy integration requires the isolated ac
 // Pinned Playwright otherwise captures visible one-time link values in failure aria snapshots.
 if (etsy) process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1";
 const sessionTarget = sessionRunProfile();
+const fulfillment = session && sessionTarget.profile === "012";
 if (session) {
   const nonce = process.env.APP_SESSION_E2E_RUN_ID ?? "";
   const cwd = process.cwd();
@@ -23,8 +24,8 @@ const connectivity = process.env.LOCAL_CONNECTIVITY_E2E === "1" || (session && s
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: etsy ? ["etsy-connection.spec.ts"] : session ? ["application.spec.ts", "website.spec.ts"] : undefined,
-  testIgnore: etsy ? undefined : ["etsy-connection.spec.ts"],
+  testMatch: fulfillment ? ["fulfillment.spec.ts"] : etsy ? ["etsy-connection.spec.ts"] : session ? ["application.spec.ts", "website.spec.ts"] : undefined,
+  testIgnore: etsy ? undefined : fulfillment ? ["etsy-connection.spec.ts"] : ["etsy-connection.spec.ts", "fulfillment.spec.ts"],
   fullyParallel: !session,
   forbidOnly: true,
   retries: 0,
@@ -35,7 +36,7 @@ export default defineConfig({
   projects: [
     { name: "desktop-chromium", use: { browserName: "chromium", viewport: { width: 1440, height: 1000 } } },
     { name: "mobile-chromium", grepInvert: session ? /@security-desktop/ : undefined, use: { browserName: "chromium", viewport: { width: 360, height: 800 } } },
-    { name: "mobile-390-chromium", testMatch: etsy ? ["etsy-connection.spec.ts"] : session ? ["application.spec.ts", "website.spec.ts"] : ["application.spec.ts", "connectivity.spec.ts"], grepInvert: session ? /@security-desktop/ : undefined, use: { browserName: "chromium", viewport: { width: 390, height: 844 } } },
+    { name: "mobile-390-chromium", testMatch: fulfillment ? ["fulfillment.spec.ts"] : etsy ? ["etsy-connection.spec.ts"] : session ? ["application.spec.ts", "website.spec.ts"] : ["application.spec.ts", "connectivity.spec.ts"], grepInvert: session ? /@security-desktop/ : undefined, use: { browserName: "chromium", viewport: { width: 390, height: 844 } } },
   ],
   webServer: {
     command: session ? `"${process.execPath}" "${nextCli}" start --hostname 127.0.0.1 --port ${etsy ? 55644 : sessionTarget.webPort}` : connectivity ? "npm run start -- --port 3100" : "npm run build && npm run start -- --port 3100",

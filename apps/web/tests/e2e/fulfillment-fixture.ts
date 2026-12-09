@@ -1,0 +1,172 @@
+import type { components } from "../../src/lib/api/generated";
+import { fields } from "../../src/features/fulfillment/model.ts";
+
+type S = components["schemas"];
+export const csvHeader = "Name,Email,Lineitem quantity,Lineitem name,Lineitem sku,Reference Sku,Shipping Name,Shipping Address1,Shipping Address2,Shipping City,Shipping Zip,Shipping Province,Shipping Country,Shipping Phone,Design front url,Design back url,Mockup front url,Mockup back url,Design left sleeve,Design right sleeve,Design front oversize,Design back oversize,Design neck,Design pouch pocket,Design hood,Design left hem,Design right hem,Design Yoke,Mockup left sleeve,Mockup right sleeve,Mockup front oversize,Mockup back oversize,Mockup neck,Mockup pouch pocket,Mockup hood,Mockup Left Hem,Mockup Right Hem,Mockup Yoke,Unit Amount,Currency,Shipping method,IOSS Number,Store name,Shipping label file,Reference item id,Production Service,Additional Services,Design Left Front Leg,Design Left Back Leg,Design Right Front Leg,Design Right Back Leg,Mockup Front Legs,Mockup Back Legs,Design Visor,Design Left Side,Design Right Side,Mockup Visor,Mockup Left Side,Mockup Right Side,Design Front Layer,Design Background Layer,Mockup Front Layer,Mockup Background Layer";
+const positions = [0, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 14, 16, 40, 44];
+const id = (n: number) => `12121212-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const variants: S["FulfillmentVariant"][] = [{ name: "Color", value: "Natural" }, { name: "Size", value: "M" }];
+const canonical = (values: S["FulfillmentVariant"][]) => JSON.stringify(values.map(pair => [pair.name.toLowerCase().trim(), pair.value.toLowerCase().trim()]).sort(([a], [b]) => a.localeCompare(b)));
+
+// Every customer, URL, item and identifier below is invented for this test boundary.
+// Nothing in src/ imports this module or selects fixture data at runtime.
+export class FulfillmentFixture {
+  assignment: S["FulfillmentAssignment"] = { supplier: "bp", shopId: "12001", enabled: true, revision: 1 };
+  mappings: S["FulfillmentMappings"] = { revision: 1, rules: [{ variants, sku: "SYNTH-NATURAL-M" }] };
+  artwork: S["FulfillmentArtwork"] = { revision: 1, entries: [{ code: "01", url: "https://assets.example.test/artwork-01.png" }] };
+  catalog: S["FulfillmentCatalog"] = { revision: 1, items: ["SYNTH-NATURAL-M", "SYNTH-UPDATED-M"].map(sku => ({ sku, product: "Synthetic cotton tee", facility: "Fixture facility", color: "Natural", size: "M" })), nextOffset: null };
+  orders: S["FulfillmentPickerOrder"][] = Array.from({ length: 7 }, (_, i) => ({ receiptId: String(BigInt("9007199254741000") + BigInt(i)), status: i === 2 ? "cancelled" : "open", isPaid: i % 2 === 0, isShipped: i === 1,
+    items: Array.from({ length: i === 0 ? 2 : 1 }, (_, j) => ({ receiptId: String(BigInt("9007199254741000") + BigInt(i)), transactionId: String(BigInt("9107199254741000") + BigInt(i * 10 + j)),
+      title: j === 1 ? "Synthetic sibling tote" : `Synthetic studio tee ${i + 1}`, sku: i === 2 ? "NO-SUFFIX" : "Tee-Studio_01-BP", quantity: "1", variants, previousBatchId: i === 6 ? id(500) : null })) }));
+  drafts = new Map<string, S["FulfillmentDraft"]>();
+  batches = new Map<string, { detail: S["FulfillmentBatchDetail"]; csv: string }>();
+  imports = new Map<string, S["FulfillmentCatalogImportRequest"]>();
+  exportCalls: { expectedRevision: number; idempotencyKey: string }[] = [];
+  validation = new Map<string, string[]>();
+  confirmations = new Map<string, S["FulfillmentBatch"]>();
+  deny = false;
+  staleOnce = false;
+  constructor() {
+    const row = this.row(this.orders[3].items[0], []);
+    const batch: S["FulfillmentBatch"] = { id: id(400), draftId: id(300), shopId: "12001", supplier: "bp", exportedAt: "2026-12-08T10:00:00.000Z", orderCount: 1, itemCount: 1, csvSha256: "a".repeat(64) };
+    this.batches.set(batch.id, { detail: { batch, rows: [row] }, csv: this.csv([row]) });
+  }
+  csv(rows: S["FulfillmentPreviewRow"][]): string {
+    const quote = (value: string) => /[",\r\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+    return [csvHeader, ...rows.map(row => {
+      const values = Array<string>(63).fill("");
+      fields.forEach((field, index) => { values[positions[index]] = row.cells[field.key].value; });
+      return values.map(quote).join(",");
+    })].join("\r\n") + "\r\n";
+  }
+  row(item: S["FulfillmentPickerItem"], edits: S["FulfillmentEdit"][]): S["FulfillmentPreviewRow"] {
+    const rule = this.mappings.rules.find(rule => canonical(rule.variants) === canonical(item.variants));
+    const code = /_([A-Za-z0-9_]+)-BP$/.exec(item.sku ?? "")?.[1];
+    const artwork = this.artwork.entries.find(entry => entry.code === code);
+    const values = { A: item.receiptId, C: item.quantity ?? "", D: item.title ?? "", E: rule?.sku ?? "", F: item.sku ?? "", G: "Synthetic Recipient", H: "12 Test Lane", J: "Sampleville", K: item.receiptId === this.orders[0].receiptId ? "" : "00123", L: "CA", M: "US", O: artwork?.url ?? "", Q: "https://assets.example.test/purchased-mockup.jpg", AO: "standard", AS: item.transactionId };
+    const row: S["FulfillmentPreviewRow"] = { receiptId: item.receiptId, transactionId: item.transactionId, additionalAddress: item.receiptId === this.orders[0].receiptId ? "Unit 02" : "", issues: [], cells: {} as S["FulfillmentPreviewRow"]["cells"] };
+    for (const field of fields) {
+      const edit = edits.find(edit => edit.receiptId === item.receiptId && edit.field === field.key && (field.shared ? edit.transactionId === null : edit.transactionId === item.transactionId));
+      const value = edit?.value ?? values[field.key];
+      row.cells[field.key] = { value, source: edit?.value !== undefined && edit.value !== null ? "manual" : field.key === "E" || field.key === "O" ? "configuration" : "etsy" };
+      if (!value) row.issues.push({ field: field.key, code: field.key === "E" ? "missing_variant_rule" : field.key === "O" ? "missing_artwork" : "missing_etsy_shipping" });
+      if (field.key === "H" && row.additionalAddress && !edit?.value?.includes("Unit 02")) row.issues.push({ field: "H", code: "additional_address" });
+      if (field.key === "C" && !/^[1-9]\d*$/.test(value)) row.issues.push({ field: "C", code: "invalid_value" });
+      if (field.key === "AO" && !["standard", "express"].includes(value)) row.issues.push({ field: "AO", code: "unknown_shipping_service" });
+    }
+    return row;
+  }
+  bumpRevision() {
+    this.assignment.revision++;
+    this.mappings.revision = this.assignment.revision;
+    this.artwork.revision = this.assignment.revision;
+    this.catalog.revision = this.assignment.revision;
+  }
+  async respond(url: string, method: string, input?: Record<string, unknown>): Promise<{ status: number; contentType: string; body: string }> {
+    const parsed = new URL(url), path = parsed.pathname.replace("/api/app/fulfillment/", "");
+    const ok = (value: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(value) });
+    const error = (code: string, status = 409) => ({ status, contentType: "application/json", body: JSON.stringify({ code, requestId: id(999) }) });
+    if (this.deny) return error("forbidden", 403);
+    const body = input ?? {};
+    if (parsed.pathname === "/api/app/integrations/etsy") return ok({ connectionId: id(1), state: "active", revision: 1, shopId: "12001", etsyUserId: "12002", verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null } satisfies S["EtsyConnection"]);
+    if (path === "suppliers/bp/assignment") {
+      if (method === "PUT") { if (body.expectedRevision !== this.assignment.revision) return error("revision_conflict"); this.assignment = { ...this.assignment, shopId: body.shopId as string, enabled: body.enabled as boolean }; this.bumpRevision(); }
+      return ok(this.assignment);
+    }
+    if (path.startsWith("suppliers/") && (!this.assignment.enabled || !this.assignment.shopId)) return error("forbidden", 403);
+    if (path === "suppliers/bp/mappings") {
+      if (method === "PUT") {
+        const value = body as S["FulfillmentMappingsUpdate"];
+        if (value.expectedRevision !== this.mappings.revision) return error("revision_conflict");
+        const keys = value.rules.map(rule => canonical(rule.variants));
+        if (new Set(keys).size !== keys.length) return error("invalid_request", 400);
+        if (this.catalog.items.length && value.rules.some(rule => !this.catalog.items.some(row => row.sku === rule.sku))) return error("catalog_conflict");
+        this.mappings.rules = value.rules; this.bumpRevision();
+      }
+      return ok(this.mappings);
+    }
+    if (path === "suppliers/bp/artwork") {
+      if (method === "PUT") {
+        const value = body as S["FulfillmentArtworkUpdate"];
+        if (value.expectedRevision !== this.artwork.revision) return error("revision_conflict");
+        if (new Set(value.entries.map(entry => entry.code)).size !== value.entries.length) return error("invalid_request", 400);
+        this.artwork.entries = value.entries; this.bumpRevision();
+      }
+      return ok(this.artwork);
+    }
+    if (path === "suppliers/bp/mappings/preview") {
+      const value = body as S["FulfillmentMappingPreviewRequest"];
+      const rules = this.mappings.rules.filter(rule => canonical(rule.variants) === canonical(value.variants));
+      const code = /_([A-Za-z0-9_]+)-BP$/.exec(value.etsySku)?.[1] ?? null;
+      const url = this.artwork.entries.find(entry => entry.code === code)?.url ?? "";
+      return ok({ revision: this.mappings.revision, sku: rules.length === 1 ? rules[0].sku : "", artworkUrl: url, designCode: code,
+        issues: [...(rules.length !== 1 ? [{ field: "E", code: rules.length ? "ambiguous_variant_rule" : "missing_variant_rule" }] : []), ...(!url ? [{ field: "O", code: "missing_artwork" }] : [])] } as S["FulfillmentMappingPreview"]);
+    }
+    if (path === "suppliers/bp/catalog") {
+      const offset = Number(parsed.searchParams.get("offset") ?? 0);
+      return ok({ ...this.catalog, items: this.catalog.items.slice(offset, offset + 100), nextOffset: offset + 100 < this.catalog.items.length ? offset + 100 : null });
+    }
+    if (path === "suppliers/bp/catalog-imports") {
+      const value = body as S["FulfillmentCatalogImportRequest"];
+      const duplicateSkus = value.rows.filter((row, i, all) => all.findIndex(candidate => candidate.sku === row.sku) !== i).map(row => row.sku);
+      const importId = id(600 + this.imports.size); this.imports.set(importId, value);
+      const affectedSkus = this.mappings.rules.filter(rule => !value.rows.some(row => row.sku === rule.sku)).map(rule => rule.sku);
+      return ok({ id: importId, revision: this.catalog.revision, rowCount: value.rows.length, affectedSkus, duplicateSkus, canApply: !duplicateSkus.length && !affectedSkus.length } satisfies S["FulfillmentCatalogImport"]);
+    }
+    if (/^suppliers\/bp\/catalog-imports\/[^/]+\/apply$/.test(path)) {
+      const value = this.imports.get(path.split("/")[3]);
+      if (!value || body.expectedRevision !== this.catalog.revision) return error("revision_conflict");
+      if (this.mappings.rules.some(rule => !value.rows.some(row => row.sku === rule.sku))) return error("catalog_conflict");
+      this.catalog.items = value.rows; this.bumpRevision(); return ok(this.catalog);
+    }
+    if (path === "etsy/orders") {
+      const offset = Number(parsed.searchParams.get("offset") ?? 0);
+      return ok({ shopId: "12001", connectionRevision: 1, count: "7", offset: String(offset), maxCreated: "1796688000", nextOffset: offset === 0 ? "4" : null, orders: this.orders.slice(offset, offset + 4) } satisfies S["FulfillmentOrders"]);
+    }
+    if (path === "drafts") {
+      const value = body as S["FulfillmentDraftCreate"];
+      const draft: S["FulfillmentDraft"] = { id: id(100 + this.drafts.size), shopId: value.shopId, revision: 1, connectionRevision: 1, configurationRevision: 1, state: "editing", selection: value.selection, edits: [], rows: [], batchId: null, previewComplete: false, remainingReceiptIds: [...new Set(value.selection.map(row => row.receiptId))] };
+      this.drafts.set(draft.id, draft); return ok(draft);
+    }
+    const match = /^drafts\/([^/]+)(?:\/(preview|export))?$/.exec(path);
+    if (match) {
+      const draft = this.drafts.get(match[1]); if (!draft) return error("not_found", 404);
+      if (method === "GET") return ok(draft);
+      if (body.expectedRevision !== draft.revision) return error("revision_conflict");
+      if (method === "PATCH") {
+        const value = body as S["FulfillmentDraftUpdate"];
+        if (value.selection) draft.selection = value.selection;
+        for (const edit of value.edits ?? []) { draft.edits = draft.edits.filter(old => !(old.receiptId === edit.receiptId && old.transactionId === edit.transactionId && old.field === edit.field)); if (edit.value !== null) draft.edits.push(edit); }
+        draft.revision++; draft.previewComplete = false; draft.state = "editing"; draft.remainingReceiptIds = [...new Set(draft.selection.map(row => row.receiptId))]; draft.rows = []; return ok(draft);
+      }
+      if (match[2] === "preview") {
+        if (draft.previewComplete) { draft.rows = []; draft.remainingReceiptIds = [...new Set(draft.selection.map(row => row.receiptId))]; }
+        const group = draft.remainingReceiptIds.splice(0, 3);
+        draft.rows.push(...draft.selection.filter(row => group.includes(row.receiptId)).map(selected => this.row(this.orders.flatMap(order => order.items).find(item => item.transactionId === selected.transactionId)!, draft.edits)));
+        draft.revision++; draft.previewComplete = draft.remainingReceiptIds.length === 0;
+        draft.state = draft.previewComplete && draft.rows.every(row => !row.issues.length) ? "ready" : "reviewed";
+        return ok(draft);
+      }
+      if (match[2] === "export") {
+        const value = body as S["FulfillmentExportRequest"]; this.exportCalls.push({ expectedRevision: value.expectedRevision, idempotencyKey: value.idempotencyKey });
+        if (this.staleOnce) { this.staleOnce = false; return error("stale_preview"); }
+        const previous = this.confirmations.get(value.idempotencyKey); if (previous) return ok({ state: "exported", batch: previous } satisfies S["FulfillmentExportResult"]);
+        if (!draft.previewComplete || draft.state !== "ready") return error("invalid_request", 400);
+        if (draft.selection.some(row => this.orders.flatMap(order => order.items).some(item => item.transactionId === row.transactionId && item.previousBatchId))) return error("already_exported");
+        const remaining = this.validation.get(value.idempotencyKey) ?? [...new Set(draft.selection.map(row => row.receiptId))];
+        remaining.splice(0, 3); this.validation.set(value.idempotencyKey, remaining);
+        if (remaining.length) return ok({ state: "validating", remainingReceiptIds: remaining } satisfies S["FulfillmentExportResult"]);
+        const batch: S["FulfillmentBatch"] = { id: id(700 + this.batches.size), draftId: draft.id, shopId: draft.shopId, supplier: "bp", exportedAt: "2026-12-10T10:30:00.000Z", orderCount: new Set(draft.selection.map(row => row.receiptId)).size, itemCount: draft.selection.length, csvSha256: "b".repeat(64) };
+        this.batches.set(batch.id, { detail: structuredClone({ batch, rows: draft.rows }), csv: this.csv(draft.rows) }); this.confirmations.set(value.idempotencyKey, batch); draft.batchId = batch.id; draft.state = "exported";
+        return ok({ state: "exported", batch } satisfies S["FulfillmentExportResult"]);
+      }
+    }
+    if (path === "batches") return ok({ items: [...this.batches.values()].map(value => value.detail.batch).reverse(), nextCursor: null } satisfies S["FulfillmentBatchList"]);
+    const batchMatch = /^batches\/([^/]+)(\/file)?$/.exec(path);
+    if (batchMatch) {
+      const stored = this.batches.get(batchMatch[1]); if (!stored) return error("not_found", 404);
+      return batchMatch[2] ? { status: 200, contentType: "text/csv; charset=utf-8", body: stored.csv } : ok(stored.detail);
+    }
+    return error("not_found", 404);
+  }
+}

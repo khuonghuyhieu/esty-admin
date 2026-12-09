@@ -73,7 +73,7 @@ function SessionGate({ returnTo }: { returnTo: ReturnPath }) {
 export function SessionProvider({ children, initial, mode = "protected", returnTo = "/application" }: { children: ReactNode; initial: InitialSession; mode?: "protected" | "login"; returnTo?: ReturnPath }) {
   const router = useRouter();
   const pathname = usePathname();
-  const destination = mode === "protected" ? (pathname === "/settings" || pathname === "/settings/team" || pathname === "/connections/etsy" || pathname === "/test-endpoint-etsy" ? pathname : "/application") : returnTo;
+  const destination = mode === "protected" ? (pathname === "/settings" || pathname === "/settings/team" || pathname === "/connections/etsy" || pathname === "/test-endpoint-etsy" || pathname === "/fulfillment" || pathname === "/fulfillment/new" || pathname === "/fulfillment/settings" ? pathname : "/application") : returnTo;
   const [view, setView] = useState<SessionView>(checking);
   const controller = useRef<SessionController | null>(null);
   const [navigationPending, startNavigation] = useTransition();
@@ -111,7 +111,7 @@ export function SessionProvider({ children, initial, mode = "protected", returnT
       const path = window.location.pathname;
       if (currentPath.current === path) return;
       currentPath.current = path;
-      if (mode === "protected" && (path === "/application" || path === "/settings" || path === "/settings/team" || path === "/connections/etsy" || path === "/test-endpoint-etsy")) {
+      if (mode === "protected" && (path === "/application" || path === "/settings" || path === "/settings/team" || path === "/connections/etsy" || path === "/test-endpoint-etsy" || path === "/fulfillment" || path === "/fulfillment/new" || path === "/fulfillment/settings")) {
         setNavigationId(id => id + 1);
         const admission = current.prepareRoute(path);
         setRoutePreparation({ path, result: admission });

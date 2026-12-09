@@ -1,0 +1,133 @@
+"use client";
+
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useAppSession } from "../app-session/session-provider";
+import { configurationIssue, type CatalogPreview, type Configuration, type Variant } from "./model";
+import { FulfillmentFrame, Notice, useFulfillment, useUnsavedWarning } from "./shared";
+import { FulfillmentFailure } from "./client";
+import styles from "./fulfillment.module.css";
+
+function ConfigurationEditor({ generation }: { generation: string }) {
+  const { run, busy, message, setMessage, denied } = useFulfillment(generation);
+  const [saved, setSaved] = useState<Configuration | null>(null);
+  const [draft, setDraft] = useState<Configuration | null>(null);
+  const [csv, setCsv] = useState("");
+  const [catalog, setCatalog] = useState<CatalogPreview | null>(null);
+  const [sample, setSample] = useState<Variant[]>([{ option: "", value: "" }]);
+  const [sampleSku, setSampleSku] = useState("");
+  const [match, setMatch] = useState<{ sku: string; artworkUrl: string; issues: string[] } | null>(null);
+  const [filter, setFilter] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  const csvInputVersion = useRef(0);
+  const dirty = !!draft && !!saved && (draft.shopId !== saved.shopId || draft.enabled !== saved.enabled || JSON.stringify(draft.rules) !== JSON.stringify(saved.rules) || JSON.stringify(draft.artwork) !== JSON.stringify(saved.artwork));
+  useUnsavedWarning(dirty);
+  const load = useEffectEvent(() => { void run(client => client.configuration(), value => { setSaved(value); setDraft(structuredClone(value)); }); });
+  useEffect(() => { load(); return () => { csvInputVersion.current += 1; }; }, []);
+  function update(patch: Partial<Configuration>) { setDraft(value => value ? { ...value, ...patch } : value); setMatch(null); setCatalog(null); }
+  function variant(ruleIndex: number, pairIndex: number, key: keyof Variant, value: string) {
+    update({ rules: draft!.rules.map((rule, i) => i === ruleIndex ? { ...rule, variants: rule.variants.map((pair, j) => j === pairIndex ? { ...pair, [key]: value } : pair) } : rule) });
+  }
+  if (denied) return <Notice message={message} />;
+  return <>
+    <div className={styles.intro}><div><h2>BurgerPrints settings</h2><p>Two reusable inputs: a BP SKU for each variant combination, and a front artwork URL for each design code.</p></div><span className={styles.badge}>Owner only</span></div>
+    <Notice message={message} busy={busy} />
+    {!draft ? <button type="button" disabled={busy} onClick={() => void run(client => client.configuration(), value => { setSaved(value); setDraft(value); })}>Check availability</button> : <>
+      <form ref={form} noValidate onSubmit={event => {
+        event.preventDefault();
+        const section = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
+        if (section !== "assignment" && section !== "rules" && section !== "artwork") return;
+        const input = { ...saved!, revision: draft.revision, mappingRevision: draft.mappingRevision, artworkRevision: draft.artworkRevision, ...(section === "assignment" ? { shopId: draft.shopId, enabled: draft.enabled } : section === "rules" ? { rules: draft.rules } : { artwork: draft.artwork }) };
+        const issue = configurationIssue(input);
+        if (issue) { setMessage(issue); form.current?.querySelector<HTMLInputElement>("input:invalid")?.focus(); return; }
+        void run(client => client.saveConfiguration(input, section), value => {
+          const keepRules = section !== "rules" && JSON.stringify(draft.rules) !== JSON.stringify(saved!.rules);
+          const keepArtwork = section !== "artwork" && JSON.stringify(draft.artwork) !== JSON.stringify(saved!.artwork);
+          const keepAssignment = section !== "assignment" && (draft.shopId !== saved!.shopId || draft.enabled !== saved!.enabled);
+          setDraft({ ...value,
+            ...(keepAssignment ? { shopId: draft.shopId, enabled: draft.enabled, revision: value.shopId === saved!.shopId && value.enabled === saved!.enabled ? value.revision : draft.revision } : {}),
+            ...(keepRules ? { rules: draft.rules, mappingRevision: JSON.stringify(value.rules) === JSON.stringify(saved!.rules) ? value.mappingRevision : draft.mappingRevision } : {}),
+            ...(keepArtwork ? { artwork: draft.artwork, artworkRevision: JSON.stringify(value.artwork) === JSON.stringify(saved!.artwork) ? value.artworkRevision : draft.artworkRevision } : {}),
+          });
+          setSaved(value); setMatch(null); setCatalog(null);
+        }, `${section === "assignment" ? "Shop assignment" : section === "rules" ? "Variant rules" : "Artwork"} saved. Other sections are saved separately. Existing exports are unchanged.`);
+      }}>
+        <fieldset disabled={busy} className={styles.panel}>
+          <legend>Shop assignment</legend>
+          <p>Configure BurgerPrints for one connected Etsy shop. No supplier account connection is required for CSV export.</p>
+          <div className={styles.twoColumns}>
+            <label className={styles.field}>Connected Etsy shop<select name="assigned-shop" value={draft.shopId ?? ""} onChange={event => update({ shopId: event.target.value || null })}><option value="">Choose a shop</option>{draft.shops.map(shop => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label>
+            <label className={styles.check}><input name="assignment-enabled" type="checkbox" checked={draft.enabled} onChange={event => update({ enabled: event.target.checked })} />Use BurgerPrints for this shop</label>
+          </div>
+          <button type="submit" value="assignment" className={styles.primary}>Save assignment</button>
+        </fieldset>
+        <fieldset disabled={busy || !saved?.enabled || !saved?.shopId} className={styles.panel}>
+          <legend>Variant rules <span className={styles.column}>Column E</span></legend>
+          <p>All option/value pairs in a rule must match. Pair order does not matter.</p>
+          {draft.rules.map((rule, ruleIndex) => <div key={ruleIndex} className={styles.rule}>
+            <div className={styles.sectionHeading}><h3>Rule {ruleIndex + 1}</h3><button type="button" onClick={() => update({ rules: draft.rules.filter((_, i) => i !== ruleIndex) })}>Remove rule {ruleIndex + 1}</button></div>
+            {rule.variants.map((pair, pairIndex) => <div key={pairIndex} className={styles.variant}>
+              <label className={styles.field}>Option<input aria-label={`Rule ${ruleIndex + 1} option ${pairIndex + 1}`} name={`option-${ruleIndex}-${pairIndex}`} autoComplete="off" required value={pair.option} onChange={event => variant(ruleIndex, pairIndex, "option", event.target.value)} placeholder="Size…" /></label>
+              <label className={styles.field}>Value<input aria-label={`Rule ${ruleIndex + 1} value ${pairIndex + 1}`} name={`value-${ruleIndex}-${pairIndex}`} autoComplete="off" required value={pair.value} onChange={event => variant(ruleIndex, pairIndex, "value", event.target.value)} placeholder="Large…" /></label>
+              <button type="button" disabled={rule.variants.length === 1} aria-label={`Remove pair ${pairIndex + 1} from rule ${ruleIndex + 1}`} onClick={() => update({ rules: draft.rules.map((entry, i) => i === ruleIndex ? { ...entry, variants: entry.variants.filter((_, j) => j !== pairIndex) } : entry) })}>Remove pair</button>
+            </div>)}
+            <div className={styles.actions}><button type="button" onClick={() => update({ rules: draft.rules.map((entry, i) => i === ruleIndex ? { ...entry, variants: [...entry.variants, { option: "", value: "" }] } : entry) })}>Add option to rule {ruleIndex + 1}</button>
+              <label className={styles.field}>BP SKU<input aria-label={`Rule ${ruleIndex + 1} BP SKU`} name={`sku-${ruleIndex}`} list="bp-catalog" autoComplete="off" spellCheck={false} required value={rule.sku} onChange={event => update({ rules: draft.rules.map((entry, i) => i === ruleIndex ? { ...entry, sku: event.target.value } : entry) })} /></label></div>
+          </div>)}
+          <datalist id="bp-catalog">{draft.catalog.map(row => <option key={row.sku} value={row.sku}>{row.product} / {row.color} / {row.size}</option>)}</datalist>
+          <button type="button" onClick={() => update({ rules: [...draft.rules, { variants: [{ option: "", value: "" }], sku: "" }] })}>Add variant rule</button>
+          <button type="submit" value="rules" className={styles.primary}>Save variant rules</button>
+        </fieldset>
+        <fieldset disabled={busy || !saved?.enabled || !saved?.shopId} className={styles.panel}>
+          <legend>Front artwork <span className={styles.column}>Column O</span></legend>
+          <p>Use a team-produced print file, not the purchased-item mockup. Codes are text: 01 is not 1.</p>
+          {draft.artwork.map((entry, index) => <div key={index} className={styles.variant}>
+            <label className={styles.field}>Design code<input aria-label={`Artwork ${index + 1} code`} name={`code-${index}`} autoComplete="off" spellCheck={false} required value={entry.code} onChange={event => update({ artwork: draft.artwork.map((row, i) => i === index ? { ...row, code: event.target.value } : row) })} placeholder="01…" /></label>
+            <label className={styles.field}>Front artwork HTTPS URL<input aria-label={`Artwork ${index + 1} URL`} name={`artwork-${index}`} type="url" autoComplete="off" spellCheck={false} required value={entry.url} onChange={event => update({ artwork: draft.artwork.map((row, i) => i === index ? { ...row, url: event.target.value } : row) })} /></label>
+            <button type="button" onClick={() => update({ artwork: draft.artwork.filter((_, i) => i !== index) })}>Remove artwork {index + 1}</button>
+          </div>)}
+          <button type="button" onClick={() => update({ artwork: [...draft.artwork, { code: "", url: "" }] })}>Add artwork</button>
+          <button type="submit" value="artwork" className={styles.primary}>Save artwork</button>
+        </fieldset>
+        <div className={styles.actions}><button disabled={busy} type="button" onClick={() => void run(client => client.configuration(), value => { setSaved(value); setDraft(structuredClone(value)); setMatch(null); setCatalog(null); }, "Latest settings loaded; unsaved changes discarded.")}>Reload saved settings</button><span>{dirty ? "Unsaved changes" : "All changes saved"}</span></div>
+      </form>
+      <section className={styles.panel} aria-labelledby="sample-heading"><h2 id="sample-heading">Try a sample item</h2><p>Uses saved settings only. Enter the purchased variations and original Etsy SKU.</p>
+        {sample.map((pair, index) => <div className={styles.variant} key={index}>
+          <label className={styles.field}>Sample option<input name={`sample-option-${index}`} aria-label={`Sample option ${index + 1}`} autoComplete="off" value={pair.option} onChange={event => { setSample(rows => rows.map((row, i) => i === index ? { ...row, option: event.target.value } : row)); setMatch(null); }} /></label>
+          <label className={styles.field}>Sample value<input name={`sample-value-${index}`} aria-label={`Sample value ${index + 1}`} autoComplete="off" value={pair.value} onChange={event => { setSample(rows => rows.map((row, i) => i === index ? { ...row, value: event.target.value } : row)); setMatch(null); }} /></label>
+          <button type="button" disabled={sample.length === 1} onClick={() => { setSample(rows => rows.filter((_, i) => i !== index)); setMatch(null); }}>Remove sample pair {index + 1}</button>
+        </div>)}
+        <div className={styles.actions}><button onClick={() => { setSample(rows => [...rows, { option: "", value: "" }]); setMatch(null); }}>Add sample option</button><label className={styles.field}>Sample Etsy SKU<input name="sample-sku" autoComplete="off" spellCheck={false} value={sampleSku} onChange={event => { setSampleSku(event.target.value); setMatch(null); }} /></label><button disabled={busy || dirty || !saved?.enabled || !saved?.shopId} onClick={() => void run(client => client.previewMapping(sample, sampleSku), setMatch)}>Preview sample match</button></div>
+        {dirty && <p>Save settings before testing a match.</p>}
+        {match && <div role="status" className={styles.result}><p>BP SKU: <strong>{match.sku || "Unresolved"}</strong></p><p>Front artwork: {match.artworkUrl || "Unresolved"}</p>{match.issues.map(issue => <p key={issue}>{issue}</p>)}</div>}
+      </section>
+      <section className={styles.panel} aria-labelledby="catalog-heading"><h2 id="catalog-heading">Catalog lookup and optional import</h2><p>Paste or choose a CSV with sku, product, facility, color and size headers. Preview changes before applying them.</p>
+        <label className={styles.field}>Find a catalog SKU<input name="catalog-search" type="search" autoComplete="off" value={filter} onChange={event => setFilter(event.target.value)} /></label>
+        <p className={styles.hint}>Searching {draft.catalog.length} loaded SKUs. Load the next page to include more.</p>
+        <ul className={styles.catalog}>{draft.catalog.filter(row => `${row.sku} ${row.product} ${row.color} ${row.size}`.toLowerCase().includes(filter.toLowerCase())).map(row => <li key={row.sku}><strong>{row.sku}</strong> {row.product} / {row.color} / {row.size}</li>)}</ul>
+        {draft.catalogNextOffset !== null && <button disabled={busy} onClick={() => void run(async client => { const page = await client.catalogPage(draft.catalogNextOffset!);
+        if (page.revision !== draft.catalogRevision) throw new FulfillmentFailure("revision_conflict");
+        return page; }, page => {
+          const catalog = [...draft.catalog, ...page.items.filter(row => !draft.catalog.some(old => old.sku === row.sku))];
+          setDraft({ ...draft, catalog, catalogNextOffset: page.nextOffset });
+          setSaved(value => value ? { ...value, catalog, catalogNextOffset: page.nextOffset } : value);
+        })}>Load more catalog SKUs</button>}
+        <label className={styles.field}>Catalog CSV file<input name="catalog-file" type="file" accept=".csv,text/csv" disabled={busy || dirty} onChange={event => {
+          const version = ++csvInputVersion.current;
+          const file = event.target.files?.[0]; setCatalog(null); setCsv("");
+          if (!file) return;
+          if (file.size > 1_000_000) { setMessage("Choose a CSV smaller than 1 MB."); return; }
+          void file.text().then(value => { if (version === csvInputVersion.current) setCsv(value); })
+            .catch(() => { if (version === csvInputVersion.current) setMessage("The file could not be read. Paste the CSV instead."); });
+        }} /></label>
+        <label className={styles.field}>Paste catalog CSV<textarea name="catalog-csv" rows={5} autoComplete="off" spellCheck={false} value={csv} onChange={event => { csvInputVersion.current += 1; setCsv(event.target.value); setCatalog(null); }} /></label>
+        <button disabled={busy || dirty || !csv.trim() || !saved?.enabled || !saved?.shopId} onClick={() => void run(client => client.previewCatalog(csv, draft.catalogRevision), setCatalog)}>Preview catalog import</button>
+        {catalog && <div className={styles.result}><h3>{catalog.items.length} catalog rows</h3><p>Affected references: {catalog.affectedReferences.join(", ") || "None"}</p>{catalog.issues.map(issue => <p key={issue} role="alert">{issue}</p>)}<ul className={styles.catalog}>{catalog.items.map((row, index) => <li key={index}>{row.sku} / {row.product} / {row.color} / {row.size}</li>)}</ul><button disabled={busy || catalog.issues.length > 0} onClick={() => void run(client => client.applyCatalog(catalog.id, catalog.revision), value => { setSaved(value); setDraft(value); setCatalog(null); setCsv(""); }, "Catalog applied atomically. Review affected rules before exporting.")}>Apply catalog import</button></div>}
+      </section>
+    </>}
+  </>;
+}
+export function ConfigurationScreen() {
+  const { view } = useAppSession();
+  if (view.phase !== "ready" || !view.me || !view.generation) return null;
+  return <FulfillmentFrame>{view.me.membership.role !== "owner" ? <p>Only an Owner can configure BurgerPrints.</p> : <ConfigurationEditor key={`${view.generation}:${view.me.workspace.id}`} generation={view.generation} />}</FulfillmentFrame>;
+}
