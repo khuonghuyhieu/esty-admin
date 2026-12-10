@@ -10,7 +10,7 @@ export function proxy(request: NextRequest) {
     "style-src-attr 'unsafe-inline'",
     "connect-src 'self'",
     "font-src 'self'",
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https://i.etsystatic.com",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

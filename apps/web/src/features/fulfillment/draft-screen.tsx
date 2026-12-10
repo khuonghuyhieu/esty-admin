@@ -1,11 +1,22 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import Image from "next/image";
 import { useAppSession } from "../app-session/session-provider";
 import { FulfillmentFailure, saveFile } from "./client";
 import { editKey, fields, pendingEdits, validateCell, type Batch, type Configuration, type Draft, type Item, type ItemPage, type Selection } from "./model";
 import { FulfillmentFrame, Modal, Notice, useFulfillment, useUnsavedWarning } from "./shared";
 import styles from "./fulfillment.module.css";
+
+function PickerThumbnail({ thumbnail, title }: { thumbnail: Item["thumbnail"]; title: string }) {
+  const [failed, setFailed] = useState(false);
+  return <span className={styles.thumbnail}>
+    {thumbnail && !failed
+      ? <Image src={thumbnail.url} alt={`Purchased item: ${title}`} width={80} height={80}
+        unoptimized loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+      : <span>Image unavailable</span>}
+  </span>;
+}
 
 function DraftEditor({ generation }: { generation: string }) {
   const { run, busy, message, setMessage, denied } = useFulfillment(generation);
@@ -86,7 +97,11 @@ function DraftEditor({ generation }: { generation: string }) {
         <p className={styles.hint}>Payment, shipment, cancellation, SKU format and previous exports do not restrict selection. Export validation happens after review.</p>
         {page && <div className={styles.items}>{page.items.length ? page.items.map(item => <label key={item.transactionId} className={styles.item}>
           <input type="checkbox" name={`item-${item.transactionId}`} aria-label={`Select ${item.title} (${item.transactionId})`} disabled={busy} checked={!!selected[item.transactionId]} onChange={event => setSelected(values => { const next = { ...values }; if (event.target.checked) next[item.transactionId] = item; else delete next[item.transactionId]; return next; })} />
-          <span><strong>{item.title}</strong><span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span><span className={styles.itemMeta}>{item.variants.map(pair => `${pair.option}: ${pair.value}`).join(" / ")} · SKU {item.sku || "missing"}</span>{item.variantsUnavailable && <span className={styles.warning}>Variation details unavailable here. Review this item before export.</span>}<span className={styles.itemMeta}>{item.status}</span>{item.priorExport && <span className={styles.warning}>Previously exported — duplicate membership checked at export</span>}</span>
+          <PickerThumbnail key={item.thumbnail?.url ?? "unavailable"} thumbnail={item.thumbnail} title={item.title} />
+          <span className={styles.itemContent}><strong>{item.title}</strong><span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span><span className={styles.itemMeta}>{item.variants.map(pair => `${pair.option}: ${pair.value}`).join(" / ")} · SKU {item.sku || "missing"}</span>{item.variantsUnavailable && <span className={styles.warning}>Variation details unavailable here. Review this item before export.</span>}<span className={styles.itemMeta}>{item.status}</span>
+            <span className={styles.itemMeta}>{item.deliveryLocality ? `Delivery: ${item.deliveryLocality}` : "Delivery locality unavailable"}</span>
+            <span className={styles.itemMeta}>{item.shippingMethod ? `Shipping: ${item.shippingMethod}` : "Shipping method unavailable"}{item.shippingUpgrade ? ` · Upgrade: ${item.shippingUpgrade}` : ""}</span>
+            {item.priorExport && <span className={styles.warning}>Previously exported — duplicate membership checked at export</span>}</span>
         </label>) : <p>No items on this page.</p>}</div>}
         {page?.nextCursor && <button disabled={busy} onClick={() => void loadItems(page.nextCursor!, page.maxCreated)}>Next page of items</button>}
       </section>

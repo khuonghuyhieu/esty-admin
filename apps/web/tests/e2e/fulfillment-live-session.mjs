@@ -78,16 +78,27 @@ try {
   await f.admin.query("INSERT INTO app_private.etsy_connections(id,workspace_id,app_ref,intended_shop_id,etsy_user_id,shop_id,state,revision,next_version,active_version) VALUES($1,$2,$3,8,7,8,'active',1,2,1)", [connection, f.workspace, config.clientId]);
   await f.admin.query("INSERT INTO app_private.etsy_credentials(workspace_id,connection_id,version,state,envelope,expires_at,refresh_expires_at) VALUES($1,$2,1,'active',$3,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '1 day')", [f.workspace, connection, envelope]);
   let receipts = Array.from({ length: 10 }, (_, i) => bpReceipt(i));
-  let mode = "normal", reads = 0;
+  let mode = "normal", reads = 0, receiptPages = 0, receiptDetails = 0, imageBatches = 0, imageMode = "normal";
+  let batchListingIds = [];
   f.state.handler = async (request, response) => {
     const url = new URL(request.url, "https://api.etsy.com");
     if (url.pathname === "/v3/application/shops/8/receipts") {
-      reads++; const offset = Number(url.searchParams.get("offset")), limit = Number(url.searchParams.get("limit"));
+      reads++; receiptPages++; const offset = Number(url.searchParams.get("offset")), limit = Number(url.searchParams.get("limit"));
       response.end(JSON.stringify({ count: receipts.length, results: receipts.slice(offset, offset + limit) })); return true;
+    }
+    if (url.pathname === "/v3/application/listings/batch") {
+      reads++; imageBatches++; batchListingIds = url.searchParams.get("listing_ids").split(",");
+      assert.deepEqual(batchListingIds, ["9007199254742001"]); assert.equal(url.searchParams.get("includes"), "Images");
+      if (imageMode === "failed") { response.statusCode = 503; response.end("{}"); return true; }
+      const ids = imageMode === "partial" ? ["9007199254742002"] : ["9007199254742002", "9007199254742003"];
+      response.end(JSON.stringify({ results: [{ listing_id: "9007199254742001", images: ids.map((listing_image_id, index) => ({
+        listing_id: "9007199254742001", listing_image_id,
+        url_170x135: `https://i.etsystatic.com/fixture-picker/purchased-${index ? "b" : "a"}.png`,
+      })) }] })); return true;
     }
     const match = /^\/v3\/application\/shops\/8\/receipts\/(\d+)$/.exec(url.pathname);
     if (match) {
-      reads++;
+      reads++; receiptDetails++;
       if (mode === "unavailable") { response.statusCode = 503; response.end("{}"); return true; }
       const value = structuredClone(receipts.find(row => row.receipt_id === match[1]));
       if (!value) { response.statusCode = 404; response.end("{}"); return true; }
@@ -96,6 +107,9 @@ try {
     }
     if (url.pathname === "/v3/application/listings/9007199254742001/images/9007199254742002") {
       reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742002", url_fullxfull: "https://assets.example.invalid/purchased.png" })); return true;
+    }
+    if (url.pathname === "/v3/application/listings/9007199254742001/images/9007199254742003") {
+      reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742003", url_fullxfull: "https://assets.example.invalid/purchased-b.png" })); return true;
     }
     return false;
   };
@@ -117,12 +131,21 @@ try {
         await f.admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [f.workspace, f.owner]);
         await f.admin.query("DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1", [config.clientId]);
         receipts = Array.from({ length: 10 }, (_, i) => bpReceipt(i)); mode = "normal"; reads = 0;
+        receiptPages = 0; receiptDetails = 0; imageBatches = 0; imageMode = "normal"; batchListingIds = [];
         if (input.configured === true) {
           let revision = (await api("suppliers/bp/assignment", "PUT", { shopId: "8", enabled: true, expectedRevision: 0 })).revision;
           revision = (await api("suppliers/bp/mappings", "PUT", { expectedRevision: revision, rules: bpRules })).revision;
           await api("suppliers/bp/artwork", "PUT", { expectedRevision: revision, entries: bpArtwork });
         }
         result = { reset: true };
+      } else if (input.operation === "picker-details") {
+        receipts[0].transactions[1].listing_image_id = "9007199254742003";
+        receipts[0].transactions[0].shipping_upgrade = "express";
+        receipts[0].transactions[1].shipping_method = null;
+        receipts[1].city = null; receipts[1].state = null; receipts[1].country_iso = null;
+        result = { changed: true };
+      } else if (input.operation === "picker-images") {
+        assert.ok(["normal", "partial", "failed"].includes(input.mode)); imageMode = input.mode; result = { imageMode };
       } else if (input.operation === "picker-variants") {
         const anomalies = [
           [{ formatted_name: "Personalization", formatted_value: "" }],
@@ -147,7 +170,9 @@ try {
         const batches = await f.admin.query("SELECT count(*) AS count FROM app_private.bp_batches WHERE workspace_id=$1", [f.workspace]);
         const memberships = await f.admin.query("SELECT count(*) AS count FROM app_private.bp_export_memberships WHERE workspace_id=$1", [f.workspace]);
         const current = await f.admin.query("SELECT revision FROM app_private.etsy_connections WHERE workspace_id=$1", [f.workspace]);
-        result = { batches: Number(batches.rows[0].count), memberships: Number(memberships.rows[0].count), providerReads: reads, originalZip: receipts[0].zip, connectionRevision: current.rows[0].revision, refreshCalls: f.state.refreshCalls };
+        result = { batches: Number(batches.rows[0].count), memberships: Number(memberships.rows[0].count), providerReads: reads,
+          receiptPages, receiptDetails, imageBatches, batchListingIds,
+          originalZip: receipts[0].zip, connectionRevision: current.rows[0].revision, refreshCalls: f.state.refreshCalls };
       } else throw new Error("Unknown fixture operation");
       response.setHeader("content-type", "application/json"); response.end(JSON.stringify(result));
     })().catch(() => { response.statusCode = 500; response.end('{"code":"fixture_control_failed"}'); });
