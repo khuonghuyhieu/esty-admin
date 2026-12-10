@@ -15,6 +15,7 @@ import { ordersDiagnostic } from './orders-diagnostics.js';
 import { selectedReceipt } from '../fulfillment/etsy-source.js';
 import type { SourceItem } from '../fulfillment/etsy-source.js';
 import type { Selection } from '../fulfillment/configuration.js';
+import type { components } from '../generated/api.js';
 
 interface Connection {
   id: string; workspace_id: string; app_ref: string; intended_shop_id: string; etsy_user_id: string | null; shop_id: string | null;
@@ -588,6 +589,35 @@ export class EtsyService {
       const result = await this.provider.orderItems(tokens, connection.intended_shop_id, receiptId, signal);
       await this.database.transaction(signal, currentGrant);
       return { shopId: connection.intended_shop_id, receiptId, revision: connection.revision, ...result };
+    } catch (error) {
+      if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
+        await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);
+      }
+      throw error;
+    }
+  }
+
+  async shippingCheck(identity: VerifiedIdentity, body: unknown, signal: AbortSignal):
+    Promise<components['schemas']['EtsyShippingCheckResponse']> {
+    const input = record(body, ['expectedRevision', 'receiptId']);
+    const expected = this.expected(input.expectedRevision);
+    if (typeof input.receiptId !== 'string') throw new EtsyFailure('invalid_request');
+    const receiptId = etsyId(input.receiptId);
+    const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
+    try {
+      const single = await this.provider.shippingReceipt(tokens, connection.intended_shop_id, receiptId, signal);
+      let comparison: components['schemas']['EtsyShippingSource'] = { outcome: 'not_attempted',
+        reason: single.source.outcome === 'not_found' ? 'single_not_found' : 'created_timestamp_unavailable' };
+      if (single.second !== null) {
+        await this.database.transaction(signal, async client => {
+          await currentGrant(client);
+          await this.cooldown(client);
+        });
+        comparison = await this.provider.shippingWindow(tokens, connection.intended_shop_id, receiptId, single.second, signal);
+      }
+      await this.database.transaction(signal, currentGrant);
+      return { shopId: connection.intended_shop_id, receiptId, revision: connection.revision,
+        getShopReceipt: single.source, getShopReceipts: comparison };
     } catch (error) {
       if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
         await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);

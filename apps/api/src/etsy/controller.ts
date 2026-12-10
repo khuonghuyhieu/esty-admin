@@ -84,6 +84,14 @@ export class EtsyController {
     return this.service.orderItems(identity, body, signal);
   }
 
+  @Post('shipping-check')
+  @HttpCode(200)
+  shippingCheck(@Req() request: AppRequest, @Body() body: unknown) {
+    const { identity, signal } = requestContext(request);
+    if (request.url !== '/v1/app/integrations/etsy/shipping-check') throw new AppError('invalid_request');
+    return this.service.shippingCheck(identity, body, signal);
+  }
+
   @Post('orders-with-items')
   @HttpCode(200)
   ordersWithItems(@Req() request: AppRequest, @Body() body: unknown) {

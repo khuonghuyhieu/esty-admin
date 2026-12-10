@@ -8,8 +8,8 @@ import { isSampleLimit, isShopId, type EtsySample } from "./model";
 import type { OrdersPage } from "./orders";
 import styles from "./etsy-connection.module.css";
 
-type Resource = "shop" | "order_items" | EtsySample["resource"];
-type Result = { state: "passed" | "empty" | "failed"; json: string; receiptId?: string; receipts?: string[] };
+type Resource = "shop" | "order_items" | "shipping_check" | EtsySample["resource"];
+type Result = { state: "passed" | "empty" | "failed" | "checked"; json: string; receiptId?: string; receipts?: string[] };
 
 const endpointGroups = [
   { scope: "shops_r", endpoints: [
@@ -21,11 +21,12 @@ const endpointGroups = [
   { scope: "transactions_r", endpoints: [
     { resource: "orders", label: "Orders" },
     { resource: "order_items", label: "Order items" },
+    { resource: "shipping_check", label: "Shipping check" },
     { resource: "transactions", label: "Transactions" },
   ] },
 ] as const satisfies ReadonlyArray<{ scope: string; endpoints: ReadonlyArray<{ resource: Resource; label: string }> }>;
 
-const resultLabels = { passed: "Passed", empty: "Passed · empty", failed: "Failed" };
+const resultLabels = { passed: "Passed", empty: "Passed · empty", failed: "Failed", checked: "Checked · see source outcomes" };
 
 export function EtsyEndpointTestScreen() {
   const { view, revalidate } = useAppSession();
@@ -40,6 +41,7 @@ export function EtsyEndpointTestScreen() {
 function EndpointForm({ generation, checkSession }: { generation: string; checkSession: () => Promise<void> }) {
   const [resource, setResource] = useState<Resource>("listings");
   const [limit, setLimit] = useState("1");
+  const receiptBound = resource === "order_items" || resource === "shipping_check";
   const [receiptId, setReceiptId] = useState("");
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Partial<Record<Resource, Result>>>({});
@@ -50,18 +52,18 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
   const [inspectedPage, setInspectedPage] = useState<OrdersPage | null>(null);
   const pages = useRef<OrdersPage[]>([]);
   const receipts = results.orders?.receipts ?? [];
-  const currentResult = (selected: Resource) => selected === "order_items" && results[selected]?.receiptId !== receiptId ? undefined : results[selected];
+  const currentResult = (selected: Resource) => (selected === "order_items" || selected === "shipping_check") && results[selected]?.receiptId !== receiptId ? undefined : results[selected];
   const response = currentResult(resource);
 
   function saveResult(state: Result["state"], value: unknown, receipts?: string[], resultReceiptId = receiptId) {
     const json = JSON.stringify(value, null, 2);
-    setResults(previous => ({ ...previous, [resource]: { state, json, receipts, ...(resource === "order_items" ? { receiptId: resultReceiptId } : {}) } }));
+    setResults(previous => ({ ...previous, [resource]: { state, json, receipts, ...(receiptBound ? { receiptId: resultReceiptId } : {}) } }));
   }
   const boundConnection = useRef<string | null>(null);
   const pending = useRef<AbortController | null>(null);
   const observation = useRef<AbortController | null>(null);
   const requestEpoch = useRef(0);
-  const hasCachedOrderData = scan !== null || receipts.length > 0 || results.order_items?.state === "passed" || results.order_items?.state === "empty";
+  const hasCachedOrderData = scan !== null || receipts.length > 0 || results.order_items?.state === "passed" || results.order_items?.state === "empty" || results.shipping_check?.state === "checked";
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
     if (!hasCachedOrderData) return;
@@ -207,7 +209,7 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const amount = Number(limit);
-    if (pending.current || (resource === "order_items" ? !isShopId(receiptId) : resource !== "shop" && !isSampleLimit(amount))) return;
+    if (pending.current || (receiptBound ? !isShopId(receiptId) : resource !== "shop" && !isSampleLimit(amount))) return;
     requestEpoch.current++;
     observation.current?.abort();
     observation.current = null;
@@ -234,7 +236,7 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
         pages.current = []; setScan(null); setSelectedPage(0);
         setInspectedPage(null);
         boundConnection.current = binding;
-        if (resource === "order_items") {
+        if (receiptBound) {
           saveResult("failed", { code: "connection_changed", message: "The connected shop changed. Reload Orders or enter a receipt ID again." }, undefined, "");
           return;
         }
@@ -245,11 +247,14 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
         ? await requestEtsy("sync", input, generation, signal)
         : resource === "order_items"
           ? await requestEtsy("orderItems", { ...input, receiptId }, generation, signal)
-          : await requestEtsy("sample", { ...input, resource, limit: amount }, generation, signal);
+          : resource === "shipping_check"
+            ? await requestEtsy("shippingCheck", { ...input, receiptId }, generation, signal)
+            : await requestEtsy("sample", { ...input, resource, limit: amount }, generation, signal);
       if (!signal.aborted) {
+        if (resource === "shipping_check" && result.shopId !== connection.shopId) throw new SessionFailure(409, "connection_changed");
         const loaded = "resource" in result && result.resource === "orders" ? result.results.map(row => row.receipt_id) : undefined;
         if (loaded) setReceiptId(loaded[0] ?? "");
-        saveResult("results" in result && result.results.length === 0 ? "empty" : "passed", result, loaded);
+        saveResult(resource === "shipping_check" ? "checked" : "results" in result && result.results.length === 0 ? "empty" : "passed", result, loaded);
       }
     } catch (error) {
       if (signal.aborted) return;
@@ -290,8 +295,8 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
             })}
           </fieldset>)}
         </div>
-        {resource === "order_items" && <>
-          {receipts.length > 0 && <label className={styles.field}>Loaded order
+        {receiptBound && <>
+          {resource === "order_items" && receipts.length > 0 && <label className={styles.field}>Loaded order
             <select name="loadedReceipt" value={receipts.includes(receiptId) ? receiptId : ""} disabled={busy} onChange={event => setReceiptId(event.target.value)}>
               <option value="">Enter a receipt ID</option>
               {receipts.map(id => <option key={id} value={id}>{id}</option>)}
@@ -300,12 +305,14 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
           <label className={styles.field}>Receipt ID
             <input name="receiptId" type="text" inputMode="numeric" autoComplete="off" spellCheck={false} required pattern="[1-9][0-9]{0,18}" value={receiptId} disabled={busy} onChange={event => setReceiptId(event.target.value)} aria-describedby="etsy-receipt-help" />
           </label>
-          <p id="etsy-receipt-help" className={styles.help}>Choose a loaded order or paste its receipt ID. Returns every item, or an error if the complete response cannot be confirmed.</p>
+          <p id="etsy-receipt-help" className={styles.help}>{resource === "shipping_check"
+            ? "Paste a receipt ID. Compares getShopReceipt with one five-receipt getShopReceipts page in the same creation second. No scan or automatic retry."
+            : "Choose a loaded order or paste its receipt ID. Returns every item, or an error if the complete response cannot be confirmed."}</p>
         </>}
-        {resource !== "shop" && resource !== "order_items" && <label className={styles.field}>Limit
+        {resource !== "shop" && !receiptBound && <label className={styles.field}>Limit
           <input type="number" min="1" max="5" required value={limit} disabled={busy} onChange={event => setLimit(event.target.value)} />
         </label>}
-        <button className={styles.primary} disabled={busy || (resource === "order_items" && !isShopId(receiptId))} type="submit">Send</button>
+        <button className={styles.primary} disabled={busy || (receiptBound && !isShopId(receiptId))} type="submit">{resource === "shipping_check" ? "Shipping check" : "Send"}</button>
       </form>
       <p className={styles.help}>Uses the shop connected to this workspace.</p>
     </div>
@@ -334,6 +341,7 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
     </section>
     <section className={styles.card} aria-labelledby="etsy-response" aria-busy={busy}>
       <h2 id="etsy-response">JSON response</h2>
+      {resource === "shipping_check" && <p className={styles.help}>Presence only: populated, null, blank, missing or invalid; never shipping values. Each source is separate. Not found means the receipt was not returned, not that its fields are missing. For the list, this applies only to the creation-second window. Window incomplete means the five-receipt bound prevented a conclusive comparison; no further pages are fetched. Not attempted includes the reason. These sequential reads are not a consistent snapshot or proof of address-access eligibility.</p>}
       <p className={styles.help} role="status">{busy ? "Sending…" : connectionNotice ?? (response ? resultLabels[response.state] : "Send a request to see its response.")}</p>
       {!busy && response && <pre className={styles.endpointResponse}>{response.json}</pre>}
     </section>

@@ -1,5 +1,9 @@
 # Current handoff
 
+## Etsy shipping presence diagnostic
+
+The Owner-only endpoint test page adds a receipt-ID shipping check. It compares the exact receipt with one bounded receipt-list request and displays field presence. See the [implementation and verification scope](specs/010-etsy-connectivity/plan.md#shipping-presence-diagnostic--bounded-owner-action). Local suites, builds and browser verification were omitted at the Owner's request. Live verification follows API and web deployment.
+
 ## PR33 accepted-main integration — local no-commit freeze
 
 **READY_FOR_REVIEW / STOP WRITES**, coordinator `t1qn`, `esty-admin-fulfillment-be` / `feat/bp-fulfillment-be`. HEAD/ORIG_HEAD remain published `c5137bde811f305ae30f1bd4c8886f3e09aecb01`; MERGE_HEAD is exact fetched main `d3498bb7a4f6beb5115ed3994f32551c10fbec92`. Six conflicts resolved, changes staged, no commit. Draft34 ancestry is unchanged.

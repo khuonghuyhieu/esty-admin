@@ -5,6 +5,8 @@ import { projectOrderItems } from './order-items.js';
 import { ordersPage, projectOrders } from './orders.js';
 import { ordersDiagnostic } from './orders-diagnostics.js';
 import type { OrdersDiagnostic } from './orders-diagnostics.js';
+import { projectShippingReceipt, projectShippingWindow, shippingCreatedSecond } from './shipping-check.js';
+import type { components } from '../generated/api.js';
 
 export const ETSY_READ_SCOPE = 'shops_r listings_r transactions_r';
 const samplePaths = {
@@ -235,6 +237,33 @@ export class EtsyProvider {
     const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts/${boundReceipt}/transactions`,
       { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
     return projectOrderItems(result, boundReceipt);
+  }
+
+  async shippingReceipt(tokens: EtsyTokens, shopId: string, receiptId: string, signal: AbortSignal):
+    Promise<{ source: components['schemas']['EtsyShippingSource']; second: string | null }> {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    const boundReceipt = etsyId(receiptId);
+    let status: number | undefined;
+    try {
+      const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts/${boundReceipt}`,
+        { method: 'GET', cache: 'no-store', headers: { Authorization: `Bearer ${tokens.accessToken}` } },
+        1500, signal, false, value => { status = value; });
+      if (status !== 200) throw new EtsyFailure('upstream_unavailable');
+      return { source: { outcome: 'found', receipt: projectShippingReceipt(result, boundReceipt) }, second: shippingCreatedSecond(result) };
+    } catch (error) {
+      if (!signal.aborted && status === 404) return { source: { outcome: 'not_found' }, second: null };
+      throw error;
+    }
+  }
+
+  async shippingWindow(tokens: EtsyTokens, shopId: string, receiptId: string, second: string, signal: AbortSignal) {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    if (shippingCreatedSecond({ create_timestamp: second }) !== second) throw new EtsyFailure('invalid_request');
+    const query = new URLSearchParams({ min_created: second, max_created: second, limit: '5', offset: '0',
+      sort_on: 'receipt_id', sort_order: 'asc' });
+    const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts?${query}`,
+      { method: 'GET', cache: 'no-store', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal);
+    return projectShippingWindow(result, etsyId(receiptId), second);
   }
 
   async ordersWithItems(tokens: EtsyTokens, shopId: string, input: Record<string, unknown>, signal: AbortSignal, pickerDetails = false, newest = false) {

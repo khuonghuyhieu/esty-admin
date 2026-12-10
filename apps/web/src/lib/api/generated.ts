@@ -424,6 +424,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/integrations/etsy/shipping-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only shipping presence diagnostic for one exact receipt in the saved bound shop. One getShopReceipt then at most one five-receipt getShopReceipts lookup in its creation second. No scan, raw values, address/contact disclosure, logging or result persistence. Existing grant, cooldown and final authority apply. */
+        post: operations["checkEtsyReceiptShipping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/integrations/etsy/orders-with-items": {
         parameters: {
             query?: never;
@@ -1118,6 +1135,52 @@ export interface components {
             revision: number;
             count: components["schemas"]["EtsyNonnegativeInt64"];
             results: components["schemas"]["EtsyOrderItem"][];
+        };
+        /**
+         * @description Presence and basic documented type validity only, never an address, contact, cost or date value.
+         * @enum {string}
+         */
+        EtsyShippingPresence: "populated" | "null" | "blank" | "missing" | "invalid";
+        EtsyShippingFields: {
+            name: components["schemas"]["EtsyShippingPresence"];
+            first_line: components["schemas"]["EtsyShippingPresence"];
+            second_line: components["schemas"]["EtsyShippingPresence"];
+            city: components["schemas"]["EtsyShippingPresence"];
+            state: components["schemas"]["EtsyShippingPresence"];
+            zip: components["schemas"]["EtsyShippingPresence"];
+            country_iso: components["schemas"]["EtsyShippingPresence"];
+            formatted_address: components["schemas"]["EtsyShippingPresence"];
+            total_shipping_cost: components["schemas"]["EtsyShippingPresence"];
+        };
+        EtsyShippingItem: {
+            transaction_id: components["schemas"]["EtsyPositiveInt64"];
+            receipt_id: components["schemas"]["EtsyPositiveInt64"];
+            shipping_method: components["schemas"]["EtsyShippingPresence"];
+            shipping_upgrade: components["schemas"]["EtsyShippingPresence"];
+            shipping_cost: components["schemas"]["EtsyShippingPresence"];
+            expected_ship_date: components["schemas"]["EtsyShippingPresence"];
+        };
+        EtsyShippingReceipt: {
+            receipt_id: components["schemas"]["EtsyPositiveInt64"];
+            fields: components["schemas"]["EtsyShippingFields"];
+            /** @enum {string} */
+            transactions: "populated" | "empty" | "null" | "missing" | "invalid";
+            items: components["schemas"]["EtsyShippingItem"][];
+        };
+        /** @description Only found includes receipt. Only not_attempted includes reason. not_found on the list means absent from the complete bounded creation-second window, not globally absent. window_incomplete means absent from a truncated five-receipt window; no next page is requested. */
+        EtsyShippingSource: {
+            /** @enum {string} */
+            outcome: "found" | "not_found" | "window_incomplete" | "not_attempted";
+            /** @enum {string} */
+            reason?: "single_not_found" | "created_timestamp_unavailable";
+            receipt?: components["schemas"]["EtsyShippingReceipt"];
+        };
+        EtsyShippingCheckResponse: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            revision: number;
+            getShopReceipt: components["schemas"]["EtsyShippingSource"];
+            getShopReceipts: components["schemas"]["EtsyShippingSource"];
         };
         EtsyOrdersRequest: {
             expectedRevision: number;
@@ -2274,6 +2337,39 @@ export interface operations {
                 };
             };
             /** @description Safe error, including oversized, incomplete or malformed upstream response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+        };
+    };
+    checkEtsyReceiptShipping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EtsyOrderItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description Per-source presence only; not_found/window_incomplete/not_attempted are not missing field values */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtsyShippingCheckResponse"];
+                };
+            };
+            /** @description Safe application error; no automatic retry */
             default: {
                 headers: {
                     [name: string]: unknown;

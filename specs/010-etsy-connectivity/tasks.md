@@ -182,3 +182,10 @@ The original coordinator-run Luna review reported one confirmed P2: cached recei
 - [x] T063 Verify the clean authorized base and record the reported correlated status failure plus the bounded optional-field plan before code.
 - [x] T064 Preserved all seven recognized status values; unsupported/malformed status is omitted without receipt/item loss. Existing provider and native diagnostic regressions preserve all other guards.
 - [x] T065 Node24.22.1 build0 and focused36/36 passed, including29 native HTTP failure subcases and24 successful status/item combinations; separate emitted smoke passed. [Exact evidence and boundaries](plan.md#optional-receipt-status-compatibility--bounded-fix) retained; SOURCE FROZEN / return ownership to `t1ph`. Coordinator alone runs Luna; no publication, live traffic, deployment or worker.
+
+## Shipping presence diagnostic
+
+- [x] T066 Read required context, official receipt contract and relevant skills; verify the exact assigned clean base and record the bounded design before code.
+- [x] T067 Implement fixed canonical/Nest/BFF shipping check with exact receipt matching, bounded creation-second comparison and existing authority/cooldown/privacy protections. Source complete; runtime verification not claimed.
+- [x] T068 Add explicit Owner Shipping check and per-source presence output to the existing page; retain memory-only invalidation, receipt selection and unchanged picker/CSV. Browser/visual verification not run.
+- [x] T069 Both canonical generators completed using installed read-only tooling; `git diff --check` exited0. Record the initial missing-generator failure and the one smoke-loader failure before application execution; no retry after the owner's freeze instruction. Suites/build/E2E and runtime/hosted acceptance remain unverified. Inventory and limitations are in the plan; ownership returns to the coordinator, READY_FOR_REVIEW / STOP WRITES.
