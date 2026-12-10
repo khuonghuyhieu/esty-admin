@@ -77,14 +77,23 @@ try {
   const envelope = new EtsyCredentials(config).seal(JSON.stringify(tokens), `${f.workspace}/${connection}/1/credential`);
   await f.admin.query("INSERT INTO app_private.etsy_connections(id,workspace_id,app_ref,intended_shop_id,etsy_user_id,shop_id,state,revision,next_version,active_version) VALUES($1,$2,$3,8,7,8,'active',1,2,1)", [connection, f.workspace, config.clientId]);
   await f.admin.query("INSERT INTO app_private.etsy_credentials(workspace_id,connection_id,version,state,envelope,expires_at,refresh_expires_at) VALUES($1,$2,1,'active',$3,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '1 day')", [f.workspace, connection, envelope]);
-  let receipts = Array.from({ length: 10 }, (_, i) => bpReceipt(i));
+  const initialReceipts = () => Array.from({ length: 10 }, (_, i) => ({ ...bpReceipt(i), create_timestamp: 1700000100 - i }));
+  let receipts = initialReceipts();
   let mode = "normal", reads = 0, receiptPages = 0, receiptDetails = 0, imageBatches = 0, imageMode = "normal";
-  let batchListingIds = [];
+  let batchListingIds = [], receiptQueries = [];
   f.state.handler = async (request, response) => {
     const url = new URL(request.url, "https://api.etsy.com");
     if (url.pathname === "/v3/application/shops/8/receipts") {
-      reads++; receiptPages++; const offset = Number(url.searchParams.get("offset")), limit = Number(url.searchParams.get("limit"));
-      response.end(JSON.stringify({ count: receipts.length, results: receipts.slice(offset, offset + limit) })); return true;
+      reads++; receiptPages++; receiptQueries.push(Object.fromEntries(url.searchParams));
+      const offset = Number(url.searchParams.get("offset")), limit = Number(url.searchParams.get("limit"));
+      const newest = url.searchParams.get("sort_on") === "created";
+      assert.equal(url.searchParams.get("sort_on"), newest ? "created" : "receipt_id");
+      assert.equal(url.searchParams.get("sort_order"), newest ? "desc" : "asc");
+      assert.deepEqual([...url.searchParams.keys()].sort(), ["limit", "max_created", "offset", "sort_on", "sort_order"]);
+      const eligible = receipts.filter(row => row.create_timestamp <= Number(url.searchParams.get("max_created")));
+      eligible.sort(newest ? (a, b) => b.create_timestamp - a.create_timestamp
+        : (a, b) => BigInt(a.receipt_id) < BigInt(b.receipt_id) ? -1 : 1);
+      response.end(JSON.stringify({ count: eligible.length, results: eligible.slice(offset, offset + limit) })); return true;
     }
     if (url.pathname === "/v3/application/listings/batch") {
       reads++; imageBatches++; batchListingIds = url.searchParams.get("listing_ids").split(",");
@@ -130,14 +139,23 @@ try {
         for (const table of ["bp_export_memberships", "bp_batches", "bp_drafts", "bp_catalog_imports", "bp_catalog", "bp_artwork", "bp_rules", "bp_assignments"]) await f.admin.query(`DELETE FROM app_private.${table} WHERE workspace_id=$1`, [f.workspace]);
         await f.admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [f.workspace, f.owner]);
         await f.admin.query("DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1", [config.clientId]);
-        receipts = Array.from({ length: 10 }, (_, i) => bpReceipt(i)); mode = "normal"; reads = 0;
-        receiptPages = 0; receiptDetails = 0; imageBatches = 0; imageMode = "normal"; batchListingIds = [];
+        receipts = initialReceipts(); mode = "normal"; reads = 0;
+        receiptPages = 0; receiptDetails = 0; imageBatches = 0; imageMode = "normal"; batchListingIds = []; receiptQueries = [];
         if (input.configured === true) {
           let revision = (await api("suppliers/bp/assignment", "PUT", { shopId: "8", enabled: true, expectedRevision: 0 })).revision;
           revision = (await api("suppliers/bp/mappings", "PUT", { expectedRevision: revision, rules: bpRules })).revision;
           await api("suppliers/bp/artwork", "PUT", { expectedRevision: revision, entries: bpArtwork });
         }
         result = { reset: true };
+      } else if (input.operation === "newest-receipts") {
+        receipts[8].create_timestamp = receipts[9].create_timestamp = Math.floor(Date.now() / 1000) - 1;
+        result = { todayCreatedAt: String(receipts[8].create_timestamp) };
+      } else if (input.operation === "insert-new-sale") {
+        assert.match(input.after, /^[1-9][0-9]{9}$/); assert.equal(receipts.length, 10);
+        const created = Math.floor(Date.now() / 1000);
+        assert.ok(created > Number(input.after));
+        receipts.push({ ...bpReceipt(10), create_timestamp: created });
+        result = { receiptId: receipts[10].receipt_id, createdAt: String(created) };
       } else if (input.operation === "picker-details") {
         receipts[0].transactions[1].listing_image_id = "9007199254742003";
         receipts[0].transactions[0].shipping_upgrade = "express";
@@ -171,7 +189,7 @@ try {
         const memberships = await f.admin.query("SELECT count(*) AS count FROM app_private.bp_export_memberships WHERE workspace_id=$1", [f.workspace]);
         const current = await f.admin.query("SELECT revision FROM app_private.etsy_connections WHERE workspace_id=$1", [f.workspace]);
         result = { batches: Number(batches.rows[0].count), memberships: Number(memberships.rows[0].count), providerReads: reads,
-          receiptPages, receiptDetails, imageBatches, batchListingIds,
+          receiptPages, receiptDetails, imageBatches, batchListingIds, receiptQueries,
           originalZip: receipts[0].zip, connectionRevision: current.rows[0].revision, refreshCalls: f.state.refreshCalls };
       } else throw new Error("Unknown fixture operation");
       response.setHeader("content-type", "application/json"); response.end(JSON.stringify(result));

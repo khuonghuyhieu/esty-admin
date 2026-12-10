@@ -111,6 +111,48 @@ function pickerPage(variants: unknown = [{ name: "Size", value: "M" }]): PickerP
         variants: index ? [{ name: "Color", value: "Blue" }] : variants as components["schemas"]["FulfillmentVariant"][] }],
     })) };
 }
+
+test("newest picker accepts either ID order for creation ties only through an authenticated explicit opt-in", async () => {
+  for (const reversed of [false, true]) {
+    const page = pickerPage();
+    page.orders.forEach(order => { order.createdAt = page.maxCreated; });
+    if (reversed) page.orders.reverse();
+    const response = await handleFulfillmentRequest(request(`${pickerPath}&sort=newest`), environment, async () => Response.json(page));
+    assert.equal(response.status, 200); assert.deepEqual(await response.json(), { ...page, unavailableVariantItems: [] });
+    const legacy = await handleFulfillmentRequest(request(pickerPath), environment, async () => Response.json(page));
+    assert.equal(legacy.status, reversed ? 503 : 200);
+  }
+  for (const query of ["sort=oldest", "sort=", "sort=newest&sort=newest"]) {
+    assert.equal((await handleFulfillmentRequest(request(`${pickerPath}&${query}`), environment, noUpstream)).status, 400);
+  }
+  for (const [headers, status] of [[{ cookie: "" }, 401], [{ "sec-fetch-site": "cross-site" }, 403], [{ "x-session-generation": "old" }, 409]] as [Record<string, string>, number][]) {
+    assert.equal((await handleFulfillmentRequest(request(`${pickerPath}&sort=newest`, "GET", undefined, headers), environment, noUpstream)).status, status);
+  }
+});
+
+test("newest picker rejects missing, invalid or increasing timestamps and duplicate receipt identities", async () => {
+  const mutations: [string, (page: PickerPage) => void][] = [
+    ["missing creation", page => { delete page.orders[0].createdAt; }],
+    ["numeric creation", page => { Object.assign(page.orders[0], { createdAt: 1700000000 }); }],
+    ["noncanonical creation", page => { page.orders[0].createdAt = "01700000000"; }],
+    ["out of range", page => { page.orders[0].createdAt = "9223372036854775808"; }],
+    ["before supported epoch", page => { page.orders[1].createdAt = "946684799"; }],
+    ["after cutoff", page => { page.orders[0].createdAt = "1700000001"; }],
+    ["nonmonotonic", page => { page.orders[0].createdAt = "1699999999"; }],
+    ["duplicate receipt", page => {
+      page.orders[1].receiptId = page.orders[0].receiptId;
+      page.orders[1].items.forEach(item => { item.receiptId = page.orders[0].receiptId; });
+    }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const page = pickerPage();
+    page.orders.forEach(order => { order.createdAt = page.maxCreated; });
+    mutate(page);
+    const response = await handleFulfillmentRequest(request(`${pickerPath}&sort=newest`), environment, async () => Response.json(page));
+    assert.equal(response.status, 503, label);
+    assert.equal((await response.json()).code, "upstream_unavailable", label);
+  }
+});
 const displayAnomalies: [string, unknown][] = [
   ["empty value", [{ name: "Personalization", value: "" }]],
   ["empty name", [{ name: "", value: "M" }]],
