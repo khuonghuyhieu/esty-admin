@@ -4,6 +4,7 @@ import { AppDatabase } from '../app-foundation/adapters/postgres.js';
 import { AppError } from '../app-foundation/application/errors.js';
 import { permits } from '../app-foundation/application/policy.js';
 import type { Schema, Rule, Artwork, CatalogRow } from './configuration.js';
+import type { ImportedFact } from './imported-facts.js';
 
 export interface Configuration {
   assignment: Schema['FulfillmentAssignment']; rules: Rule[]; artwork: Artwork[]; catalog: CatalogRow[];
@@ -12,6 +13,7 @@ export interface StoredDraft {
   view: Schema['FulfillmentDraft'];
   facts: Record<string, string>;
   validation: { key: string; revision: number; startedAt: number; checked: string[] } | null;
+  importedFacts?: ImportedFact[];
 }
 export class FulfillmentRepository {
   constructor(readonly workspaceId: string, readonly database: AppDatabase) {}
