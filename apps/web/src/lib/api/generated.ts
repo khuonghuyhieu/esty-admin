@@ -129,7 +129,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. Without include, the legacy response is unchanged and no images are requested. include=picker_details adds locality from the same receipt page and transaction shipping details, plus best-effort exact purchased-image thumbnails. At most one deduplicated listing batch (100 unique listings); above that bound, all thumbnails are unavailable without dropping items. Image failure does not discard the page; rate limits still establish shared cooldown. Deploy backend capability before frontend opt-in. */
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. Without sort/include, the legacy response is unchanged. sort=newest requests Etsy created-desc before pagination and adds exact creation-second createdAt on every order; distinct receipts may share a timestamp in either ID order. Without sort, retain ascending receipt IDs and omit createdAt. No status or today-only filter. Keep maxCreated across next pages; omit it on a fresh first-page load for a new cutoff. The cutoff excludes later creation seconds, not an atomic snapshot: Etsy documents no secondary tie order, and same-second changes or deletions may still shift offsets. include=picker_details independently adds locality from the same receipt page and transaction shipping details, plus best-effort exact purchased-image thumbnails. Without include, no images are requested. At most one deduplicated listing batch (100 unique listings); above that bound, all thumbnails are unavailable without dropping items. Image failure does not discard the page; rate limits still establish shared cooldown. Deploy backend capability before frontend opt-in. */
         get: operations["getFulfillmentOrders"];
         put?: never;
         post?: never;
@@ -883,6 +883,8 @@ export interface components {
             isShipped: boolean | null;
             items: components["schemas"]["FulfillmentPickerItem"][];
             deliveryLocality?: components["schemas"]["FulfillmentDeliveryLocality"];
+            /** @description Exact Unix creation second; present only for sort=newest, nonincreasing within the page and no later than maxCreated. Same-second distinct receipt IDs may appear in either order. */
+            createdAt?: components["schemas"]["EtsyPositiveInt64"];
         };
         FulfillmentOrders: {
             shopId: components["schemas"]["EtsyPositiveInt64"];
@@ -1734,6 +1736,7 @@ export interface operations {
                 offset?: components["schemas"]["EtsyNonnegativeInt64"];
                 maxCreated?: components["schemas"]["EtsyPositiveInt64"];
                 include?: "picker_details";
+                sort?: "newest";
             };
             header?: never;
             path?: never;

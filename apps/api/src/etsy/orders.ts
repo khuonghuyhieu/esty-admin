@@ -22,7 +22,7 @@ export function ordersPage(input: Record<string, unknown>): Page {
   return { limit: input.limit, offset: input.offset, maxCreated };
 }
 
-export function projectOrders(value: Record<string, unknown>, page: Page, pickerDetails = false) {
+export function projectOrders(value: Record<string, unknown>, page: Page, pickerDetails = false, newest = false) {
   const diagnostic = ordersDiagnostic.getStore();
   const fail = (): never => { throw new EtsyFailure('upstream_unavailable'); };
   const decimal = (value: unknown, field: 'count' | 'receipt_id' | 'create_timestamp' | 'created_timestamp', minimum = 0n): string => {
@@ -38,8 +38,8 @@ export function projectOrders(value: Record<string, unknown>, page: Page, picker
   if (!Array.isArray(value.results)) return fail();
   diagnostic?.enter('pagination', 'count_mismatch', 'results');
   if (BigInt(value.results.length) !== expected) return fail();
-  let previous = 0n;
-  const transactions = new Set<string>();
+  let previous = newest ? BigInt(page.maxCreated) : 0n;
+  const receipts = newest ? new Set<string>() : undefined, transactions = new Set<string>();
   const results = value.results.map((row: unknown): PickerOrder => {
     diagnostic?.enter('receipt', 'object_required', 'results');
     if (!row || typeof row !== 'object' || Array.isArray(row)) return fail();
@@ -51,13 +51,16 @@ export function projectOrders(value: Record<string, unknown>, page: Page, picker
       diagnostic?.enter('receipt', 'timestamp_conflict', 'created_timestamp');
       if (alias !== create_timestamp) return fail();
     }
-    diagnostic?.enter('receipt', 'not_ascending', 'receipt_id');
-    if (BigInt(receipt_id) <= previous) return fail();
+    diagnostic?.enter('receipt', 'invalid_value', 'receipt_id');
+    if (receipts?.has(receipt_id)) return fail();
+    diagnostic?.enter('receipt', newest ? 'invalid_value' : 'not_ascending', newest ? 'create_timestamp' : 'receipt_id');
+    if (newest ? BigInt(create_timestamp) > previous : BigInt(receipt_id) <= previous) return fail();
     diagnostic?.enter('receipt', 'after_cutoff', 'create_timestamp');
     if (BigInt(create_timestamp) > BigInt(page.maxCreated)) return fail();
     diagnostic?.enter('receipt', 'array_required', 'transactions');
     if (!Array.isArray(fields.transactions)) return fail();
-    previous = BigInt(receipt_id);
+    previous = BigInt(newest ? create_timestamp : receipt_id);
+    receipts?.add(receipt_id);
     const items = projectOrderItems({ count: fields.transactions.length, results: fields.transactions }, receipt_id).results;
     for (const item of items) {
       diagnostic?.enter('transaction', 'duplicate_transaction', 'transaction_id');
