@@ -1,6 +1,7 @@
 import type { components } from "../../lib/api/generated";
 import type { Batch, CatalogPreview, Configuration, Draft, Edit, ItemPage, Selection, Variant } from "./model";
 import { batchView, draftView, mappingIssues, parseCatalog, previewRow } from "./adapter";
+import type { PickerResponse } from "./picker-response";
 type Schemas = components["schemas"];
 
 export class FulfillmentFailure extends Error {
@@ -11,6 +12,7 @@ export function failureMessage(error: unknown): string {
   const messages: Record<string, string> = {
     unavailable: "Fulfillment could not be completed. Try again or check your session. No supplier action was taken.",
     stale_preview: "Source information changed. Refresh the preview, review the values, then confirm again. Your saved edits are preserved.",
+    connection_changed: "The Etsy connection changed. Check the connected shop and load items again.",
     revision_conflict: "This record changed. Reload the latest saved version before applying your changes.",
     already_exported: "An item already belongs to another export. Remove it from this draft; a separate re-export workflow is required.",
     invalid_request: "Check the highlighted values before trying again.",
@@ -107,7 +109,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
       return configuration();
     },
     items: async (shopId: string, expectedConnectionRevision: number, cursor?: string, maxCreated?: string): Promise<ItemPage> => {
-      const result = await request<Schemas["FulfillmentOrders"]>(`etsy/orders?${new URLSearchParams({
+      const result = await request<PickerResponse>(`etsy/orders?${new URLSearchParams({
         shopId, expectedConnectionRevision: String(expectedConnectionRevision), limit: "5", ...(cursor ? { offset: cursor } : {}), ...(maxCreated ? { maxCreated } : {}),
       })}`);
       if (result.shopId !== shopId || result.connectionRevision !== expectedConnectionRevision) throw new FulfillmentFailure("revision_conflict");
@@ -115,6 +117,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
         items: result.orders.flatMap(order => order.items.map(item => ({ receiptId: item.receiptId, transactionId: item.transactionId,
           title: item.title || "Untitled Etsy item", quantity: Number(item.quantity ?? 0), sku: item.sku ?? "",
           variants: item.variants.map(pair => ({ option: pair.name, value: pair.value })), priorExport: item.previousBatchId,
+          variantsUnavailable: result.unavailableVariantItems.includes(item.transactionId),
           status: `${order.status ?? "Unknown status"} · ${order.isPaid ? "Paid" : "Not paid"} · ${order.isShipped ? "Shipped" : "Not shipped"}` }))) };
     },
     createDraft: async (shopId: string, expectedConnectionRevision: number, selection: Selection[]) => draftView(await request<Schemas["FulfillmentDraft"]>("drafts", "POST", { shopId, expectedConnectionRevision, selection } satisfies Schemas["FulfillmentDraftCreate"])),

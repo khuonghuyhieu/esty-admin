@@ -28,6 +28,21 @@ function DraftEditor({ generation }: { generation: string }) {
   const orderCount = new Set(selection.map(row => row.receiptId)).size;
   const issueCount = draft?.rows.reduce((count, row) => count + fields.filter(field => row.cells[field.key].issue).length, 0) ?? 0;
   const ready = draft?.state === "ready" && draft.previewComplete && !dirty;
+  async function loadItems(cursor?: string, maxCreated?: string) {
+    if (!config) return;
+    await run(async client => {
+      try { return await client.items(shopId, config.connectionRevision, cursor, maxCreated); }
+      catch (error) {
+        if (!(error instanceof FulfillmentFailure) || error.code !== "connection_changed") throw error;
+        // Never reuse a page, selection, draft or cursor from the old connection revision.
+        // Clear the old configuration even if its refresh fails; availability must be rechecked.
+        setPage(null); setSelected({}); setDraft(null); setEdits({}); setConfig(null); setShopId("");
+        const fresh = await client.configuration();
+        setConfig(fresh); setShopId(fresh.shopId ?? "");
+        throw error; // Explicit Load items retry only, including after a continuation failure.
+      }
+    }, setPage);
+  }
   async function refreshPreview() {
     if (!draft || intent) return;
     for (const edit of pendingEdits(edits)) {
@@ -66,14 +81,14 @@ function DraftEditor({ generation }: { generation: string }) {
     {!config && <button disabled={busy} onClick={() => void run(client => client.configuration(), value => { setConfig(value); setShopId(value.shopId ?? ""); })}>Check availability</button>}
     {config && !batch && !review && <>
       <section className={styles.panel} aria-labelledby="picker-heading"><h3 id="picker-heading">Connected shop</h3>
-        <div className={styles.actions}><label className={styles.field}>Etsy shop<select name="picker-shop" disabled={busy || !!draft} value={shopId} onChange={event => { setShopId(event.target.value); setPage(null); setSelected({}); }}><option value="">Choose a shop</option>{config.shops.map(shop => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label><button disabled={busy || !shopId || !config.enabled || shopId !== config.shopId} onClick={() => void run(client => client.items(shopId, config.connectionRevision), setPage)}>Load items</button></div>
+        <div className={styles.actions}><label className={styles.field}>Etsy shop<select name="picker-shop" disabled={busy || !!draft} value={shopId} onChange={event => { setShopId(event.target.value); setPage(null); setSelected({}); }}><option value="">Choose a shop</option>{config.shops.map(shop => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label><button disabled={busy || !shopId || !config.enabled || shopId !== config.shopId} onClick={() => void loadItems()}>Load items</button></div>
         {!config.enabled && <p>Ask an Owner to enable the BurgerPrints shop assignment first.</p>}
         <p className={styles.hint}>Payment, shipment, cancellation, SKU format and previous exports do not restrict selection. Export validation happens after review.</p>
         {page && <div className={styles.items}>{page.items.length ? page.items.map(item => <label key={item.transactionId} className={styles.item}>
           <input type="checkbox" name={`item-${item.transactionId}`} aria-label={`Select ${item.title} (${item.transactionId})`} disabled={busy} checked={!!selected[item.transactionId]} onChange={event => setSelected(values => { const next = { ...values }; if (event.target.checked) next[item.transactionId] = item; else delete next[item.transactionId]; return next; })} />
-          <span><strong>{item.title}</strong><span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span><span className={styles.itemMeta}>{item.variants.map(pair => `${pair.option}: ${pair.value}`).join(" / ")} · SKU {item.sku || "missing"}</span><span className={styles.itemMeta}>{item.status}</span>{item.priorExport && <span className={styles.warning}>Previously exported — duplicate membership checked at export</span>}</span>
+          <span><strong>{item.title}</strong><span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span><span className={styles.itemMeta}>{item.variants.map(pair => `${pair.option}: ${pair.value}`).join(" / ")} · SKU {item.sku || "missing"}</span>{item.variantsUnavailable && <span className={styles.warning}>Variation details unavailable here. Review this item before export.</span>}<span className={styles.itemMeta}>{item.status}</span>{item.priorExport && <span className={styles.warning}>Previously exported — duplicate membership checked at export</span>}</span>
         </label>) : <p>No items on this page.</p>}</div>}
-        {page?.nextCursor && <button disabled={busy} onClick={() => void run(client => client.items(shopId, config.connectionRevision, page.nextCursor!, page.maxCreated), setPage)}>Next page of items</button>}
+        {page?.nextCursor && <button disabled={busy} onClick={() => void loadItems(page.nextCursor!, page.maxCreated)}>Next page of items</button>}
       </section>
       <div className={styles.summary}><div><strong>{selection.length} items selected</strong><p>{orderCount} distinct orders. Selection is kept across pages.</p></div><button className={styles.primary} disabled={busy || !selection.length} onClick={() => void run(async client => { const current = draft ? await client.patchDraft(draft, pendingEdits(edits), selection) : await client.createDraft(shopId, config.connectionRevision, selection);
       setDraft(current); setEdits({}); setReview(true);
