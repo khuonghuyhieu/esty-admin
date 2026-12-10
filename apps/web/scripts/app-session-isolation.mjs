@@ -12,6 +12,11 @@ const noncePattern = /^[a-f0-9]{32}$/;
 const sourceExtension = /\.(?:tsx?|m?js|json|css|svg|png|jpe?g|webp|ico|woff2?|ttf|txt)$/;
 
 export function sessionRunProfile(profile = process.env.APP_SESSION_E2E_PROFILE ?? "006") {
+  if (profile === "012") {
+    if (!noncePattern.test(process.env.APP_SESSION_E2E_RUN_ID ?? "")) throw new Error("Explicit012 run identity required");
+    return { profile, purpose: "012-fulfillment-ui", webOrigin: "http://127.0.0.1:3212",
+      apiOrigin: "http://127.0.0.1:4322", authUrl: "http://127.0.0.1:4322", webPort: 3212 };
+  }
   if (profile === "007") {
     if (!/^[a-f0-9]{32}$/.test(process.env.APP_SESSION_E2E_RUN_ID ?? "")) throw new Error("Explicit007 run identity required");
     const values = ["F005_WEB_PORT", "F005_API_PORT", "F005_AUTH_PORT"].map(key => Number(process.env[key]));

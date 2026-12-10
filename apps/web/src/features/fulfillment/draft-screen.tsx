@@ -1,0 +1,119 @@
+"use client";
+
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useAppSession } from "../app-session/session-provider";
+import { FulfillmentFailure, saveFile } from "./client";
+import { editKey, fields, pendingEdits, validateCell, type Batch, type Configuration, type Draft, type Item, type ItemPage, type Selection } from "./model";
+import { FulfillmentFrame, Modal, Notice, useFulfillment, useUnsavedWarning } from "./shared";
+import styles from "./fulfillment.module.css";
+
+function DraftEditor({ generation }: { generation: string }) {
+  const { run, busy, message, setMessage, denied } = useFulfillment(generation);
+  const [config, setConfig] = useState<Configuration | null>(null);
+  const [shopId, setShopId] = useState("");
+  const [page, setPage] = useState<ItemPage | null>(null);
+  const [selected, setSelected] = useState<Record<string, Item>>({});
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [edits, setEdits] = useState<Record<string, string | null>>({});
+  const [review, setReview] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [intent, setIntent] = useState<{ draft: Draft; key: string; remaining: string[] | null } | null>(null);
+  const [batch, setBatch] = useState<Batch | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const dirty = Object.keys(edits).length > 0;
+  useUnsavedWarning(dirty);
+  const load = useEffectEvent(() => { void run(client => client.configuration(), value => { setConfig(value); setShopId(value.shopId ?? ""); }); });
+  useEffect(() => { load(); }, []);
+  const selection: Selection[] = Object.values(selected).map(({ receiptId, transactionId }) => ({ receiptId, transactionId }));
+  const orderCount = new Set(selection.map(row => row.receiptId)).size;
+  const issueCount = draft?.rows.reduce((count, row) => count + fields.filter(field => row.cells[field.key].issue).length, 0) ?? 0;
+  const ready = draft?.state === "ready" && draft.previewComplete && !dirty;
+  async function refreshPreview() {
+    if (!draft || intent) return;
+    for (const edit of pendingEdits(edits)) {
+      if (edit.value !== null) {
+        const issue = validateCell(edit.field, edit.value);
+        if (issue) { setMessage(`${fields.find(field => field.key === edit.field)!.label}: ${issue}`); grid.current?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus(); return; }
+      }
+    }
+    await run(async client => { let current = draft;
+    if (dirty) {
+      current = await client.patchDraft(current, pendingEdits(edits));
+      setDraft(current); setEdits({});
+    }
+    return client.preview(current); }, setDraft, "Preview updated. Review sources and delivery details before export.");
+  }
+  async function exportConfirmed() {
+    if (!draft || (!ready && !intent)) return;
+    const confirmation = intent ?? { draft: structuredClone(draft), key: crypto.randomUUID(), remaining: null };
+    setIntent(confirmation); setConfirm(false);
+    await run(async client => { try { return await client.export(confirmation.draft, confirmation.key); }
+    catch (error) {
+      if (error instanceof FulfillmentFailure && ["stale_preview", "already_exported", "revision_conflict", "invalid_request", "invalid_export"].includes(error.code)) {
+        setIntent(null); setDraft(value => value ? { ...value, state: "editing", previewComplete: false } : value);
+      }
+      throw error;
+    } }, result => {
+      if (result.state === "validating") setIntent({ ...confirmation, remaining: result.remainingReceiptIds });
+      else { setBatch(result.batch); setIntent(null); setDraft(value => value ? { ...value, state: "exported" } : value); }
+    });
+  }
+  if (denied) return <Notice message={message} />;
+  return <>
+    <div className={styles.intro}><div><h2>{batch ? "CSV export saved" : review ? "Review your export" : "Choose Etsy items"}</h2><p>One shop per export. One CSV row per purchased item. Upload and processing happen separately in BurgerPrints.</p></div><span className={styles.badge}>BurgerPrints</span></div>
+    <ol className={styles.steps} aria-label="Export steps"><li aria-current={!review ? "step" : undefined}>Select items</li><li aria-current={review && !batch ? "step" : undefined}>Review and correct</li><li aria-current={batch ? "step" : undefined}>Save CSV</li></ol>
+    <Notice message={message} busy={busy} />
+    {!config && <button disabled={busy} onClick={() => void run(client => client.configuration(), value => { setConfig(value); setShopId(value.shopId ?? ""); })}>Check availability</button>}
+    {config && !batch && !review && <>
+      <section className={styles.panel} aria-labelledby="picker-heading"><h3 id="picker-heading">Connected shop</h3>
+        <div className={styles.actions}><label className={styles.field}>Etsy shop<select name="picker-shop" disabled={busy || !!draft} value={shopId} onChange={event => { setShopId(event.target.value); setPage(null); setSelected({}); }}><option value="">Choose a shop</option>{config.shops.map(shop => <option key={shop.id} value={shop.id}>{shop.name}</option>)}</select></label><button disabled={busy || !shopId || !config.enabled || shopId !== config.shopId} onClick={() => void run(client => client.items(shopId, config.connectionRevision), setPage)}>Load items</button></div>
+        {!config.enabled && <p>Ask an Owner to enable the BurgerPrints shop assignment first.</p>}
+        <p className={styles.hint}>Payment, shipment, cancellation, SKU format and previous exports do not restrict selection. Export validation happens after review.</p>
+        {page && <div className={styles.items}>{page.items.length ? page.items.map(item => <label key={item.transactionId} className={styles.item}>
+          <input type="checkbox" name={`item-${item.transactionId}`} aria-label={`Select ${item.title} (${item.transactionId})`} disabled={busy} checked={!!selected[item.transactionId]} onChange={event => setSelected(values => { const next = { ...values }; if (event.target.checked) next[item.transactionId] = item; else delete next[item.transactionId]; return next; })} />
+          <span><strong>{item.title}</strong><span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span><span className={styles.itemMeta}>{item.variants.map(pair => `${pair.option}: ${pair.value}`).join(" / ")} · SKU {item.sku || "missing"}</span><span className={styles.itemMeta}>{item.status}</span>{item.priorExport && <span className={styles.warning}>Previously exported — duplicate membership checked at export</span>}</span>
+        </label>) : <p>No items on this page.</p>}</div>}
+        {page?.nextCursor && <button disabled={busy} onClick={() => void run(client => client.items(shopId, config.connectionRevision, page.nextCursor!, page.maxCreated), setPage)}>Next page of items</button>}
+      </section>
+      <div className={styles.summary}><div><strong>{selection.length} items selected</strong><p>{orderCount} distinct orders. Selection is kept across pages.</p></div><button className={styles.primary} disabled={busy || !selection.length} onClick={() => void run(async client => { const current = draft ? await client.patchDraft(draft, pendingEdits(edits), selection) : await client.createDraft(shopId, config.connectionRevision, selection);
+      setDraft(current); setEdits({}); setReview(true);
+      return client.preview(current); }, setDraft)}>Review selected items</button></div>
+      {selection.length > 0 && <details className={styles.panel}><summary>Selected items from all pages</summary>{Object.values(selected).map(item => <div key={item.transactionId} className={styles.sectionHeading}><span>{item.title} ({item.transactionId})</span><button disabled={busy} onClick={() => setSelected(values => { const next = { ...values }; delete next[item.transactionId]; return next; })}>Deselect {item.transactionId}</button></div>)}</details>}
+    </>}
+    {draft && review && !batch && <>
+      <div className={styles.summary}><div><strong>{draft.selection.length} items / {new Set(draft.selection.map(row => row.receiptId)).size} orders</strong><p>{dirty ? "Unsaved corrections — save and refresh before export" : `${issueCount} fields need attention`} · Draft revision {draft.revision}</p></div><div className={styles.actions}><button disabled={busy || !!intent} onClick={() => setReview(false)}>Change selection</button><button disabled={busy || !!intent} onClick={() => void refreshPreview()}>{dirty ? "Save corrections and refresh" : draft.previewComplete ? "Refresh preview" : "Continue preview"}</button></div></div>
+      {!draft.previewComplete && <p className={styles.progress} role="status">Preparing preview: {draft.remainingReceiptIds.length} receipts remaining. Continue to load the next group; saved corrections are preserved.</p>}
+      <p className={styles.hint}>All 15 fields are editable. Order fields update every selected sibling. Clear an override with “Use automatic”; this does not change Etsy records or reusable settings. The other 48 CSV columns stay empty.</p>
+      {draft.rows.map(row => row.additionalAddress ? <p className={styles.warning} key={row.transactionId}>Order {row.receiptId} additional delivery details: <strong>{row.additionalAddress}</strong>. Include these in Shipping Address1 before export.</p> : null)}
+      <div ref={grid} className={styles.tableScroll} role="region" aria-label="Editable export preview" tabIndex={0}>
+        <table className={styles.previewTable}><caption>Confirmed export values and their sources. Scroll horizontally to review all columns.</caption><thead><tr><th scope="col">Etsy item</th>{fields.map(field => <th scope="col" key={field.key}><span className={styles.column}>{field.key}</span> {field.label}{field.shared && <span className={styles.itemMeta}>Shared order field</span>}</th>)}</tr></thead>
+          <tbody>{draft.rows.map(row => <tr key={row.transactionId}><th scope="row"><strong>{row.title || "Untitled item"}</strong><span className={styles.itemMeta}>Order {row.receiptId}</span><span className={styles.itemMeta}>Item {row.transactionId}</span><button disabled={busy || !!intent || draft.selection.length === 1} onClick={() => void run(async client => { const next = draft.selection.filter(item => item.transactionId !== row.transactionId);
+          const current = await client.patchDraft(draft, pendingEdits(edits), next);
+          setDraft(current); setEdits({}); setSelected(values => { const result = { ...values }; delete result[row.transactionId]; return result; });
+          return client.preview(current); }, setDraft)}>Remove item {row.transactionId}</button></th>{fields.map(field => {
+            const key = editKey(row, field), cell = row.cells[field.key], changed = Object.hasOwn(edits, key), pending = edits[key];
+            const value = changed && pending !== null ? pending : cell.value;
+            const issue = changed && pending !== null ? validateCell(field.key, value) : cell.issue;
+            const label = `${field.label} for item ${row.transactionId}`;
+            const issueId = `issue-${row.transactionId}-${field.key}`;
+            const control = { name: `${field.key}-${row.transactionId}`, 'aria-label': label, 'aria-invalid': !!issue, 'aria-describedby': issue ? issueId : undefined,
+              value, disabled: busy || !!intent, onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setEdits(values => ({ ...values, [key]: event.target.value })) };
+            return <td key={field.key} className={issue ? styles.invalidCell : undefined}>{field.key === "AO" ? <select {...control}><option value="">Choose service</option><option value="standard">standard</option><option value="express">express</option></select> : <input {...control} autoComplete="off" spellCheck={false} inputMode={field.key === "C" ? "numeric" : undefined} />}
+              <span className={styles.source}>{changed ? pending === null ? "Automatic after refresh" : "Manual · unsaved" : cell.source}</span>
+              {issue && <span id={issueId} className={styles.fieldIssue}>{issue}</span>}
+              {(cell.source === "Manual" || changed) && <button disabled={busy || !!intent} aria-label={`Use automatic ${field.label} for item ${row.transactionId}`} onClick={() => setEdits(values => ({ ...values, [key]: null }))}>Use automatic</button>}
+            </td>;
+          })}</tr>)}</tbody>
+        </table>
+      </div>
+      {intent ? <section className={styles.panel}><h3>Confirming this export</h3><p role="status">{intent.remaining === null ? "The result is unconfirmed. Retry the same confirmation or check history." : `Validating export: ${intent.remaining.length} receipts remaining.`}</p><p>The reviewed revision and confirmation key are preserved. No file is available until all receipts are validated and the batch is saved.</p><button disabled={busy} onClick={() => void exportConfirmed()}>Continue export confirmation</button></section> : <div className={styles.actions}><button className={styles.primary} disabled={busy || !ready} onClick={() => setConfirm(true)}>Confirm CSV export</button>{!ready && <p>Complete the preview, save corrections and resolve all field issues first.</p>}</div>}
+    </>}
+    {batch && <section className={styles.panel}><h3>Export saved, not submitted</h3><p>{batch.orderCount} orders / {batch.itemCount} items. BurgerPrints has not received this file.</p><div className={styles.actions}><button className={styles.primary} disabled={busy} onClick={() => void run(client => client.file(batch.id), file => saveFile(file, batch.id), "Original CSV downloaded. Upload it manually to BurgerPrints.")}>Download CSV</button></div><p>The original file is also available in Export history.</p></section>}
+    <Modal open={confirm} title="Confirm CSV export" onClose={() => setConfirm(false)}><p>Save {draft?.selection.length} item rows as an immutable BurgerPrints CSV. This records a Lovora export, not a supplier upload or acceptance.</p><p>Check all order references, delivery details, print artwork and shipping methods before confirming.</p><div className={styles.actions}><button onClick={() => setConfirm(false)}>Back to review</button><button className={styles.primary} disabled={busy || !ready} onClick={() => void exportConfirmed()}>Save this export</button></div></Modal>
+  </>;
+}
+export function DraftScreen() {
+  const { view } = useAppSession();
+  if (view.phase !== "ready" || !view.me || !view.generation) return null;
+  return <FulfillmentFrame>{view.me.membership.role !== "owner" ? <p>Fulfillment is currently available to workspace Owners only.</p> : <DraftEditor key={`${view.generation}:${view.me.workspace.id}`} generation={view.generation} />}</FulfillmentFrame>;
+}

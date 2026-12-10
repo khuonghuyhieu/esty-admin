@@ -1,0 +1,252 @@
+import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { readFileSync, lstatSync } from "node:fs";
+import { readSessionConfig } from "../../src/features/app-session/config.ts";
+import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
+import { FulfillmentFixture, csvHeader } from "./fulfillment-fixture.ts";
+
+test.skip(process.env.APP_SESSION_E2E_PROFILE !== "012", "Requires the owned synthetic fulfillment run");
+async function session(context: BrowserContext) {
+  const path = process.env.APP_SESSION_FIXTURE_PATH!;
+  if (!path || !/bp-fe-session-[^/]+\/fixture\.json$/.test(path) || (lstatSync(path).mode & 0o777) !== 0o600) throw new Error("Owned synthetic012 session fixture required");
+  const fixture = JSON.parse(readFileSync(path, "utf8"));
+  if (fixture.nonce !== process.env.APP_SESSION_E2E_RUN_ID || fixture.profile !== "012") throw new Error("Mismatched synthetic012 session");
+  const config = readSessionConfig(fixture.webEnv), auth = newContext();
+  await context.addCookies([
+    { name: config.names.context, value: sealCookie(config, "context", auth), url: config.origin, httpOnly: true, sameSite: "Lax" },
+    { name: config.names.session, value: sealCookie(config, "session", { accessToken: fixture.accessToken, refreshToken: fixture.refreshToken, expiresAt: Math.floor(Date.now() / 1000) + 3600, generation: auth.generation }), url: config.origin, httpOnly: true, sameSite: "Lax" },
+  ]);
+}
+async function boundary(page: Page, fixture = new FulfillmentFixture()) {
+  await page.route("**/api/app/fulfillment/**", async route => {
+    const response = await fixture.respond(route.request().url(), route.request().method(), route.request().postDataJSON() ?? undefined);
+    await route.fulfill({ ...response, headers: { "cache-control": "private, no-store" } });
+  });
+  await page.route("**/api/app/integrations/etsy", async route => { await route.fulfill(await fixture.respond(route.request().url(), "GET")); });
+  return fixture;
+}
+async function choose(page: Page, fixture: FulfillmentFixture, siblings = true) {
+  await page.goto("/fulfillment/new");
+  await page.getByRole("button", { name: "Load items", exact: true }).click();
+  await page.getByRole("checkbox", { name: `Select Synthetic studio tee 1 (${fixture.orders[0].items[0].transactionId})`, exact: true }).check();
+  if (siblings) await page.getByRole("checkbox", { name: `Select Synthetic sibling tote (${fixture.orders[0].items[1].transactionId})`, exact: true }).check();
+  await page.getByRole("button", { name: "Review selected items" }).click();
+}
+async function correct(page: Page, fixture: FulfillmentFixture) {
+  await page.getByRole("textbox", { name: `Shipping Zip for item ${fixture.orders[0].items[0].transactionId}`, exact: true }).fill("00123");
+  await page.getByRole("textbox", { name: `Shipping Address1 for item ${fixture.orders[0].items[0].transactionId}`, exact: true }).fill("12 Test Lane, Unit 02");
+  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
+}
+async function screenshot(page: Page, path: string) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path, fullPage: true });
+}
+
+test.beforeEach(async ({ context }) => { await session(context); });
+
+test("Owner settings save independently, preserve code01, resolve variants, reject duplicate rules and preview catalog", async ({ page }, info) => {
+  const fixture = await boundary(page);
+  await page.goto("/fulfillment/settings");
+  await expect(page.getByRole("heading", { name: "BurgerPrints settings", exact: true })).toBeVisible();
+  await page.getByLabel("Use BurgerPrints for this shop").uncheck();
+  await page.getByRole("button", { name: "Save assignment", exact: true }).click();
+  await expect(page.getByRole("status").first()).toContainText("Shop assignment saved");
+  expect(fixture.assignment.enabled).toBe(false);
+  await page.getByLabel("Use BurgerPrints for this shop").check();
+  await page.getByRole("button", { name: "Save assignment", exact: true }).click();
+  await expect(page.getByRole("status").first()).toContainText("Shop assignment saved");
+  await page.getByLabel("Rule 1 BP SKU", { exact: true }).fill("SYNTH-UPDATED-M");
+  await page.getByRole("button", { name: "Save variant rules", exact: true }).click();
+  await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
+  await page.getByLabel("Artwork 1 URL", { exact: true }).fill("https://assets.example.test/new-artwork.png");
+  await page.getByRole("button", { name: "Save artwork", exact: true }).click();
+  await expect(page.getByRole("status").first()).toContainText("Artwork saved");
+  expect(fixture.artwork.entries[0].code).toBe("01");
+  await page.getByLabel("Sample option 1", { exact: true }).fill("Size");
+  await page.getByLabel("Sample value 1", { exact: true }).fill("M");
+  await page.getByRole("button", { name: "Add sample option" }).click();
+  await page.getByLabel("Sample option 2", { exact: true }).fill("Color");
+  await page.getByLabel("Sample value 2", { exact: true }).fill("Natural");
+  await page.getByLabel("Sample Etsy SKU", { exact: true }).fill("Tee-Studio_01-BP");
+  await page.getByRole("button", { name: "Preview sample match" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "BP SKU:" })).toContainText("SYNTH-UPDATED-M");
+  await page.getByRole("button", { name: "Add variant rule", exact: true }).click();
+  await page.getByLabel("Rule 2 option 1", { exact: true }).fill("Size"); await page.getByLabel("Rule 2 value 1", { exact: true }).fill("M");
+  await page.getByRole("button", { name: "Add option to rule 2", exact: true }).click();
+  await page.getByLabel("Rule 2 option 2", { exact: true }).fill("Color"); await page.getByLabel("Rule 2 value 2", { exact: true }).fill("Natural");
+  await page.getByLabel("Rule 2 BP SKU", { exact: true }).fill("DUPLICATE");
+  await page.getByRole("button", { name: "Save variant rules", exact: true }).click();
+  await expect(page.getByRole("status").first()).toContainText("Duplicate variant combination"); expect(fixture.mappings.rules).toHaveLength(1);
+  await page.getByRole("button", { name: "Remove rule 2", exact: true }).click();
+  await page.getByLabel("Paste catalog CSV").fill("sku,product,facility,color,size\nNEW-001,Fixture tee,Test,Natural,M\nNEW-001,Duplicate,Test,Natural,M");
+  await page.getByRole("button", { name: "Preview catalog import" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Duplicate SKU keys" })).toBeVisible(); await expect(page.getByRole("button", { name: "Apply catalog import" })).toBeDisabled();
+  await page.getByLabel("Paste catalog CSV").fill('sku,product,facility,color,size\nNEW-001,"Fixture, tee",Test,Natural,M');
+  await page.getByRole("button", { name: "Preview catalog import" }).click();
+  await expect(page.getByText("Affected references: SYNTH-UPDATED-M")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Apply catalog import" })).toBeDisabled();
+  await page.getByLabel("Paste catalog CSV").fill('sku,product,facility,color,size\nNEW-001,"Fixture, tee",Test,Natural,M\nSYNTH-UPDATED-M,Existing mapped tee,Test,Natural,M');
+  await page.getByRole("button", { name: "Preview catalog import" }).click();
+  await expect(page.getByText("Affected references: None")).toBeVisible();
+  await page.getByRole("button", { name: "Apply catalog import" }).click();
+  await expect(page.getByRole("status").first()).toContainText("Catalog applied atomically"); expect(fixture.catalog.items[0].sku).toBe("NEW-001");
+  await screenshot(page, info.outputPath("settings.png"));
+});
+
+test("per-item selection, shared edits, automatic restore, confirmation and byte-identical history download", async ({ page }, info) => {
+  const fixture = await boundary(page); await choose(page, fixture);
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+  await correct(page, fixture);
+  const sibling = fixture.orders[0].items[1].transactionId;
+  await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${sibling}`, exact: true })).toHaveValue("00123");
+  await expect(page.getByRole("textbox", { name: `Shipping Address1 for item ${sibling}`, exact: true })).toHaveValue("12 Test Lane, Unit 02");
+  await page.getByRole("button", { name: `Use automatic Shipping Zip for item ${sibling}`, exact: true }).click();
+  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
+  await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${sibling}`, exact: true })).toHaveValue("");
+  await correct(page, fixture);
+  await page.getByRole("textbox", { name: `Lineitem quantity for item ${sibling}`, exact: true }).fill("1.5");
+  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
+  await expect(page.getByRole("status").first()).toContainText("positive whole number");
+  await page.getByRole("textbox", { name: `Lineitem quantity for item ${sibling}`, exact: true }).fill("2");
+  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
+  await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled();
+  await screenshot(page, info.outputPath("preview.png"));
+  await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Confirm CSV export" })).toBeVisible();
+  await page.getByRole("button", { name: "Save this export" }).click();
+  await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
+  const exported = [...fixture.batches.values()].at(-1)!;
+  const downloaded = page.waitForEvent("download"); await page.getByRole("button", { name: "Download CSV", exact: true }).click();
+  const file = await downloaded; await file.saveAs(info.outputPath("synthetic-owner-review.csv"));
+  const bytes = readFileSync((await file.path())!); expect(bytes.toString()).toBe(exported.csv); expect(bytes.toString().startsWith(csvHeader + "\r\n")).toBe(true);
+  expect(exported.detail.batch.orderCount).toBe(1); expect(exported.detail.batch.itemCount).toBe(2);
+  fixture.mappings.rules[0].sku = "CHANGED-AFTER-EXPORT";
+  await page.getByRole("link", { name: "Export history", exact: true }).click();
+  const card = page.getByRole("button", { name: /BurgerPrints.*2 items.*View items/ });
+  await card.click(); await expect(page.getByRole("dialog", { name: "Export details" })).toBeVisible();
+  await screenshot(page, info.outputPath("history-drawer.png"));
+  const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click();
+  expect(readFileSync((await (await original).path())!)).toEqual(bytes);
+  await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).not.toBeVisible(); await expect(card).toBeFocused();
+  await screenshot(page, info.outputPath("history.png"));
+});
+
+test("seven receipts retain paged unrestricted selection and resume preview/export without changing confirmation identity", async ({ page }, info) => {
+  const fixture = new FulfillmentFixture(); fixture.orders[6].items[0].previousBatchId = null;
+  // Complete seven invented receipts; no real customer row is used.
+  fixture.orders[2].items[0].sku = "Tee-Studio_01-BP";
+  await boundary(page, fixture); await page.goto("/fulfillment/new"); await page.getByRole("button", { name: "Load items", exact: true }).click();
+  await screenshot(page, info.outputPath("picker.png"));
+  for (const order of fixture.orders.slice(0, 4)) await page.getByRole("checkbox", { name: `Select ${order.items[0].title} (${order.items[0].transactionId})`, exact: true }).check();
+  await page.getByRole("button", { name: "Next page of items" }).click();
+  for (const order of fixture.orders.slice(4)) await page.getByRole("checkbox", { name: `Select ${order.items[0].title} (${order.items[0].transactionId})`, exact: true }).check();
+  await expect(page.getByText("7 items selected", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Review selected items" }).click();
+  await expect(page.getByText(/Preparing preview: 4 receipts remaining/)).toBeVisible();
+  await page.getByRole("button", { name: "Continue preview", exact: true }).click();
+  await expect(page.getByText(/Preparing preview: 1 receipts remaining/)).toBeVisible();
+  await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await expect(page.locator("tbody tr")).toHaveCount(7);
+  await correct(page, fixture);
+  await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await page.getByRole("button", { name: "Continue preview", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${fixture.orders[0].items[0].transactionId}`, exact: true })).toHaveValue("00123");
+  await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+  await expect(page.getByText("Validating export: 4 receipts remaining.")).toBeVisible(); await expect(page.getByRole("button", { name: "Download CSV", exact: true })).toHaveCount(0);
+  await screenshot(page, info.outputPath("export-progress.png"));
+  await page.getByRole("button", { name: "Continue export confirmation" }).click(); await expect(page.getByText("Validating export: 1 receipts remaining.")).toBeVisible();
+  await page.getByRole("button", { name: "Continue export confirmation" }).click(); await expect(page.getByRole("button", { name: "Download CSV", exact: true })).toBeVisible();
+  expect(fixture.exportCalls).toHaveLength(3); expect(new Set(fixture.exportCalls.map(call => JSON.stringify(call))).size).toBe(1);
+  expect([...fixture.batches.values()].at(-1)!.detail.batch).toMatchObject({ orderCount: 7, itemCount: 7 });
+});
+
+test("stale preview requires refresh; denied history hides private drawer contents", async ({ page }) => {
+  const fixture = await boundary(page); await choose(page, fixture, false); await correct(page, fixture);
+  fixture.staleOnce = true;
+  await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+  await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Continue preview", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled();
+  await page.getByRole("link", { name: "Export history", exact: true }).click();
+  await page.getByRole("button", { name: /View items and original file/ }).click();
+  fixture.deny = true; await page.getByRole("button", { name: "Download original CSV" }).click();
+  await expect(page.getByText("Current access could not be confirmed. Private fulfillment details are hidden. Check your session.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByText("Synthetic Recipient", { exact: true })).toHaveCount(0);
+});
+
+test("deployed boundary remains unavailable without interception and anonymous routes require session", async ({ page, context }, info) => {
+  await page.goto("/fulfillment/new");
+  await expect(page.getByRole("status").first()).toContainText("Fulfillment is not available yet");
+  await expect(page.getByRole("button", { name: "Load items", exact: true })).toHaveCount(0);
+  const response = await page.request.post("/api/app/fulfillment/drafts", { data: {} }); expect(response.status()).toBe(503); expect(response.headers()["cache-control"]).toBe("private, no-store");
+  await screenshot(page, info.outputPath("fail-closed.png"));
+  await context.clearCookies(); await page.goto("/fulfillment/settings"); await expect(page).toHaveURL(/\/login\?returnTo=%2Ffulfillment%2Fsettings$/);
+});
+
+test("first assignment can be enabled before settings exist; paged catalog remains searchable", async ({ page }) => {
+  const fixture = new FulfillmentFixture();
+  fixture.assignment = { supplier: "bp", enabled: false, shopId: null, revision: 1 };
+  fixture.mappings.rules = []; fixture.artwork.entries = [];
+  fixture.catalog.items = Array.from({ length: 101 }, (_, index) => ({ sku: `SYNTH-${String(index).padStart(3, "0")}`, product: "Catalog fixture", facility: "Test", color: "Natural", size: "M" }));
+  await boundary(page, fixture); await page.goto("/fulfillment/settings");
+  await page.getByRole("combobox", { name: "Connected Etsy shop", exact: true }).selectOption("12001");
+  await page.getByLabel("Use BurgerPrints for this shop").check();
+  await page.getByRole("button", { name: "Save assignment", exact: true }).click();
+  await expect(page.getByRole("status").first()).toContainText("Shop assignment saved");
+  await expect(page.getByRole("button", { name: "Add variant rule", exact: true })).toBeEnabled();
+  await page.getByLabel("Find a catalog SKU").fill("SYNTH-100");
+  await expect(page.locator("li").filter({ hasText: "SYNTH-100" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Load more catalog SKUs" }).click();
+  await expect(page.locator("li").filter({ hasText: "SYNTH-100" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load more catalog SKUs" })).toHaveCount(0);
+});
+
+test("missing settings and previous exports stay selectable and duplicate export refusal is actionable", async ({ page }) => {
+  const fixture = new FulfillmentFixture(); fixture.mappings.rules = []; fixture.artwork.entries = [];
+  await boundary(page, fixture); await page.goto("/fulfillment/new"); await page.getByRole("button", { name: "Load items", exact: true }).click();
+  await page.getByRole("button", { name: "Next page of items" }).click();
+  const item = fixture.orders[6].items[0];
+  await page.getByRole("checkbox", { name: `Select ${item.title} (${item.transactionId})`, exact: true }).check();
+  await expect(page.getByText("Previously exported — duplicate membership checked at export")).toBeVisible();
+  await page.getByRole("button", { name: "Review selected items" }).click();
+  await expect(page.getByRole("textbox", { name: `Lineitem sku for item ${item.transactionId}`, exact: true })).toHaveValue("");
+  await page.getByRole("textbox", { name: `Lineitem sku for item ${item.transactionId}`, exact: true }).fill("SYNTH-MANUAL");
+  await page.getByRole("textbox", { name: `Design front url for item ${item.transactionId}`, exact: true }).fill("https://assets.example.test/manual.png");
+  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
+  await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+  await expect(page.getByRole("status").first()).toContainText("An item already belongs to another export");
+  await expect(page.getByRole("button", { name: "Download CSV", exact: true })).toHaveCount(0);
+  expect(fixture.batches.size).toBe(1);
+});
+
+for (const replacement of ["file", "paste"] as const) {
+  test(`latest catalog input preserves ${replacement} when an older file finishes reading`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const original = File.prototype.text;
+      File.prototype.text = function () {
+        if (this.name !== "delayed-a.csv") return original.call(this);
+        return new Promise<string>(resolve => {
+          (window as typeof window & { releaseCatalogA?: () => Promise<void> }).releaseCatalogA = () => original.call(this).then(resolve);
+        });
+      };
+    });
+    await boundary(page); await page.goto("/fulfillment/settings");
+    const file = page.getByLabel("Catalog CSV file");
+    const csv = page.getByLabel("Paste catalog CSV");
+    const header = "sku,product,facility,color,size\n";
+    await file.setInputFiles({ name: "delayed-a.csv", mimeType: "text/csv", buffer: Buffer.from(`${header}OLDER-A,Old product,Test,Natural,M`) });
+    await expect.poll(() => page.evaluate(() => typeof (window as typeof window & { releaseCatalogA?: () => Promise<void> }).releaseCatalogA)).toBe("function");
+    const sku = replacement === "file" ? "LATEST-FILE-B" : "LATEST-PASTED";
+    const latest = `${header}${sku},Latest product,Test,Black,L`;
+    if (replacement === "file") await file.setInputFiles({ name: "latest-b.csv", mimeType: "text/csv", buffer: Buffer.from(latest) });
+    else await csv.fill(latest);
+    await expect(csv).toHaveValue(latest);
+    await page.evaluate(async () => {
+      await (window as typeof window & { releaseCatalogA?: () => Promise<void> }).releaseCatalogA!();
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect(csv).toHaveValue(latest);
+    await page.getByRole("button", { name: "Preview catalog import" }).click();
+    await expect(page.getByRole("heading", { name: "1 catalog rows" })).toBeVisible();
+    await expect(page.locator("li").filter({ hasText: sku })).toContainText("Latest product");
+    await expect(page.locator("li").filter({ hasText: "OLDER-A" })).toHaveCount(0);
+  });
+}
