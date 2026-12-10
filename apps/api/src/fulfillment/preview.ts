@@ -31,12 +31,14 @@ export function projectItem(source: SourceItem, config: Configuration, edits: Ed
       conflicts.add('E');
     }
   }
-  if (imported && shipping.first_line && shipping.second_line && !conflicts.has('H')) {
+  let additionalAddressIncluded = false;
+  if (imported && shipping.first_line.trim() && shipping.second_line.trim() && !conflicts.has('H')) {
     const first = shipping.first_line.trim(), second = shipping.second_line.trim();
     const normalizedFirst = first.normalize('NFC').toLowerCase(), normalizedSecond = second.normalize('NFC').toLowerCase();
     // A file may already contain the complete address in line one.
     if (normalizedFirst !== normalizedSecond && !normalizedFirst.endsWith(`, ${normalizedSecond}`)
       && !normalizedFirst.endsWith(`\n${normalizedSecond}`)) shipping.first_line = `${first}, ${second}`;
+    additionalAddressIncluded = true;
   }
   const service = (item.shipping_upgrade || item.shipping_method || '').trim().toLowerCase();
   const values: Record<Field,string> = {
@@ -63,9 +65,10 @@ export function projectItem(source: SourceItem, config: Configuration, edits: Ed
     }
     if (!manual && conflicts.has(field)) issue = 'invalid_value';
     if (issue) row.issues.push({field,code:issue});
-    if (field === 'H' && shipping.second_line && !manual && (!imported || conflicts.has('H'))) row.issues.push({field,code:'additional_address'});
+    if (field === 'H' && shipping.second_line && !manual && !additionalAddressIncluded) row.issues.push({field,code:'additional_address'});
   }
-  if (imported && !row.issues.some(issue => issue.field === 'H')) row.additionalAddress = '';
+  if (imported && (additionalAddressIncluded || row.cells.H.source === 'manual')
+    && !row.issues.some(issue => issue.field === 'H')) row.additionalAddress = '';
   return {row,fingerprint};
 }
 export function consistentReceipts(rows: Row[]): boolean {

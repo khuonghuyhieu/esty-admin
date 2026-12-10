@@ -72,6 +72,8 @@ test('import projection checks routing impact, joins addresses, preserves manual
   assert.notEqual(projectItem({...source,shipping:{...source.shipping,zip:'02108'}},configuration,[],imported).fingerprint,projected.fingerprint);
   const repeated = projectItem({...source,shipping:{...source.shipping,first_line:'123 Fixture Street, Unit 4',second_line:'Unit 4'}},configuration,[],imported);
   assert.equal(repeated.row.cells.H.value,'123 Fixture Street, Unit 4');
+  assert.equal(repeated.row.additionalAddress,'');
+  assert.ok(!repeated.row.issues.some(issue=>issue.field==='H'));
   const changed = {...imported,shipping:{city:'Other city'},variants:[{name:'Color',value:'Red'},{name:'Size',value:'M'}]};
   const conflict = projectItem(source,configuration,[],changed);
   assert.ok(conflict.row.issues.some(issue=>issue.field==='E'&&issue.code==='invalid_value'));
@@ -97,6 +99,31 @@ test('import projection checks routing impact, joins addresses, preserves manual
   assert.equal(legacy.row.cells.H.value,'123 Fixture Street');
   assert.equal(legacy.row.additionalAddress,'Unit 4');
   assert.ok(legacy.row.issues.some(issue=>issue.code==='additional_address'));
+});
+
+test('unrelated imported facts retain Etsy address2 until a missing first line is completed',() => {
+  const receipt = bpReceipt(0), selected = selectedReceipt(receipt,receipt.receipt_id,'8');
+  const configuration = {assignment:{supplier:'bp' as const,shopId:'8',enabled:true,revision:1},rules:bpRules,artwork:bpArtwork,catalog:[]};
+  const identity = {receiptId:receipt.receipt_id,transactionId:receipt.transactions[0]!.transaction_id};
+  for (const first_line of ['', '   ']) {
+    const source = {...identity,item:selected.items[0]!,shipping:{...selected.shipping,first_line,second_line:'Apt 4'},
+      mockup:'https://assets.example.invalid/purchased.png'};
+    for (const imported of [{...identity,variants:bpVariants},{...identity,shipping:{postalCode:'02108'}}]) {
+      const row = projectItem(source,configuration,[],imported).row;
+      assert.equal(row.cells.H.value.trim(),'');
+      assert.equal(row.additionalAddress,'Apt 4');
+      assert.ok(row.issues.some(issue=>issue.field==='H'&&issue.code==='additional_address'));
+      assert.ok(row.issues.some(issue=>issue.field==='H'&&['missing_etsy_shipping','invalid_value'].includes(issue.code)));
+      const manual = projectItem(source,configuration,[{receiptId:identity.receiptId,transactionId:null,field:'H',value:'123 Fixture Street, Apt 4'}],imported).row;
+      assert.equal(manual.cells.H.value,'123 Fixture Street, Apt 4');
+      assert.equal(manual.cells.H.source,'manual'); assert.equal(manual.additionalAddress,'');
+      assert.ok(!manual.issues.some(issue=>issue.field==='H'));
+    }
+    const completed = projectItem(source,configuration,[],{...identity,shipping:{firstLine:'123 Fixture Street'}}).row;
+    assert.equal(completed.cells.H.value,'123 Fixture Street, Apt 4');
+    assert.equal(completed.additionalAddress,'');
+    assert.ok(!completed.issues.some(issue=>issue.field==='H'));
+  }
 });
 
 function parseCsv(text: string): string[][] {
