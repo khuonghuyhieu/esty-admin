@@ -21,16 +21,24 @@ if (args.some(value => value !== "--check" && !value.startsWith("--contract=") &
 const contract = pathToFileURL(source ? resolve(source) : resolve(webRoot, "../../specs/001-connectivity-foundation/contracts/openapi.json"));
 const contractBytes = await readFile(contract);
 if (digest && createHash("sha256").update(contractBytes).digest("hex") !== digest) throw new Error("Reviewed canonical contract digest mismatch");
-const destination = new URL("../src/lib/api/generated.ts", import.meta.url);
+const document = JSON.parse(contractBytes.toString("utf8"));
 const generated = "// Generated from feature 001 OpenAPI. Run npm run codegen --workspace=@esty-admin/web; do not edit.\n"
-  + astToString(await openapiTS(JSON.parse(contractBytes.toString("utf8"))));
-if (process.argv.includes("--check")) {
-  const current = await readFile(destination, "utf8").catch(() => "");
-  if (current !== generated) {
-    console.error("Web API contract output is missing or stale. Run npm run codegen --workspace=@esty-admin/web.");
-    process.exitCode = 1;
+  + astToString(await openapiTS(document));
+// Runtime validation consumes the same canonical schemas, never a handwritten DTO copy.
+const schemas = Object.fromEntries(Object.entries(document.components.schemas)
+  .filter(([name]) => name.startsWith("Fulfillment") || ["EtsyPositiveInt64", "EtsyNonnegativeInt64"].includes(name)));
+const outputs = [
+  [new URL("../src/lib/api/generated.ts", import.meta.url), generated],
+  [new URL("../src/lib/api/fulfillment.generated.json", import.meta.url), JSON.stringify(schemas, null, 2) + "\n"],
+];
+for (const [destination, content] of outputs) {
+  if (args.includes("--check")) {
+    if (await readFile(destination, "utf8").catch(() => "") !== content) {
+      console.error("Web API contract output is missing or stale. Run npm run codegen --workspace=@esty-admin/web.");
+      process.exitCode = 1;
+    }
+  } else {
+    await mkdir(new URL("../src/lib/api/", import.meta.url), { recursive: true });
+    await writeFile(destination, content);
   }
-} else {
-  await mkdir(new URL("../src/lib/api/", import.meta.url), { recursive: true });
-  await writeFile(destination, generated);
 }

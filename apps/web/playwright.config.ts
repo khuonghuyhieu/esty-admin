@@ -10,7 +10,7 @@ if (etsy && !session) throw new Error("Etsy integration requires the isolated ac
 // Pinned Playwright otherwise captures visible one-time link values in failure aria snapshots.
 if (etsy) process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1";
 const sessionTarget = sessionRunProfile();
-const fulfillment = session && sessionTarget.profile === "012";
+const fulfillment = session && ["012", "012-live"].includes(sessionTarget.profile);
 if (session) {
   const nonce = process.env.APP_SESSION_E2E_RUN_ID ?? "";
   const cwd = process.cwd();

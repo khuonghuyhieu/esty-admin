@@ -12,6 +12,17 @@ const noncePattern = /^[a-f0-9]{32}$/;
 const sourceExtension = /\.(?:tsx?|m?js|json|css|svg|png|jpe?g|webp|ico|woff2?|ttf|txt)$/;
 
 export function sessionRunProfile(profile = process.env.APP_SESSION_E2E_PROFILE ?? "006") {
+  if (profile === "012-live") {
+    if (!noncePattern.test(process.env.APP_SESSION_E2E_RUN_ID ?? "")) throw new Error("Explicit012 live run identity required");
+    const reserved = new Set([3000, 3100, 3212, 4312, 4317, 4322, 54322, 55432, 55433, 55440, 55441, 55442, 55443, 55444, 55540, 55541, 55542, 55543, 55544, 55644]);
+    const ports = ["F012_WEB_PORT", "F012_API_PORT", "F012_AUTH_PORT"].map(key => {
+      const value = process.env[key] ?? "";
+      if (!/^[1-9]\d{3,4}$/.test(value) || Number(value) <= 1024 || Number(value) > 65535 || reserved.has(Number(value))) throw new Error("Distinct non-reserved012 loopback ports required");
+      reserved.add(Number(value)); return Number(value);
+    });
+    return { profile, purpose: "012-fulfillment-live", webOrigin: `http://127.0.0.1:${ports[0]}`,
+      apiOrigin: `http://127.0.0.1:${ports[1]}`, authUrl: `http://127.0.0.1:${ports[2]}`, webPort: ports[0] };
+  }
   if (profile === "012") {
     if (!noncePattern.test(process.env.APP_SESSION_E2E_RUN_ID ?? "")) throw new Error("Explicit012 run identity required");
     return { profile, purpose: "012-fulfillment-ui", webOrigin: "http://127.0.0.1:3212",

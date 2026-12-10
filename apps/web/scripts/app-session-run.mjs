@@ -88,6 +88,8 @@ async function main() {
         APP_SESSION_E2E: "1", APP_SESSION_E2E_PROFILE: manifest.profile, APP_SESSION_E2E_RUN_ID: nonce, APP_SESSION_FIXTURE_PATH: process.env.APP_SESSION_FIXTURE_PATH,
         ...(manifest.profile === "007" || manifest.profile === "008" ? { F005_WEB_PORT: process.env.F005_WEB_PORT,
           F005_API_PORT: process.env.F005_API_PORT, F005_AUTH_PORT: process.env.F005_AUTH_PORT } : {}),
+        ...(manifest.profile === "012-live" ? { F012_WEB_PORT: process.env.F012_WEB_PORT,
+          F012_API_PORT: process.env.F012_API_PORT, F012_AUTH_PORT: process.env.F012_AUTH_PORT } : {}),
         ...environment,
         ...(process.env.PLAYWRIGHT_BROWSERS_PATH ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH } : {}),
       },
