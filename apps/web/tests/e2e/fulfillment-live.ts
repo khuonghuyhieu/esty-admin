@@ -7,6 +7,7 @@ import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { fields } from "../../src/features/fulfillment/model.ts";
 import { csvHeader } from "./fulfillment-fixture.ts";
+import { syntheticCsv, syntheticWorkbook } from "./etsy-file-fixture.ts";
 
 function fixture() {
   const path = process.env.APP_SESSION_FIXTURE_PATH!;
@@ -98,6 +99,75 @@ export function fulfillmentLiveTests() {
         status: 200, contentType: "image/svg+xml",
         body: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#f6f5f1"/><path d="M26 15 12 25 20 38 26 34V65H54V34L60 38 68 25 54 15 47 20H33Z" fill="${route.request().url().endsWith("b.png") ? "#377b65" : "#447ca5"}" stroke="#263d5b" stroke-width="2"/></svg>`,
       }));
+    });
+
+    for (const extension of ["csv", "xlsx"]) test(`Etsy ${extension} stays local until exact item review, then preserves corrections, CSV and history`, async ({ page }, info) => {
+      test.setTimeout(45000);
+      await control("reset", { configured: true }); await control("file-photo");
+      const rows: (string | number)[][] = [
+        ["08/01/26", 'Synthetic, "Blue" Shirt', 1, "Shirt-Collection_01-BP", item(0), receipt(0), "Color:Blue,Size:M", "Synthetic Recipient", "123 Fixture Street", "Unit 02", "File City", "MA", extension === "xlsx" ? 1234 : "01234", "United States"],
+        ["2026-08-01", "Synthetic sibling", 1, "Shirt-Collection_01-BP", item(0, 1), receipt(0), "Color:Blue,Size:M", "Synthetic Recipient", "123 Fixture Street", "Unit 02", "File City", "MA", extension === "xlsx" ? 1234 : "01234", "United States"],
+        ["2026-08-02", "Unselected synthetic item", 1, "Unselected-SKU", item(1), receipt(1), "Personalization:Keep, punctuation: intact", "Unselected synthetic recipient", "999 Unselected Road", "", "Other City", "", "SW1A 1AA", "United Kingdom"],
+      ];
+      const requests: { path: string; body: Record<string, unknown> }[] = [];
+      page.on("request", request => { const path = new URL(request.url()).pathname;
+        if (path.startsWith("/api/app/fulfillment/") && request.method() !== "GET") requests.push({ path, body: request.postDataJSON() });
+      });
+      await page.goto("/fulfillment/new");
+      await expect(page.getByRole("radio", { name: "Load from Etsy", exact: true })).toBeChecked();
+      await page.getByRole("radio", { name: "Import Etsy file", exact: true }).check();
+      await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: "invalid.csv", mimeType: "text/csv", buffer: Buffer.from("Order ID,Order ID\n1,1") });
+      await expect(page.getByRole("alert")).toBeVisible();
+      await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: `synthetic-orders.${extension}`, mimeType: extension === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv",
+        buffer: extension === "xlsx" ? Buffer.from(syntheticWorkbook(rows)) : Buffer.from(syntheticCsv(rows)) });
+      await expect(page.getByRole("status").filter({ hasText: "3 items / 2 orders loaded" })).toBeVisible();
+      await expect(page.getByRole("img", { name: /Purchased item/ })).toHaveCount(0);
+      await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true }).check();
+      await page.getByLabel("Find order, SKU or title").fill("Unselected-SKU");
+      await expect(page.getByRole("checkbox")).toHaveCount(1);
+      await expect(page.getByText("1 items selected", { exact: true })).toBeVisible();
+      await page.getByLabel("Sale date from").fill("2026-08-03");
+      await expect(page.getByRole("checkbox")).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toContainText(item(0));
+      await page.getByLabel("Find order, SKU or title").fill(""); await page.getByLabel("Sale date from").fill("");
+      await expect(page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true })).toBeChecked();
+      expect(requests).toEqual([]); expect(await control("counts")).toMatchObject({ receiptPages: 0, receiptDetails: 0, imageBatches: 0 });
+      await screenshot(page, info, `file-${extension}-selected.png`);
+      await page.getByRole("button", { name: "Review selected items" }).click(); await preview(page);
+      const created = requests.find(request => request.path === "/api/app/fulfillment/drafts")!;
+      expect(created.body.selection).toEqual([{ receiptId: receipt(0), transactionId: item(0) }]);
+      expect(created.body.importedFacts).toEqual([{ receiptId: receipt(0), transactionId: item(0),
+        shipping: { name: "Synthetic Recipient", firstLine: "123 Fixture Street", secondLine: "Unit 02", city: "File City", state: "MA", postalCode: "01234", countryCode: "US" },
+        variants: [{ name: "Color", value: "Blue" }, { name: "Size", value: "M" }] }]);
+      expect(JSON.stringify(requests)).not.toContain("Unselected synthetic recipient");
+      await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${item(0)}`, exact: true })).toHaveValue("01234");
+      await expect(page.getByRole("textbox", { name: `Shipping Address1 for item ${item(0)}`, exact: true })).toHaveValue("123 Fixture Street, Unit 02");
+      const city = page.getByRole("textbox", { name: `Shipping City for item ${item(0)}`, exact: true });
+      await expect(city).toHaveAttribute("aria-invalid", "true");
+      await expect(page.getByRole("region", { name: "Selected items for review" }).getByRole("img")).toHaveAttribute("src", "https://i.etsystatic.com/fixture-picker/purchased-a.png");
+      await expect.poll(() => page.getByRole("region", { name: "Selected items for review" }).getByRole("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(80);
+      await page.getByRole("button", { name: `Use displayed Shipping City for item ${item(0)}`, exact: true }).click();
+      await page.getByRole("button", { name: "Save corrections and refresh" }).click(); await preview(page);
+      await expect(city.locator("..")).toContainText("Manual");
+      await page.getByRole("button", { name: "Change selection" }).click();
+      await page.getByLabel("Find order, SKU or title").fill("does-not-match");
+      await expect(page.getByText("1 items selected", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Review selected items" }).click(); await preview(page);
+      await expect(city).toHaveValue("Boston");
+      await screenshot(page, info, `file-${extension}-review.png`);
+      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+      await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
+      const download = page.waitForEvent("download"); await page.getByRole("button", { name: "Download CSV", exact: true }).click();
+      const bytes = readFileSync((await (await download).path())!), output = parseCsv(bytes.toString());
+      expect(output[0]).toEqual(csvHeader.split(",")); expect(output).toHaveLength(2);
+      expect(output[1].flatMap((value, i) => value ? [i] : [])).toEqual([0,2,3,4,5,6,7,9,10,11,12,14,16,40,44]);
+      expect(output[1][7]).toBe("123 Fixture Street, Unit 02"); expect(output[1][10]).toBe("01234"); expect(output[1][44]).toBe(item(0));
+      expect(await control("counts")).toMatchObject({ receiptPages: 0, batches: 1, memberships: 1 });
+      const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
+      for (const value of ["Synthetic Recipient", "123 Fixture Street", "Unselected synthetic recipient"]) expect(storage).not.toContain(value);
+      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /View items and original file/ }).click();
+      const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click();
+      expect(readFileSync((await (await original).path())!)).toEqual(bytes);
     });
 
     test("picker enrichment shows exact sibling thumbnails and limited locality without changing review sources", async ({ page }, info) => {
@@ -219,7 +289,7 @@ export function fulfillmentLiveTests() {
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       expect((await loaded).status()).toBe(200);
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
-      await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(10);
+      await expect(page.getByRole("region", { name: "Connected shop", exact: true }).getByText("Image unavailable", { exact: true })).toHaveCount(10);
       await expect(first).toBeChecked(); await expect(second).toBeChecked();
       await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
       expect(await control("counts")).toMatchObject({ receiptPages: 2, imageBatches: 2, receiptDetails: 0, batches: 0, memberships: 0 });

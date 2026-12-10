@@ -4,9 +4,10 @@
 .root button, .modal button { min-height: 44px; padding: 8px 14px; border: 2px solid var(--ink); border-radius: 5px 8px 4px 7px; background: var(--paper); cursor: pointer; touch-action: manipulation; }
 .root button:hover:not(:disabled), .modal button:hover:not(:disabled) { background: var(--wash); }
 .root button:disabled, .modal button:disabled { opacity: .55; cursor: not-allowed; }
-.root input:not([type=checkbox]), .root select, .root textarea { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ink); border-radius: 4px; background: var(--paper); }
+.root input:not([type=checkbox]):not([type=radio]), .root select, .root textarea { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ink); border-radius: 4px; background: var(--paper); }
 .root textarea { resize: vertical; }
 .root input[type=checkbox] { width: 20px; height: 20px; flex: 0 0 20px; accent-color: var(--ink); }
+.root input[type=radio] { width: 20px; height: 20px; flex: 0 0 20px; accent-color: var(--ink); }
 .root :focus-visible, .modal :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; border-bottom: 2px solid var(--ink); padding-bottom: 12px; }
 .tabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; text-decoration: none; border: 2px solid transparent; }
@@ -78,8 +79,15 @@
 .historyItem dl > div { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .historyItem dt { font-size: .8125rem; color: var(--muted); }
 .historyItem dd { margin: 0; overflow-wrap: anywhere; font-size: .875rem; }
+.sourceChoices { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 16px 0; margin-block: 16px; border: 0; border-block: 1px solid var(--line); }
+.sourceChoices legend { font-size: .875rem; font-weight: 600; }
+.sourceChoices label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.fileFilters { display: grid; grid-template-columns: minmax(180px, 2fr) repeat(2, minmax(140px, 1fr)); gap: 16px; }
+.selectedItem { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; border-top: 1px solid var(--line); padding-block: 16px; }
+.selectedItem > div { min-width: 140px; overflow-wrap: anywhere; }
+.selectedItem > button { font-size: .75rem; }
 @media (max-width: 700px) {
-  .twoColumns, .variant, .batchGrid { grid-template-columns: minmax(0, 1fr); }
+  .twoColumns, .variant, .batchGrid, .fileFilters { grid-template-columns: minmax(0, 1fr); }
   .panel { padding: 16px; }
   .variant { gap: 0; margin-bottom: 20px; }
   .variant > button { justify-self: start; }
