@@ -9,7 +9,7 @@ export class FulfillmentFailure extends Error {
 export function failureMessage(error: unknown): string {
   const code = error instanceof FulfillmentFailure ? error.code : "unavailable";
   const messages: Record<string, string> = {
-    unavailable: "Fulfillment is not available yet. No supplier action was taken.",
+    unavailable: "Fulfillment could not be completed. Try again or check your session. No supplier action was taken.",
     stale_preview: "Source information changed. Refresh the preview, review the values, then confirm again. Your saved edits are preserved.",
     revision_conflict: "This record changed. Reload the latest saved version before applying your changes.",
     already_exported: "An item already belongs to another export. Remove it from this draft; a separate re-export workflow is required.",
@@ -29,8 +29,6 @@ export function accessDenied(error: unknown): boolean {
   return error instanceof FulfillmentFailure && ["forbidden", "unauthenticated", "session_changed", "csrf_denied"].includes(error.code);
 }
 
-// Stage 1 has no upstream adapter. Only browser tests intercept these fixed operations.
-// The deployed route always refuses operations until the canonical integration cutover.
 export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
   async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     const signal = AbortSignal.any([lifetime, AbortSignal.timeout(10000)]);
@@ -61,7 +59,6 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
     return navigator.locks.request("lovora-app-session", { mode: "exclusive", signal }, perform);
   }
   async function configuration(): Promise<Configuration> {
-    // The unavailable route refuses before any existing connection operation can run.
     const assignment = await request<Schemas["FulfillmentAssignment"]>("suppliers/bp/assignment");
     const connection = await request<Schemas["EtsyConnection"]>("/api/app/integrations/etsy");
     const active = assignment.enabled && !!assignment.shopId && connection.state === "active" && connection.shopId === assignment.shopId;
@@ -111,7 +108,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
     },
     items: async (shopId: string, expectedConnectionRevision: number, cursor?: string, maxCreated?: string): Promise<ItemPage> => {
       const result = await request<Schemas["FulfillmentOrders"]>(`etsy/orders?${new URLSearchParams({
-        shopId, expectedConnectionRevision: String(expectedConnectionRevision), limit: "20", ...(cursor ? { offset: cursor } : {}), ...(maxCreated ? { maxCreated } : {}),
+        shopId, expectedConnectionRevision: String(expectedConnectionRevision), limit: "5", ...(cursor ? { offset: cursor } : {}), ...(maxCreated ? { maxCreated } : {}),
       })}`);
       if (result.shopId !== shopId || result.connectionRevision !== expectedConnectionRevision) throw new FulfillmentFailure("revision_conflict");
       return { nextCursor: result.nextOffset, maxCreated: result.maxCreated, connectionRevision: result.connectionRevision,

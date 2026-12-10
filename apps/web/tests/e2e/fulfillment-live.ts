@@ -1,0 +1,216 @@
+import { test, expect, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { readSessionConfig } from "../../src/features/app-session/config.ts";
+import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
+import { fields } from "../../src/features/fulfillment/model.ts";
+import { csvHeader } from "./fulfillment-fixture.ts";
+
+function fixture() {
+  const path = process.env.APP_SESSION_FIXTURE_PATH!;
+  if (!path || !/\/bp-fe-live-[^/]+\/fixture\.json$/.test(path) || realpathSync(path) !== path
+    || (lstatSync(path).mode & 0o777) !== 0o600 || (lstatSync(dirname(path)).mode & 0o777) !== 0o700) throw new Error("Owned live012 fixture required");
+  const value = JSON.parse(readFileSync(path, "utf8"));
+  if (value.profile !== "012-live" || value.nonce !== process.env.APP_SESSION_E2E_RUN_ID || value.control.socketPath !== join(dirname(path), "control.sock")) throw new Error("Mismatched live012 fixture");
+  return value;
+}
+async function control(operation: string, values: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const f = fixture();
+  const socket = lstatSync(f.control.socketPath);
+  if (!socket.isSocket() || (socket.mode & 0o777) !== 0o600) throw new Error("Unsafe fixture control socket");
+  const { promise, resolve, reject } = Promise.withResolvers<Record<string, unknown>>();
+  const request = httpRequest({ socketPath: f.control.socketPath, path: "/", method: "POST", headers: { "content-type": "application/json" } }, response => {
+    const chunks: Buffer[] = [];
+    response.on("data", chunk => chunks.push(chunk));
+    response.on("error", reject);
+    response.on("end", () => {
+      if (response.statusCode !== 200) { reject(new Error("Owned fixture operation failed")); return; }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString())); } catch { reject(new Error("Invalid fixture response")); }
+    });
+  });
+  request.setTimeout(10000, () => request.destroy(new Error("Fixture control deadline")));
+  request.on("error", reject); request.end(JSON.stringify({ operation, nonce: f.nonce, ...values }));
+  return promise;
+}
+async function session(context: BrowserContext, member = false) {
+  const f = fixture(), config = readSessionConfig(f.webEnv), auth = newContext();
+  await context.addCookies([
+    { name: config.names.context, value: sealCookie(config, "context", auth), url: config.origin, httpOnly: true, sameSite: "Lax" },
+    { name: config.names.session, value: sealCookie(config, "session", { accessToken: member ? f.memberToken : f.accessToken, refreshToken: f.refreshToken, expiresAt: Math.floor(Date.now() / 1000) + 300, generation: auth.generation }), url: config.origin, httpOnly: true, sameSite: "Lax" },
+  ]);
+}
+const receipt = (index: number) => String(BigInt("9007199254740993") + BigInt(index));
+const item = (index: number, sibling = 0) => String(BigInt("9007199254741093") + BigInt(index * 2 + sibling));
+async function idle(page: Page) { await expect(page.getByRole("status").first()).not.toHaveText("Checking fulfillment…"); }
+async function preview(page: Page) {
+  await idle(page);
+  for (let i = 0; i < 10 && await page.getByRole("button", { name: "Continue preview", exact: true }).count(); i++) {
+    await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await idle(page);
+  }
+  await expect(page.getByRole("button", { name: "Refresh preview", exact: true })).toBeEnabled();
+}
+async function pick(page: Page, indices: number[], sibling = false) {
+  await page.goto("/fulfillment/new");
+  await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+  for (const index of indices) {
+    if (index === 5) { await page.getByRole("button", { name: "Next page of items" }).click(); await idle(page); }
+    await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(index)})`, exact: true }).check();
+    if (index === 0 && sibling) await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true }).check();
+  }
+  await page.getByRole("button", { name: "Review selected items" }).click(); await preview(page);
+}
+async function browserCall(page: Page, path: string, method = "GET", body?: Record<string, unknown>, csrf = true) {
+  return page.evaluate(async ({ path, method, body, csrf }) => {
+    const context = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+    const response = await fetch(`/api/app/fulfillment/${path}`, { method, cache: "no-store", headers: { "x-session-generation": context.generation,
+      ...(method === "GET" ? {} : { "content-type": "application/json", ...(csrf ? { "x-csrf-token": context.csrf } : {}) }) },
+      ...(body ? { body: JSON.stringify({ ...body, generation: context.generation }) } : {}) });
+    return { status: response.status, cache: response.headers.get("cache-control"), body: await response.json() };
+  }, { path, method, body, csrf });
+}
+async function screenshot(page: Page, info: TestInfo, name: string) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath(name), fullPage: true });
+}
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = []; let row: string[] = [], value = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') { if (quoted && text[i + 1] === '"') { value += '"'; i++; } else quoted = !quoted; }
+    else if (!quoted && c === ",") { row.push(value); value = ""; }
+    else if (!quoted && c === "\r" && text[i + 1] === "\n") { row.push(value); rows.push(row); row = []; value = ""; i++; }
+    else value += c;
+  }
+  expect(quoted).toBe(false); expect(value).toBe(""); expect(row).toEqual([]); return rows;
+}
+
+export function fulfillmentLiveTests() {
+  test.describe("actual browser → Next BFF → Nest → isolated PostgreSQL", () => {
+    test.skip(process.env.APP_SESSION_E2E_PROFILE !== "012-live", "Requires actual Nest/PostgreSQL and synthetic Etsy/Auth");
+    test.setTimeout(120000);
+    test.beforeEach(async ({ context }) => { await control("reset"); await session(context); });
+
+    test("Owner config, seven receipts/eight items, exact CSV, idempotent export and immutable history", async ({ page }, info) => {
+      const exportCalls: { path: string; expectedRevision: number; idempotencyKey: string }[] = [];
+      page.on("request", request => {
+        const url = new URL(request.url());
+        if (/\/api\/app\/fulfillment\/drafts\/[^/]+\/export$/.test(url.pathname)) {
+          const body = request.postDataJSON(); exportCalls.push({ path: url.pathname.replace("/api/app/fulfillment/", ""), expectedRevision: body.expectedRevision, idempotencyKey: body.idempotencyKey });
+        }
+      });
+      // No page.route/context.route interception: every fulfillment response comes from Nest.
+      await page.goto("/fulfillment/settings");
+      await page.getByRole("combobox", { name: "Connected Etsy shop", exact: true }).selectOption("8");
+      await page.getByLabel("Use BurgerPrints for this shop").check();
+      await page.getByRole("button", { name: "Save assignment", exact: true }).click();
+      await expect(page.getByRole("status").first()).toContainText("Shop assignment saved");
+      await page.getByRole("button", { name: "Add variant rule", exact: true }).click();
+      await page.getByLabel("Rule 1 option 1", { exact: true }).fill("Color"); await page.getByLabel("Rule 1 value 1", { exact: true }).fill("Blue");
+      await page.getByRole("button", { name: "Add option to rule 1", exact: true }).click();
+      await page.getByLabel("Rule 1 option 2", { exact: true }).fill("Size"); await page.getByLabel("Rule 1 value 2", { exact: true }).fill("M");
+      await page.getByLabel("Rule 1 BP SKU", { exact: true }).fill("SYNTHETIC-BP-M-BLUE");
+      await page.getByRole("button", { name: "Save variant rules", exact: true }).click(); await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
+      await page.getByRole("button", { name: "Add artwork", exact: true }).click();
+      await page.getByLabel("Artwork 1 code", { exact: true }).fill("01"); await page.getByLabel("Artwork 1 URL", { exact: true }).fill("https://assets.example.invalid/front-01.png");
+      await page.getByRole("button", { name: "Save artwork", exact: true }).click(); await expect(page.getByRole("status").first()).toContainText("Artwork saved");
+      await page.getByLabel("Sample option 1", { exact: true }).fill("Size"); await page.getByLabel("Sample value 1", { exact: true }).fill("M");
+      await page.getByRole("button", { name: "Add sample option" }).click(); await page.getByLabel("Sample option 2", { exact: true }).fill("Color"); await page.getByLabel("Sample value 2", { exact: true }).fill("Blue");
+      await page.getByLabel("Sample Etsy SKU", { exact: true }).fill("Shirt-Collection_01-BP"); await page.getByRole("button", { name: "Preview sample match" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "BP SKU:" })).toContainText("SYNTHETIC-BP-M-BLUE");
+      const current = await browserCall(page, "suppliers/bp/mappings");
+      expect(current.status).toBe(200);
+      const duplicate = await browserCall(page, "suppliers/bp/mappings", "PUT", { expectedRevision: current.body.revision, rules: [...current.body.rules, ...current.body.rules] });
+      expect(duplicate.status).toBe(409); expect(duplicate.body.code).toBe("duplicate_mapping");
+      await page.getByLabel("Paste catalog CSV").fill("sku,product,facility,color,size\nSYNTHETIC-BP-M-BLUE,Synthetic tee,Test,Blue,M");
+      await page.getByRole("button", { name: "Preview catalog import" }).click(); await expect(page.getByText("Affected references: None")).toBeVisible();
+      await page.getByRole("button", { name: "Apply catalog import" }).click(); await expect(page.getByRole("status").first()).toContainText("Catalog applied atomically");
+      await screenshot(page, info, "live-settings.png");
+      await pick(page, [0,1,2,3,4,5,6], true); await expect(page.locator("tbody tr")).toHaveCount(8);
+      await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+      await page.getByRole("textbox", { name: `Shipping Zip for item ${item(0)}`, exact: true }).fill("02108");
+      await page.getByRole("button", { name: "Save corrections and refresh" }).click(); await preview(page);
+      await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${item(0,1)}`, exact: true })).toHaveValue("02108");
+      expect((await control("counts")).originalZip).toBeNull();
+      await screenshot(page, info, "live-preview.png");
+      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click(); await idle(page);
+      expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
+      await expect(page.getByRole("button", { name: "Download CSV", exact: true })).toHaveCount(0);
+      await screenshot(page, info, "live-export-progress.png");
+      for (let i = 0; i < 10 && await page.getByRole("button", { name: "Continue export confirmation" }).count(); i++) { await page.getByRole("button", { name: "Continue export confirmation" }).click(); await idle(page); }
+      await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
+      expect(exportCalls.length).toBeGreaterThanOrEqual(2); expect(new Set(exportCalls.map(call => JSON.stringify(call))).size).toBe(1);
+      const confirmation = exportCalls[0];
+      const replay = await browserCall(page, confirmation.path, "POST", { expectedRevision: confirmation.expectedRevision, idempotencyKey: confirmation.idempotencyKey });
+      expect(replay.status).toBe(200); expect(replay.body.state).toBe("exported"); expect(replay.body.batch).toMatchObject({ orderCount: 7, itemCount: 8 });
+      expect(await control("counts")).toMatchObject({ batches: 1, memberships: 8 });
+      const download = page.waitForEvent("download"); await page.getByRole("button", { name: "Download CSV", exact: true }).click(); const file = await download;
+      await file.saveAs(info.outputPath("synthetic-owner-review.csv"));
+      const bytes = readFileSync((await file.path())!); const rows = parseCsv(bytes.toString());
+      expect(rows[0]).toEqual(csvHeader.split(",")); expect(rows[0]).toHaveLength(63); expect(rows).toHaveLength(9);
+      for (const row of rows.slice(1)) { expect(row).toHaveLength(63); expect(row.flatMap((value, i) => value ? [i] : [])).toEqual([0,2,3,4,5,6,7,9,10,11,12,14,16,40,44]); }
+      expect(new Set(rows.slice(1).map(row => row[0])).size).toBe(7); expect(rows[1][10]).toBe("02108"); expect(rows[1][44]).toBe(item(0)); expect(rows[1][3]).toBe('Synthetic, "Blue" Shirt');
+      expect(bytes.subarray(0,3).equals(Buffer.from([0xef,0xbb,0xbf]))).toBe(false);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(replay.body.batch.csvSha256);
+      const settings = await browserCall(page, "suppliers/bp/artwork");
+      expect((await browserCall(page, "suppliers/bp/artwork", "PUT", { expectedRevision: settings.body.revision, entries: [{ code: "01", url: "https://assets.example.invalid/changed.png" }] })).status).toBe(200);
+      await page.getByRole("link", { name: "Export history", exact: true }).click(); const card = page.getByRole("button", { name: /BurgerPrints.*8 items.*View items/ });
+      await card.click(); await expect(page.getByRole("dialog", { name: "Export details" })).toBeVisible(); await screenshot(page, info, "live-history-drawer.png");
+      const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click(); expect(readFileSync((await (await original).path())!)).toEqual(bytes);
+      await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).not.toBeVisible(); await expect(card).toBeFocused();
+      await screenshot(page, info, "live-history.png");
+      await pick(page, [1]); await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+      await expect(page.getByRole("status").first()).toContainText("An item already belongs to another export"); expect(await control("counts")).toMatchObject({ batches: 1, memberships: 8 });
+    });
+
+    test("partial selection, all fifteen editable fields, manual precedence and stale/failure recovery", async ({ page }, info) => {
+      await control("reset", { configured: true }); await pick(page, [0], true);
+      await page.getByRole("button", { name: `Remove item ${item(0,1)}`, exact: true }).click(); await preview(page); await expect(page.locator("tbody tr")).toHaveCount(1);
+      const values: Record<string, string> = { A: "Manual order", C: "2", D: "Manual Unicode Tên", E: "Manual SKU", F: "Manual ref", G: "Synthetic Manual Recipient", H: "123 Fixture Street, Unit 4", J: "Toronto", K: "M5V2T6", L: "ON", M: "CA", O: "https://assets.example.invalid/manual-art.png", Q: "https://assets.example.invalid/manual-mock.png", AO: "express", AS: "123" };
+      for (const field of fields) {
+        const name = `${field.label} for item ${item(0)}`;
+        if (field.key === "AO") await page.getByRole("combobox", { name, exact: true }).selectOption(values[field.key]);
+        else await page.getByRole("textbox", { name, exact: true }).fill(values[field.key]);
+      }
+      await page.getByRole("button", { name: "Save corrections and refresh" }).click(); await preview(page);
+      for (const field of fields) {
+        const cell = page.getByRole(field.key === "AO" ? "combobox" : "textbox", { name: `${field.label} for item ${item(0)}`, exact: true });
+        await expect(cell).toHaveValue(values[field.key]); await expect(cell.locator("..")).toContainText("Manual");
+      }
+      expect((await control("counts")).originalZip).toBeNull();
+      const reusable = await browserCall(page, "suppliers/bp/mappings"); expect(reusable.body.rules[0].sku).toBe("SYNTHETIC-BP-M-BLUE");
+      await page.getByRole("button", { name: `Use automatic Lineitem name for item ${item(0)}`, exact: true }).click();
+      await page.getByRole("button", { name: "Save corrections and refresh" }).click(); await preview(page);
+      await expect(page.getByRole("textbox", { name: `Lineitem name for item ${item(0)}`, exact: true })).toHaveValue('Synthetic, "Blue" Shirt');
+      await control("source", { mode: "changed" });
+      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+      await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+      await control("source", { mode: "unavailable" }); await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await idle(page);
+      await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled(); expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
+      await control("source", { mode: "changed" }); await preview(page);
+      await expect(page.getByRole("textbox", { name: `Lineitem name for item ${item(0)}`, exact: true })).toHaveValue("Changed synthetic source");
+      await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${item(0)}`, exact: true })).toHaveValue("M5V2T6");
+      await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled(); await screenshot(page, info, "live-stale-recovery.png");
+    });
+
+    test("actual authorization and CSRF denial hide shipping details and leave no new batch", async ({ page, context }, info) => {
+      await control("reset", { configured: true }); await pick(page, [1]);
+      const denied = await browserCall(page, "drafts", "POST", { shopId: "8", expectedConnectionRevision: 1, selection: [{ receiptId: receipt(1), transactionId: item(1) }] }, false);
+      expect(denied.status).toBe(403); expect(denied.body.code).toBe("csrf_denied");
+      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+      await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
+      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /View items and original file/ }).click();
+      await expect(page.getByRole("dialog")).toBeVisible(); await control("authority", { owner: false });
+      await page.getByRole("button", { name: "Download original CSV" }).click();
+      await expect(page.getByText("Current access could not be confirmed. Private fulfillment details are hidden. Check your session.", { exact: true })).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByText("Synthetic Recipient", { exact: true })).toHaveCount(0);
+      expect((await browserCall(page, "batches")).status).toBe(403); expect(await control("counts")).toMatchObject({ batches: 1, memberships: 1 });
+      const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
+      for (const value of ["Synthetic Recipient", "123 Fixture Street", fixture().accessToken, fixture().refreshToken]) expect(storage.includes(value)).toBe(false);
+      await screenshot(page, info, "live-authority-denied.png");
+      await session(context, true); await page.goto("/fulfillment/new"); await expect(page.getByText("Fulfillment is currently available to workspace Owners only.")).toBeVisible();
+      await context.clearCookies(); await page.goto("/fulfillment/settings"); await expect(page).toHaveURL(/\/login\?returnTo=%2Ffulfillment%2Fsettings$/);
+    });
+  });
+}

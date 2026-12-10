@@ -3,8 +3,8 @@ import { readFileSync, lstatSync } from "node:fs";
 import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { FulfillmentFixture, csvHeader } from "./fulfillment-fixture.ts";
+import { fulfillmentLiveTests } from "./fulfillment-live";
 
-test.skip(process.env.APP_SESSION_E2E_PROFILE !== "012", "Requires the owned synthetic fulfillment run");
 async function session(context: BrowserContext) {
   const path = process.env.APP_SESSION_FIXTURE_PATH!;
   if (!path || !/bp-fe-session-[^/]+\/fixture\.json$/.test(path) || (lstatSync(path).mode & 0o777) !== 0o600) throw new Error("Owned synthetic012 session fixture required");
@@ -41,6 +41,8 @@ async function screenshot(page: Page, path: string) {
   await page.screenshot({ path, fullPage: true });
 }
 
+test.describe("test-only UI fixtures", () => {
+test.skip(process.env.APP_SESSION_E2E_PROFILE !== "012", "Requires the synthetic UI-only profile");
 test.beforeEach(async ({ context }) => { await session(context); });
 
 test("Owner settings save independently, preserve code01, resolve variants, reject duplicate rules and preview catalog", async ({ page }, info) => {
@@ -172,14 +174,6 @@ test("stale preview requires refresh; denied history hides private drawer conten
   await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByText("Synthetic Recipient", { exact: true })).toHaveCount(0);
 });
 
-test("deployed boundary remains unavailable without interception and anonymous routes require session", async ({ page, context }, info) => {
-  await page.goto("/fulfillment/new");
-  await expect(page.getByRole("status").first()).toContainText("Fulfillment is not available yet");
-  await expect(page.getByRole("button", { name: "Load items", exact: true })).toHaveCount(0);
-  const response = await page.request.post("/api/app/fulfillment/drafts", { data: {} }); expect(response.status()).toBe(503); expect(response.headers()["cache-control"]).toBe("private, no-store");
-  await screenshot(page, info.outputPath("fail-closed.png"));
-  await context.clearCookies(); await page.goto("/fulfillment/settings"); await expect(page).toHaveURL(/\/login\?returnTo=%2Ffulfillment%2Fsettings$/);
-});
 
 test("first assignment can be enabled before settings exist; paged catalog remains searchable", async ({ page }) => {
   const fixture = new FulfillmentFixture();
@@ -250,3 +244,6 @@ for (const replacement of ["file", "paste"] as const) {
     await expect(page.locator("li").filter({ hasText: "OLDER-A" })).toHaveCount(0);
   });
 }
+});
+
+fulfillmentLiveTests();
