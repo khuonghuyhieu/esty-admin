@@ -7,7 +7,10 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 if (process.versions.node.split('.')[0] !== '24') throw new Error('Use approved Node24.');
-for (const port of [55442,4312]) {
+const args = process.argv.slice(2);
+if (args.some(arg => arg !== '--etsy-file') || args.length > 1) throw new Error('Use only --etsy-file for the isolated file-import lane.');
+const pgPort = args.includes('--etsy-file') ? 55446 : 55442, apiPort = args.includes('--etsy-file') ? 4316 : 4312;
+for (const port of [pgPort,apiPort]) {
   const server = createServer();
   await new Promise((resolve,reject) => { server.once('error',reject); server.listen(port,'127.0.0.1',resolve); });
   await new Promise((resolve,reject) => server.close(error => error ? reject(error) : resolve()));
@@ -23,13 +26,13 @@ let id;
 try {
   if (docker(['ps','-a','--filter',`name=^/${name}$`,'--format','{{.ID}}']).trim()) throw new Error('Name collision; no adoption.');
   id = docker(['run','--detach','--pull=never','--name',name,'--label',`esty.bp.owner=${name}`,
-    '--publish','127.0.0.1:55442:5432','--tmpfs','/var/lib/postgresql/data:rw,noexec,nosuid,size=256m',
+    '--publish',`127.0.0.1:${pgPort}:5432`,'--tmpfs','/var/lib/postgresql/data:rw,noexec,nosuid,size=256m',
     '--env','POSTGRES_PASSWORD','--env','POSTGRES_DB=etsy_fixture','postgres:17-alpine'],{env:{...environment,POSTGRES_PASSWORD:password},timeout:30000}).trim();
-  if (!/^[a-f0-9]{64}$/.test(id) || docker(['port',id,'5432/tcp']).trim() !== '127.0.0.1:55442') throw new Error('Fixture binding mismatch.');
-  await writeFile(join(directory,'fixture.json'),JSON.stringify({name,id,port:55442,password}),{mode:0o600,flag:'wx'});
+  if (!/^[a-f0-9]{64}$/.test(id) || docker(['port',id,'5432/tcp']).trim() !== `127.0.0.1:${pgPort}`) throw new Error('Fixture binding mismatch.');
+  await writeFile(join(directory,'fixture.json'),JSON.stringify({name,id,port:pgPort,password}),{mode:0o600,flag:'wx'});
   const ready = spawnSync('docker',['exec',id,'sh','-c','for i in 1 2 3 4 5; do pg_isready -U postgres -d etsy_fixture >/dev/null && exit 0; sleep 1; done; exit 1'],{env:environment,timeout:10000,stdio:'ignore'});
   if (ready.status !== 0) throw new Error('Fixture not ready.');
-  console.log(`Owned BP PostgreSQL ${name}:55442; API:4312; tmpfs only.`);
+  console.log(`Owned BP PostgreSQL ${name}:${pgPort}; API:${apiPort}; tmpfs only.`);
   const result = spawnSync(process.execPath,['--test','apps/api/build/tests/fulfillment.test.js'],{
     cwd:fileURLToPath(new URL('../../../',import.meta.url)),env:{...environment,BP_TEST_FIXTURE_DIRECTORY:directory},stdio:'inherit',timeout:180000 });
   process.exitCode = result.status ?? 1;

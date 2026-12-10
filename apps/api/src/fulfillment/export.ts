@@ -5,6 +5,7 @@ import { record, uuid } from '../app-foundation/application/validation.js';
 import { fields, revision, type Row, type Schema } from './configuration.js';
 import { FulfillmentDrafts } from './drafts.js';
 import { projectItem, fieldIssue, consistentReceipts } from './preview.js';
+import { importedForItem } from './imported-facts.js';
 
 export const csvHeaders = 'Name,Email,Lineitem quantity,Lineitem name,Lineitem sku,Reference Sku,Shipping Name,Shipping Address1,Shipping Address2,Shipping City,Shipping Zip,Shipping Province,Shipping Country,Shipping Phone,Design front url,Design back url,Mockup front url,Mockup back url,Design left sleeve,Design right sleeve,Design front oversize,Design back oversize,Design neck,Design pouch pocket,Design hood,Design left hem,Design right hem,Design Yoke,Mockup left sleeve,Mockup right sleeve,Mockup front oversize,Mockup back oversize,Mockup neck,Mockup pouch pocket,Mockup hood,Mockup Left Hem,Mockup Right Hem,Mockup Yoke,Unit Amount,Currency,Shipping method,IOSS Number,Store name,Shipping label file,Reference item id,Production Service,Additional Services,Design Left Front Leg,Design Left Back Leg,Design Right Front Leg,Design Right Back Leg,Mockup Front Legs,Mockup Back Legs,Design Visor,Design Left Side,Design Right Side,Mockup Visor,Mockup Left Side,Mockup Right Side,Design Front Layer,Design Background Layer,Mockup Front Layer,Mockup Background Layer'.split(',');
 const positions = [0,2,3,4,5,6,7,9,10,11,12,14,16,40,44];
@@ -45,7 +46,7 @@ export async function exportDraft(drafts: FulfillmentDrafts, identity: VerifiedI
   const pending = draft.view.selection.filter(item => !validation.checked.includes(item.transactionId)).slice(0,4);
   const source = await drafts.etsy.fulfillmentRead(identity,draft.view.connectionRevision,draft.view.shopId,pending,signal);
   for (const item of source.items) {
-    if (projectItem(item,config,draft.view.edits).fingerprint !== draft.facts[item.transactionId]) throw new AppError('stale_preview');
+    if (projectItem(item,config,draft.view.edits,importedForItem(draft.importedFacts,item)).fingerprint !== draft.facts[item.transactionId]) throw new AppError('stale_preview');
   }
   return repo.transaction(identity,signal,async client => {
     await source.currentGrant(client);

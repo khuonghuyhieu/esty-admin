@@ -263,7 +263,7 @@ export async function readOwnedEtsyFixture(): Promise<OwnedEtsyFixture> {
   const owned = JSON.parse(await readFile(marker, 'utf8')) as OwnedEtsyFixture;
   assert.match(owned.name, fulfillment ? /^esty-bp-[a-f0-9]{16}$/ : /^esty-etsy-[a-f0-9]{16}$/);
   assert.match(owned.id, /^[a-f0-9]{64}$/);
-  if (fulfillment) assert.equal(owned.port,55442);
+  if (fulfillment) assert.ok([55442,55446].includes(owned.port));
   else assert.ok(Number.isInteger(owned.port) && owned.port > 1024 && ![54322, 55432, 55433, 55440, 55441, 55442, 55443, 55444,
     55532, 55540, 55541, 55542, 55543, 55544, 55644].includes(owned.port));
   assert.equal(execFileSync('docker', ['inspect', '--format', `{{index .Config.Labels "${fulfillment ? 'esty.bp.owner' : 'esty.etsy.owner'}"}}`, owned.id],
@@ -409,7 +409,7 @@ export async function etsyFixture(t: TestContext, etsyConfig: EtsyConfig) {
   config.etsy = etsyConfig;
   const app = await createApplication(config);
   closeApp = () => app.close();
-  await app.listen(process.env.BP_TEST_FIXTURE_DIRECTORY ? 4312 : 0, '127.0.0.1');
+  await app.listen(process.env.BP_TEST_FIXTURE_DIRECTORY ? (owned.port === 55446 ? 4316 : 4312) : 0, '127.0.0.1');
   const origin = await app.getUrl();
   allowed.add(origin);
   const secondApp = await createApplication(config);
