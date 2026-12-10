@@ -44,6 +44,10 @@ export function pickerResponse(value: unknown, query: URLSearchParams): PickerRe
     previousReceipt = BigInt(order.receiptId);
     for (const item of order.items) {
       if (item.receiptId !== order.receiptId || transactions.has(item.transactionId)) return null;
+      if (item.details?.thumbnail) {
+        const url = new URL(item.details.thumbnail.url);
+        if (url.protocol !== "https:" || url.username || url.password || url.hash) return null;
+      }
       transactions.add(item.transactionId);
     }
   }

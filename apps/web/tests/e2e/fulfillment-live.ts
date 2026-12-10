@@ -90,7 +90,87 @@ export function fulfillmentLiveTests() {
   test.describe("actual browser → Next BFF → Nest → isolated PostgreSQL", () => {
     test.skip(process.env.APP_SESSION_E2E_PROFILE !== "012-live", "Requires actual Nest/PostgreSQL and synthetic Etsy/Auth");
     test.setTimeout(120000);
-    test.beforeEach(async ({ context }) => { await control("reset"); await session(context); });
+    test.beforeEach(async ({ context }) => {
+      await control("reset"); await session(context);
+      // Synthetic image bytes only. No real Etsy/CDN or other external browser request.
+      await context.route("https://**/*", route => route.abort());
+      await context.route(/^https:\/\/i\.etsystatic\.com\/fixture-picker\/purchased-[ab]\.png$/, route => route.fulfill({
+        status: 200, contentType: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#f6f5f1"/><path d="M26 15 12 25 20 38 26 34V65H54V34L60 38 68 25 54 15 47 20H33Z" fill="${route.request().url().endsWith("b.png") ? "#377b65" : "#447ca5"}" stroke="#263d5b" stroke-width="2"/></svg>`,
+      }));
+    });
+
+    test("picker enrichment shows exact sibling thumbnails and limited locality without changing review sources", async ({ page }, info) => {
+      await control("reset", { configured: true }); await control("picker-details");
+      await page.goto("/fulfillment/new");
+      const before = await control("counts");
+      const legacy = await browserCall(page, `etsy/orders?shopId=8&expectedConnectionRevision=${before.connectionRevision}&limit=5`);
+      expect(legacy.status).toBe(200); expect(legacy.cache).toBe("private, no-store");
+      expect(legacy.body.orders[0]).not.toHaveProperty("deliveryLocality");
+      expect(legacy.body.orders[0].items[0]).not.toHaveProperty("details");
+      const { unavailableVariantItems: legacyWarnings, ...legacyCanonical } = legacy.body;
+      expect(legacyWarnings).toEqual([]);
+      await info.attach("legacy-picker.json", { body: Buffer.from(JSON.stringify(legacyCanonical)), contentType: "application/json" });
+      expect(await control("counts")).toMatchObject({ receiptPages: 1, imageBatches: 0, receiptDetails: 0 });
+      const loaded = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
+      await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+      const response = await loaded; expect(response.status()).toBe(200);
+      expect(new URL(response.url()).searchParams.get("include")).toBe("picker_details");
+      const body = await response.json();
+      expect(body.orders[0].items.map((row: { details: { thumbnail: { imageId: string } } }) => row.details.thumbnail.imageId))
+        .toEqual(["9007199254742002", "9007199254742003"]);
+      expect(await control("counts")).toMatchObject({ receiptPages: 2, imageBatches: 1, receiptDetails: 0, batchListingIds: ["9007199254742001"] });
+      const first = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true });
+      const second = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true });
+      const firstRow = first.locator(".."), secondRow = second.locator("..");
+      await expect(firstRow.getByRole("img")).toHaveAttribute("src", "https://i.etsystatic.com/fixture-picker/purchased-a.png");
+      await expect(secondRow.getByRole("img")).toHaveAttribute("src", "https://i.etsystatic.com/fixture-picker/purchased-b.png");
+      await expect(firstRow.getByRole("img")).toHaveAttribute("loading", "lazy");
+      await expect(firstRow.getByRole("img")).toHaveAttribute("referrerpolicy", "no-referrer");
+      await expect.poll(() => firstRow.getByRole("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(80);
+      await expect(firstRow.getByText("Delivery: Boston, MA, US", { exact: true })).toBeVisible();
+      await expect(firstRow.getByText("Shipping: standard · Upgrade: express", { exact: true })).toBeVisible();
+      await expect(secondRow.getByText("Shipping method unavailable", { exact: true })).toBeVisible();
+      await expect(page.getByText("Delivery locality unavailable", { exact: true })).toHaveCount(2);
+      for (const privateValue of ["Synthetic Recipient", "123 Fixture Street", "02108"]) expect(await page.locator("body").innerText()).not.toContain(privateValue);
+      await first.focus(); await first.press("Space"); await expect(first).toBeChecked(); await second.check();
+      await screenshot(page, info, "picker-enriched.png");
+      await page.getByRole("button", { name: "Next page of items" }).click(); await idle(page);
+      await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(5)})`, exact: true }).check();
+      await expect(page.getByText("3 items selected", { exact: true })).toBeVisible();
+      const created = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/app/fulfillment/drafts");
+      await page.getByRole("button", { name: "Review selected items" }).click(); await preview(page);
+      expect((await created).postDataJSON().selection).toEqual([
+        { receiptId: receipt(0), transactionId: item(0) }, { receiptId: receipt(0), transactionId: item(0, 1) },
+        { receiptId: receipt(5), transactionId: item(5) },
+      ]);
+      await expect(page.getByRole("textbox", { name: `Shipping Name for item ${item(0)}`, exact: true })).toHaveValue("Synthetic Recipient");
+      await expect(page.getByRole("textbox", { name: `Mockup front url for item ${item(0)}`, exact: true })).toHaveValue("https://assets.example.invalid/purchased.png");
+      await expect(page.getByRole("textbox", { name: `Mockup front url for item ${item(0, 1)}`, exact: true })).toHaveValue("https://assets.example.invalid/purchased-b.png");
+      await expect(page.getByRole("textbox", { name: `Design front url for item ${item(0)}`, exact: true })).toHaveValue("https://assets.example.invalid/front-01.png");
+      await screenshot(page, info, "picker-enriched-review.png");
+    });
+
+    test("missing, failed and browser-unloadable picker images never remove or disable items", async ({ page }, info) => {
+      await control("reset", { configured: true }); await control("picker-details"); await control("picker-images", { mode: "partial" });
+      await page.route("https://i.etsystatic.com/fixture-picker/purchased-a.png", route => route.abort());
+      await page.goto("/fulfillment/new"); await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+      const first = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true });
+      const second = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true });
+      await expect(first.locator("..").getByText("Image unavailable", { exact: true })).toBeVisible();
+      await expect(second.locator("..").getByText("Image unavailable", { exact: true })).toBeVisible();
+      await first.check(); await second.check();
+      await control("picker-images", { mode: "failed" });
+      const loaded = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
+      await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+      expect((await loaded).status()).toBe(200);
+      await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
+      await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(10);
+      await expect(first).toBeChecked(); await expect(second).toBeChecked();
+      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
+      expect(await control("counts")).toMatchObject({ receiptPages: 2, imageBatches: 2, receiptDetails: 0, batches: 0, memberships: 0 });
+      await screenshot(page, info, "picker-images-unavailable.png");
+    });
 
     test("Load items recovers actual credential refresh only after an explicit fresh-page retry", async ({ page }, info) => {
       await control("reset", { configured: true });
@@ -193,7 +273,7 @@ export function fulfillmentLiveTests() {
           const body = request.postDataJSON(); exportCalls.push({ path: url.pathname.replace("/api/app/fulfillment/", ""), expectedRevision: body.expectedRevision, idempotencyKey: body.idempotencyKey });
         }
       });
-      // No page.route/context.route interception: every fulfillment response comes from Nest.
+      // Only synthetic image bytes are intercepted; every fulfillment response comes from Nest.
       await page.goto("/fulfillment/settings");
       await page.getByRole("combobox", { name: "Connected Etsy shop", exact: true }).selectOption("8");
       await page.getByLabel("Use BurgerPrints for this shop").check();

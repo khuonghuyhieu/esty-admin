@@ -110,7 +110,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
     },
     items: async (shopId: string, expectedConnectionRevision: number, cursor?: string, maxCreated?: string): Promise<ItemPage> => {
       const result = await request<PickerResponse>(`etsy/orders?${new URLSearchParams({
-        shopId, expectedConnectionRevision: String(expectedConnectionRevision), limit: "5", ...(cursor ? { offset: cursor } : {}), ...(maxCreated ? { maxCreated } : {}),
+        shopId, expectedConnectionRevision: String(expectedConnectionRevision), limit: "5", include: "picker_details", ...(cursor ? { offset: cursor } : {}), ...(maxCreated ? { maxCreated } : {}),
       })}`);
       if (result.shopId !== shopId || result.connectionRevision !== expectedConnectionRevision) throw new FulfillmentFailure("revision_conflict");
       return { nextCursor: result.nextOffset, maxCreated: result.maxCreated, connectionRevision: result.connectionRevision,
@@ -118,6 +118,9 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
           title: item.title || "Untitled Etsy item", quantity: Number(item.quantity ?? 0), sku: item.sku ?? "",
           variants: item.variants.map(pair => ({ option: pair.name, value: pair.value })), priorExport: item.previousBatchId,
           variantsUnavailable: result.unavailableVariantItems.includes(item.transactionId),
+          thumbnail: item.details?.thumbnail ?? null,
+          deliveryLocality: [order.deliveryLocality?.city, order.deliveryLocality?.state, order.deliveryLocality?.country].filter(Boolean).join(", ") || null,
+          shippingMethod: item.details?.shippingMethod ?? null, shippingUpgrade: item.details?.shippingUpgrade ?? null,
           status: `${order.status ?? "Unknown status"} · ${order.isPaid ? "Paid" : "Not paid"} · ${order.isShipped ? "Shipped" : "Not shipped"}` }))) };
     },
     createDraft: async (shopId: string, expectedConnectionRevision: number, selection: Selection[]) => draftView(await request<Schemas["FulfillmentDraft"]>("drafts", "POST", { shopId, expectedConnectionRevision, selection } satisfies Schemas["FulfillmentDraftCreate"])),

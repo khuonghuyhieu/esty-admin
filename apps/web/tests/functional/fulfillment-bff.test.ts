@@ -197,3 +197,42 @@ test("picker display exceptions never relax mapping input or other response vali
     assert.equal((await handleFulfillmentRequest(request("suppliers/bp/mappings"), environment, async () => Response.json(mappings))).status, 503);
   }
 });
+
+function enrichedPicker(): PickerPage {
+  const page = pickerPage([{ name: "Personalization", value: "" }]);
+  page.orders[0].deliveryLocality = { city: "Boston", state: "MA", country: "US" };
+  page.orders[0].items[0].details = { shippingMethod: "standard", shippingUpgrade: "express",
+    thumbnail: { listingId: "9007199254742001", imageId: "9007199254742002", url: "https://i.etsystatic.com/fixture-picker/purchased-a.png" } };
+  page.orders[1].deliveryLocality = { city: null, state: null, country: null };
+  page.orders[1].items[0].details = { shippingMethod: null, shippingUpgrade: null, thumbnail: null };
+  return page;
+}
+test("explicit picker enrichment retains optional details alongside variation warnings and recoverable revision changes", async () => {
+  for (const suffix of ["&include=", "&include=all", "&include=picker_details&include=picker_details"]) {
+    assert.equal((await handleFulfillmentRequest(request(pickerPath + suffix), environment, noUpstream)).status, 400);
+  }
+  const page = enrichedPicker(), path = `${pickerPath}&include=picker_details`;
+  const response = await handleFulfillmentRequest(request(path), environment, async () => Response.json(page));
+  assert.equal(response.status, 200);
+  page.orders[0].items[0].variants = [];
+  assert.deepEqual(await response.json(), { ...page, unavailableVariantItems: ["9007199254741093"] });
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  page.connectionRevision = 2;
+  const changed = await handleFulfillmentRequest(request(path), environment, async () => Response.json(page));
+  assert.equal(changed.status, 409); assert.equal((await changed.json()).code, "connection_changed");
+});
+test("picker enrichment never admits private fields, unsafe image URLs or malformed purchased identities", async () => {
+  for (const mutate of [
+    (page: PickerPage) => { Object.assign(page.orders[0].deliveryLocality!, { street: "synthetic-private" }); },
+    (page: PickerPage) => { Object.assign(page.orders[0].items[0].details!, { recipientName: "synthetic-private" }); },
+    (page: PickerPage) => { page.orders[0].items[0].details!.thumbnail!.imageId = "9223372036854775808"; },
+    (page: PickerPage) => { Object.assign(page.orders[0].items[0].details!.thumbnail!, { listingId: 9007199254742001 }); },
+    ...["http://i.etsystatic.com/a.png", "https://user:secret@i.etsystatic.com/a.png", "https://i.etsystatic.com/a.png#fragment"]
+      .map(url => (page: PickerPage) => { page.orders[0].items[0].details!.thumbnail!.url = url; }),
+  ]) {
+    const page = enrichedPicker(); mutate(page);
+    const response = await handleFulfillmentRequest(request(`${pickerPath}&include=picker_details`), environment, async () => Response.json(page));
+    assert.equal(response.status, 503);
+    assert.equal(Object.hasOwn(await response.json(), "orders"), false);
+  }
+});
