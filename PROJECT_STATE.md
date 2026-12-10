@@ -1,5 +1,13 @@
 # Current handoff
 
+## PR35 native packaging repair — source/local freeze
+
+**READY_FOR_REVIEW / STOP WRITES**, coordinator `t1qn`; same `feat/bp-fulfillment-schema-bridge` worktree, published HEAD `6a6f8da6662c770416b18a92802e80941d139637`. The reported native CI failure is reproduced locally: upstream native build/operator stage succeeded, then packaging rejected the emitted registry. The one-line repair admits only `apps/api/src/config/fulfillment-transition.mjs`; no native map, general extension allowance or weaker inventory/hash policy.
+
+Compiler0; artifact suite49 passed/0 failed/0 skipped, including the failing-before regression. Fresh actual native build/assembly and permission-restricted runtime/operator/source import smoke passed, network attempts0. Five migrations, registered6 identity, Team/runtime/release authority, workflows and package/lock inputs are unchanged. The first smoke cwd/permission failure and automatic npm dependency-audit warning remain disclosed in [the repair evidence](specs/001-connectivity-foundation/plan.md#pr35-native-packaging-repair).
+
+Evidence/frozen file hashes: `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-pr35-native-0klo8wzp/`. Artifact `ec4e892453e2a024d69b2eee33af583cfce896f9c575a01bf7efb0f2601482b5` is Darwin/arm64 development-only, not clean Linux/published CI or hosted proof. No Git mutation, reviewer, provider/DB action or deployment occurred. The following predecessor block retains the earlier prepublication freeze evidence unchanged.
+
 ## Fulfillment five-to-six predecessor — source/local freeze
 
 **READY_FOR_REVIEW / STOP WRITES** for coordinator `t1qn`, independent worktree `esty-admin-fulfillment-schema-bridge`, branch `feat/bp-fulfillment-schema-bridge`, base `7fe89160ea1c6b02154f449b89ffe0485449841a`. No independent review, publication or production action occurred. [Design, exact identities and cumulative evidence](specs/001-connectivity-foundation/plan.md#fulfillment-exact-five-to-six-release-predecessor) · [Canonical checks and serial rollout](README.md#fulfillment-five-to-six-local-verification-and-release-order).

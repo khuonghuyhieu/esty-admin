@@ -178,6 +178,7 @@ function validateOutput(root: string, files: FileRecord[], arch: string, final: 
     const inside = path.slice('functions/index.func/'.length);
     if (inside === '.vc-config.json') continue;
     if (!(inside.startsWith('apps/api/src/') && /\.js(?:\.map)?$/.test(inside)) && inside !== 'apps/api/package.json'
+      && inside !== 'apps/api/src/config/fulfillment-transition.mjs'
       && inside !== 'apps/api/config/hosted-target.example.json' && !inside.includes('node_modules/')) reject();
     if (/\.(?:node|so|dylib|dll|exe)$/i.test(inside)) reject();
   }
