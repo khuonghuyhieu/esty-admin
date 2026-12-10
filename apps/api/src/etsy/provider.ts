@@ -237,14 +237,14 @@ export class EtsyProvider {
     return projectOrderItems(result, boundReceipt);
   }
 
-  async ordersWithItems(tokens: EtsyTokens, shopId: string, input: Record<string, unknown>, signal: AbortSignal, pickerDetails = false) {
+  async ordersWithItems(tokens: EtsyTokens, shopId: string, input: Record<string, unknown>, signal: AbortSignal, pickerDetails = false, newest = false) {
     if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
     const page = ordersPage(input);
     const query = new URLSearchParams({ limit: String(page.limit), offset: page.offset, max_created: page.maxCreated,
-      sort_on: 'receipt_id', sort_order: 'asc' });
+      sort_on: newest ? 'created' : 'receipt_id', sort_order: newest ? 'desc' : 'asc' });
     const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts?${query}`,
       { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal, false, undefined, ordersDiagnostic.getStore());
-    return projectOrders(result, page, pickerDetails);
+    return projectOrders(result, page, pickerDetails, newest);
   }
 
   async fulfillmentPickerImages(tokens: EtsyTokens, pairs: ReadonlyArray<{ listingId: string; imageId: string }>,

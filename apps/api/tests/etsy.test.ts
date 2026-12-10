@@ -774,6 +774,65 @@ test('orders with items refuse incomplete pages, invalid items, cutoff violation
   assert.equal(cancelled, true);
 });
 
+test('newest picker sorts across the shop before pagination, accepts timestamp ties and refreshes only a fresh cutoff', async t => {
+  let now = 1750000000;
+  t.mock.method(Date, 'now', () => now * 1000);
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const rows = [
+    { receipt_id: '9007199254740995', create_timestamp: now - 86400, status: 'canceled', transactions: [] },
+    { receipt_id: '9007199254740999', create_timestamp: now, status: 'open', transactions: [] },
+    { receipt_id: '9007199254740993', create_timestamp: now, status: 'paid', transactions: [] },
+  ];
+  const calls: string[] = [];
+  const provider = new EtsyProvider(config, async url => {
+    calls.push(url);
+    const query = new URL(url).searchParams;
+    assert.deepEqual([...query.keys()].sort(), ['limit', 'max_created', 'offset', 'sort_on', 'sort_order']);
+    assert.equal(query.get('sort_on'), 'created'); assert.equal(query.get('sort_order'), 'desc');
+    const eligible = rows.filter(row => row.create_timestamp <= Number(query.get('max_created')))
+      .sort((a, b) => b.create_timestamp - a.create_timestamp);
+    const offset = Number(query.get('offset')), limit = Number(query.get('limit'));
+    return new Response(JSON.stringify({ count: eligible.length, results: eligible.slice(offset, offset + limit) })
+      .replaceAll('"9007199254740999"', '9007199254740999'));
+  });
+  const first = await provider.ordersWithItems(tokens, '8', { limit: 2, offset: '0', maxCreated: null }, signal(), false, true);
+  assert.deepEqual(first.results.map(row => row.receipt_id), ['9007199254740999', '9007199254740993']);
+  assert.deepEqual(first.results.map(row => row.create_timestamp), ['1750000000', '1750000000']);
+  assert.equal(first.nextOffset, '2'); assert.equal(first.count, '3');
+  now++;
+  rows.push({ receipt_id: '9007199254741000', create_timestamp: now, status: 'open', transactions: [] });
+  const next = await provider.ordersWithItems(tokens, '8', { limit: 2, offset: first.nextOffset, maxCreated: first.maxCreated }, signal(), false, true);
+  assert.deepEqual(next.results.map(row => row.receipt_id), ['9007199254740995']);
+  assert.equal(next.results[0]!.status, 'canceled'); assert.equal(next.nextOffset, null);
+  assert.equal(next.count, '3'); assert.equal(next.maxCreated, first.maxCreated);
+  const fresh = await provider.ordersWithItems(tokens, '8', { limit: 2, offset: '0', maxCreated: null }, signal(), false, true);
+  assert.deepEqual(fresh.results.map(row => row.receipt_id), ['9007199254741000', '9007199254740999']);
+  assert.equal(fresh.count, '4'); assert.equal(fresh.maxCreated, '1750000001');
+  assert.equal(calls.length, 3);
+  rows.reverse();
+  const reversedTie = await provider.ordersWithItems(tokens, '8', { limit: 2, offset: '0', maxCreated: first.maxCreated }, signal(), false, true);
+  assert.deepEqual(reversedTie.results.map(row => row.receipt_id), ['9007199254740993', '9007199254740999']);
+});
+
+test('newest picker refuses nonmonotonic timestamps, duplicate receipts and invalid creation bounds', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const row = { receipt_id: '9007199254740993', create_timestamp: 1700000000, transactions: [] };
+  for (const results of [
+    [row, { ...row, receipt_id: '9007199254740994', create_timestamp: 1700000001 }],
+    [row, row],
+    [{ ...row, create_timestamp: null }],
+    [{ ...row, create_timestamp: '01700000000' }],
+    [{ ...row, create_timestamp: 946684799 }],
+    [{ ...row, create_timestamp: 1750000001 }],
+  ]) {
+    const provider = new EtsyProvider(config, async () => Response.json({ count: results.length, results }));
+    await assert.rejects(provider.ordersWithItems(tokens, '8', { limit: 2, offset: '0', maxCreated: '1750000000' }, signal(), false, true),
+      { code: 'upstream_unavailable' });
+  }
+});
+
 test('orders diagnostics correlate native HTTP failures with bounded private structure and preserve public behavior', async t => {
   const sentinel = 'SECRET_PII_SENTINEL_diagnostic_no_echo', workspaceId = randomUUID(), connectionId = randomUUID();
   const tokens = { accessToken: `7.${sentinel}`, refreshToken: sentinel, tokenType: 'Bearer' as const,

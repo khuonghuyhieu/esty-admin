@@ -128,13 +128,14 @@ export class FulfillmentService {
     });
   }
   async orders(identity: VerifiedIdentity, query: unknown, signal: AbortSignal): Promise<Schema['FulfillmentOrders']> {
-    const input = record(query,['shopId','expectedConnectionRevision','limit','offset','maxCreated','include'],['shopId','expectedConnectionRevision']);
+    const input = record(query,['shopId','expectedConnectionRevision','limit','offset','maxCreated','include','sort'],['shopId','expectedConnectionRevision']);
     if (typeof input.shopId !== 'string' || typeof input.expectedConnectionRevision !== 'string' || !/^\d+$/.test(input.expectedConnectionRevision)
-      || (input.include !== undefined && input.include !== 'picker_details')) throw new AppError('invalid_request');
-    const pickerDetails = input.include === 'picker_details';
+      || (input.include !== undefined && input.include !== 'picker_details')
+      || (input.sort !== undefined && input.sort !== 'newest')) throw new AppError('invalid_request');
+    const pickerDetails = input.include === 'picker_details', newest = input.sort === 'newest';
     const shop = etsyId(input.shopId), expected = revision(Number(input.expectedConnectionRevision));
     await this.repo.transaction(identity,signal,client => this.repo.scope(client,shop,expected));
-    const page = await this.etsy.ordersWithItems(identity,{expectedRevision:expected,limit:Number(input.limit ?? '5'),offset:input.offset ?? '0',maxCreated:input.maxCreated ?? null},signal,pickerDetails);
+    const page = await this.etsy.ordersWithItems(identity,{expectedRevision:expected,limit:Number(input.limit ?? '5'),offset:input.offset ?? '0',maxCreated:input.maxCreated ?? null},signal,pickerDetails,newest);
     if (page.shopId !== shop) throw new AppError('forbidden');
     return this.repo.transaction(identity,signal,async client => {
       await this.repo.scope(client,shop,page.revision);
@@ -142,6 +143,7 @@ export class FulfillmentService {
       const prior = (await client.query<{transaction_id:string;batch_id:string}>('SELECT transaction_id,batch_id FROM app_private.bp_export_memberships WHERE workspace_id=$1 AND shop_id=$2 AND transaction_id=ANY($3::bigint[])',[this.repo.workspaceId,shop,ids])).rows;
       return {shopId:shop,connectionRevision:page.revision,count:page.count,offset:page.offset,maxCreated:page.maxCreated,nextOffset:page.nextOffset,
         orders:page.results.map(order => ({receiptId:order.receipt_id,status:order.status ?? null,isPaid:order.is_paid ?? null,isShipped:order.is_shipped ?? null,
+          ...(newest ? {createdAt:order.create_timestamp} : {}),
           ...(pickerDetails ? {deliveryLocality:order.deliveryLocality} : {}),
           items:order.transactions.map(item => {
             const url = page.images?.[`${item.listing_id}/${item.listing_image_id}`];

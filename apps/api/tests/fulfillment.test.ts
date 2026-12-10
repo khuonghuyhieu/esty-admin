@@ -64,6 +64,7 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
   const receipts = Array.from({length:10},(_,index) => bpReceipt(index));
   let providerReads=0, changedTitle=false, wrongImage=false, missingImage=false, revoke=false, rateLimit=false;
   let pickerPage: unknown, batchStatus = 200, batchReads = 0, duringImages: (() => Promise<void>) | undefined;
+  const receiptQueries: URLSearchParams[] = [];
   let batchImages: unknown = { results: [{ listing_id: '9007199254742001', images: [
     { listing_image_id: '1', url_170x135: 'https://assets.example.invalid/primary.png' },
     { listing_id: '9007199254742001', listing_image_id: '9007199254742002', url_170x135: 'https://assets.example.invalid/purchased-a.png' },
@@ -72,8 +73,13 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
   f.state.handler = async (req,res) => {
     const url = new URL(req.url!,'https://api.etsy.com');
     if (url.pathname === '/v3/application/shops/8/receipts') {
-      providerReads++; const offset=Number(url.searchParams.get('offset')),limit=Number(url.searchParams.get('limit'));
-      res.end(JSON.stringify(pickerPage ?? {count:receipts.length,results:receipts.slice(offset,offset+limit)})); return true;
+      providerReads++; receiptQueries.push(url.searchParams);
+      const offset=Number(url.searchParams.get('offset')),limit=Number(url.searchParams.get('limit'));
+      const eligible=receipts.filter(row=>row.create_timestamp<=Number(url.searchParams.get('max_created')));
+      eligible.sort(url.searchParams.get('sort_on')==='created'
+        ? (a,b)=>b.create_timestamp-a.create_timestamp
+        : (a,b)=>BigInt(a.receipt_id)<BigInt(b.receipt_id) ? -1 : 1);
+      res.end(JSON.stringify(pickerPage ?? {count:eligible.length,results:eligible.slice(offset,offset+limit)})); return true;
     }
     if (url.pathname === '/v3/application/listings/batch') {
       batchReads++;
@@ -162,6 +168,56 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const invalid=await create([{receiptId:select(0).receiptId,transactionId:select(1).transactionId}]);
     assert.equal((await call(`/drafts/${invalid.id}/preview`,'POST',{expectedRevision:invalid.revision})).body.code,'invalid_request');
   });
+  await t.test('newest mode is additive, keeps a cutoff across pages and sees later sales only on fresh load',async()=>{
+    const original=receipts.map(row=>row.create_timestamp), before=providerReads, imagesBefore=batchReads;
+    receipts[8]!.create_timestamp=receipts[9]!.create_timestamp=Math.floor(Date.now()/1000)-1;
+    try {
+      const first=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&sort=newest&include=picker_details');
+      assert.deepEqual(first.orders.map(row=>row.receiptId),[8,9,7,6,5].map(index=>select(index).receiptId));
+      assert.equal(first.orders[0]!.createdAt,first.orders[1]!.createdAt);
+      assert.equal(first.orders[0]!.createdAt,String(receipts[8]!.create_timestamp));
+      assert.equal(first.orders[0]!.items[0]!.details?.thumbnail?.imageId,'9007199254742002');
+      const inserted={...bpReceipt(10),create_timestamp:Number(first.maxCreated)+1};
+      // Exercise the real Nest cutoff alongside PostgreSQL/Auth clocks, not a replaced runtime clock.
+      while(Date.now()<inserted.create_timestamp*1000) {
+        await new Promise(resolve=>setTimeout(resolve,inserted.create_timestamp*1000-Date.now()));
+      }
+      receipts.push(inserted);
+      const next=await ok(`/etsy/orders?shopId=8&expectedConnectionRevision=1&sort=newest&include=picker_details&offset=${first.nextOffset}&maxCreated=${first.maxCreated}`);
+      assert.deepEqual(next.orders.map(row=>row.receiptId),[4,3,2,1,0].map(index=>select(index).receiptId));
+      assert.equal(next.orders[3]!.status,'canceled'); assert.equal(next.maxCreated,first.maxCreated);
+      assert.equal(first.count,'10'); assert.equal(next.count,'10'); assert.equal(next.nextOffset,null);
+      const fresh=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&sort=newest&include=picker_details');
+      assert.equal(fresh.orders[0]!.receiptId,inserted.receipt_id); assert.equal(fresh.count,'11');
+      assert.ok(BigInt(fresh.maxCreated)>BigInt(first.maxCreated));
+      assert.equal(providerReads-before,3); assert.equal(batchReads-imagesBefore,3);
+      for(const query of receiptQueries.slice(-3)) {
+        assert.equal(query.get('sort_on'),'created'); assert.equal(query.get('sort_order'),'desc');
+        assert.deepEqual([...query.keys()].sort(),['limit','max_created','offset','sort_on','sort_order']);
+      }
+      const beforeInvalid=providerReads;
+      assert.equal((await call('/etsy/orders?shopId=8&expectedConnectionRevision=1&sort=oldest')).status,400);
+      for(const actor of ['member','foreign'] as const) {
+        assert.equal((await call('/etsy/orders?shopId=8&expectedConnectionRevision=1&sort=newest','GET',undefined,actor)).status,403);
+      }
+      assert.equal(providerReads,beforeInvalid);
+      const diagnostic=async(body:unknown)=>fetch(f.origin+'/v1/app/integrations/etsy/orders-with-items',{
+        method:'POST',headers:{Authorization:`Bearer ${f.technical}`,'X-App-Access-Token':f.tokens.owner,'Content-Type':'application/json'},
+        body:JSON.stringify(body),signal:AbortSignal.timeout(10000),
+      });
+      const request={expectedRevision:1,limit:5,offset:'0',maxCreated:null};
+      const legacy=await diagnostic(request); assert.equal(legacy.status,200);
+      const page=await legacy.json() as {results:Array<{receipt_id:string}>};
+      assert.deepEqual(page.results.map(row=>row.receipt_id),[0,1,2,3,4].map(index=>select(index).receiptId));
+      assert.equal(receiptQueries.at(-1)!.get('sort_on'),'receipt_id');
+      assert.equal(receiptQueries.at(-1)!.get('sort_order'),'asc');
+      assert.equal((await diagnostic({...request,sort:'newest'})).status,400);
+      assert.equal(providerReads,beforeInvalid+1);
+    } finally {
+      receipts.splice(10);
+      receipts.forEach((row,index)=>{row.create_timestamp=original[index]!;});
+    }
+  });
   await t.test('opt-in picker uses one receipt page and one exact image batch, never disclosing full shipping details',async()=>{
     const source = structuredClone(receipts.slice(0,5));
     source[0]!.transactions[1]!.listing_image_id='9007199254742003';
@@ -170,6 +226,7 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const page=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&limit=5&include=picker_details');
     assert.equal(providerReads-before,1);assert.equal(batchReads-imagesBefore,1);
     assert.equal(page.nextOffset,'5');assert.equal(page.orders[1]!.status,'canceled');
+    assert.equal(Object.hasOwn(page.orders[0]!,'createdAt'),false);
     assert.deepEqual(page.orders[0]!.deliveryLocality,{city:'Boston',state:'MA',country:'US'});
     assert.deepEqual(page.orders[0]!.items.map(item=>item.details?.thumbnail),[
       {listingId:'9007199254742001',imageId:'9007199254742002',url:'https://assets.example.invalid/purchased-a.png'},

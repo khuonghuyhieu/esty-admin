@@ -596,14 +596,14 @@ export class EtsyService {
     }
   }
 
-  async ordersWithItems(identity: VerifiedIdentity, body: unknown, signal: AbortSignal, pickerDetails = false) {
+  async ordersWithItems(identity: VerifiedIdentity, body: unknown, signal: AbortSignal, pickerDetails = false, newest = false) {
     const input = record(body, ['expectedRevision', 'limit', 'offset', 'maxCreated']);
     const expected = this.expected(input.expectedRevision), page = ordersPage(input);
     const diagnostic = ordersDiagnostic.getStore();
     diagnostic?.enter('read_grant');
     const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
     try {
-      const result = await this.provider.ordersWithItems(tokens, connection.intended_shop_id, page, signal, pickerDetails);
+      const result = await this.provider.ordersWithItems(tokens, connection.intended_shop_id, page, signal, pickerDetails, newest);
       let images: Record<string, string | null> = {};
       if (pickerDetails) {
         const pairs = result.results.flatMap(order => order.transactions.flatMap(item =>

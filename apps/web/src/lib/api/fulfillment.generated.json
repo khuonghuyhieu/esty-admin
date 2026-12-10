@@ -1114,6 +1114,10 @@
       },
       "deliveryLocality": {
         "$ref": "#/components/schemas/FulfillmentDeliveryLocality"
+      },
+      "createdAt": {
+        "description": "Exact Unix creation second; present only for sort=newest, nonincreasing within the page and no later than maxCreated. Same-second distinct receipt IDs may appear in either order.",
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
       }
     }
   },
