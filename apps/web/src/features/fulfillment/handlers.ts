@@ -6,6 +6,7 @@ import { SessionFailure } from "../app-session/errors.ts";
 import { isAppError } from "../app-session/model.ts";
 import { boundedJson, type Fetcher } from "../app-session/transport.ts";
 import { fulfillmentId, isFulfillment, type FulfillmentSchema } from "./contract.ts";
+import { pickerResponse } from "./picker-response.ts";
 
 type Operation = { input?: FulfillmentSchema; output: FulfillmentSchema | "file" };
 // Intentionally fixed: new canonical endpoints do not automatically become BFF operations.
@@ -133,13 +134,16 @@ export async function handleFulfillmentRequest(request: Request,
     });
     if (upstream.status === 200 && operation.output === "file") return csvResponse(upstream, id!, headers, signal);
     const result = await boundedJson(upstream, maximumResponse, signal);
+    if (upstream.status === 200 && operation.output === "FulfillmentOrders") {
+      const page = pickerResponse(result, url.searchParams);
+      if (!page) throw new SessionFailure(503, "upstream_unavailable");
+      if (page.connectionRevision !== Number(url.searchParams.get("expectedConnectionRevision"))) throw new SessionFailure(409, "connection_changed");
+      return Response.json(page, { headers });
+    }
     if (upstream.status === 200 && operation.output !== "file" && isFulfillment(result, operation.output)) {
       if (operation.output === "FulfillmentDraft" && (!isFulfillment(result, "FulfillmentDraft") || (id && result.id !== id) || (body?.shopId && result.shopId !== body.shopId))) throw new SessionFailure(503, "upstream_unavailable");
       if (operation.output === "FulfillmentBatchDetail" && (!isFulfillment(result, "FulfillmentBatchDetail") || result.batch.id !== id)) throw new SessionFailure(503, "upstream_unavailable");
       if (operation.output === "FulfillmentExportResult" && (!isFulfillment(result, "FulfillmentExportResult") || (result.state === "exported" && result.batch.draftId !== id))) throw new SessionFailure(503, "upstream_unavailable");
-      if (operation.output === "FulfillmentOrders" && (!isFulfillment(result, "FulfillmentOrders") || result.shopId !== url.searchParams.get("shopId")
-        || result.connectionRevision !== Number(url.searchParams.get("expectedConnectionRevision")) || result.offset !== (url.searchParams.get("offset") ?? "0")
-        || (url.searchParams.has("maxCreated") && result.maxCreated !== url.searchParams.get("maxCreated")))) throw new SessionFailure(503, "upstream_unavailable");
       return Response.json(result, { headers });
     }
     if (isAppError(result, upstream.status)) throw new SessionFailure(upstream.status, result.code, result.requestId, result.retryAfterSeconds);

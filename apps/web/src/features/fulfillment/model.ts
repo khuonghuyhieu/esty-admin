@@ -30,7 +30,7 @@ export interface Configuration {
   rules: Rule[]; artwork: Artwork[]; catalog: CatalogItem[]; catalogNextOffset: number | null;
 }
 export interface CatalogPreview { id: string; revision: number; items: CatalogItem[]; issues: string[]; affectedReferences: string[] }
-export interface Item { receiptId: string; transactionId: string; title: string; quantity: number; sku: string; variants: Variant[]; status: string; priorExport: string | null }
+export interface Item { receiptId: string; transactionId: string; title: string; quantity: number; sku: string; variants: Variant[]; variantsUnavailable: boolean; status: string; priorExport: string | null }
 export type Selection = Pick<Item, "receiptId" | "transactionId">;
 export interface ItemPage { items: Item[]; nextCursor: string | null; maxCreated: string; connectionRevision: number }
 export interface PreviewRow extends Selection { title: string; cells: Record<Field, Cell>; additionalAddress: string | null }

@@ -4,6 +4,7 @@ import { NextRequest } from "next/server.js";
 import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { handleFulfillmentRequest } from "../../src/features/fulfillment/handlers.ts";
+import type { components } from "../../src/lib/api/generated.ts";
 
 const environment = { APP_SESSION_MODE: "local", APP_ORIGIN: "http://127.0.0.1:3212", APP_API_ORIGIN: "http://127.0.0.1:4322", APP_AUTH_URL: "http://127.0.0.1:4323", APP_API_TECHNICAL_KEY: "synthetic-technical", APP_AUTH_API_KEY: "synthetic-auth", APP_SESSION_COOKIE_KEY: Buffer.alloc(32, 12).toString("base64url") };
 const config = readSessionConfig(environment), context = newContext();
@@ -97,4 +98,102 @@ test("stream cancellation and oversized chunked CSV stop the upstream body", asy
   const controller = new AbortController();
   const response = await handleFulfillmentRequest(request(`batches/${id}/file`, "GET", undefined, {}, controller.signal), environment, async () => csv(pending));
   const body = response.arrayBuffer(); controller.abort(); await assert.rejects(body); assert.equal(canceled, true);
+});
+
+const pickerPath = "etsy/orders?shopId=8&expectedConnectionRevision=1&limit=5";
+type PickerPage = components["schemas"]["FulfillmentOrders"];
+function pickerPage(variants: unknown = [{ name: "Size", value: "M" }]): PickerPage {
+  return { shopId: "8", connectionRevision: 1, count: "2", offset: "0", maxCreated: "1700000000", nextOffset: null,
+    orders: ["9007199254740993", "9007199254740994"].map((receiptId, index) => ({
+      receiptId, status: index ? "canceled" : "open", isPaid: false, isShipped: true,
+      items: [{ receiptId, transactionId: String(BigInt("9007199254741093") + BigInt(index)), title: "Synthetic item",
+        sku: "Tee-Synthetic_01-BP", quantity: "2", previousBatchId: null,
+        variants: index ? [{ name: "Color", value: "Blue" }] : variants as components["schemas"]["FulfillmentVariant"][] }],
+    })) };
+}
+const displayAnomalies: [string, unknown][] = [
+  ["empty value", [{ name: "Personalization", value: "" }]],
+  ["empty name", [{ name: "", value: "M" }]],
+  ["long personalization", [{ name: "Personalization", value: "x".repeat(257) }]],
+  ["long option name", [{ name: "x".repeat(129), value: "M" }]],
+  ["eleven pairs", Array.from({ length: 11 }, (_, i) => ({ name: `Option ${i}`, value: "M" }))],
+  ["ill-formed display text", [{ name: "Personalization", value: "\ud800" }]],
+];
+for (const [label, variants] of displayAnomalies) {
+  test(`picker display anomalies preserve selectable items: ${label}`, async () => {
+    // projectOrderItems accepts these strings/arrays; itemVariants forwards them without mapping-input bounds.
+    const page = pickerPage(variants);
+    const response = await handleFulfillmentRequest(request(pickerPath), environment, async () => Response.json(page));
+    assert.equal(response.status, 200);
+    const expected = structuredClone(page); expected.orders[0].items[0].variants = [];
+    assert.deepEqual(await response.json(), { ...expected, unavailableVariantItems: ["9007199254741093"] });
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+  });
+}
+
+test("picker preserves exact valid variant labels and empty arrays without an omission warning", async () => {
+  for (const variants of [[], [{ name: " Size ", value: " M " }], [{ name: "n".repeat(128), value: "v".repeat(256) }]]) {
+    const page = pickerPage(variants);
+    const response = await handleFulfillmentRequest(request(pickerPath), environment, async () => Response.json(page));
+    assert.equal(response.status, 200); assert.deepEqual(await response.json(), { ...page, unavailableVariantItems: [] });
+  }
+});
+
+test("presentation projection cannot hide malformed structure, identity, cursor or private fields", async () => {
+  const mutations: [string, (page: PickerPage) => void][] = [
+    ["wrong shop", page => { page.shopId = "9"; }],
+    ["invalid revision type", page => { Object.assign(page, { connectionRevision: "2" }); }],
+    ["wrong offset", page => { page.offset = "1"; }],
+    ["wrong cutoff", page => { page.maxCreated = "1700000001"; }],
+    ["receipt mismatch", page => { page.orders[0].items[0].receiptId = "9"; }],
+    ["duplicate item", page => { page.orders[1].items[0].transactionId = page.orders[0].items[0].transactionId; }],
+    ["duplicate receipt", page => { page.orders[1].receiptId = page.orders[0].receiptId; }],
+    ["invalid int64", page => { page.orders[0].items[0].transactionId = "9223372036854775808"; }],
+    ["wrong count", page => { page.count = "3"; }],
+    ["wrong next offset", page => { Object.assign(page, { nextOffset: "0" }); }],
+    ["private field", page => { Object.assign(page.orders[0].items[0], { address: "synthetic-private" }); }],
+    ["forged omission metadata", page => { Object.assign(page, { unavailableVariantItems: [] }); }],
+    ["missing variants", page => { Reflect.deleteProperty(page.orders[0].items[0], "variants"); }],
+    ["non-array variants", page => { Object.assign(page.orders[0].items[0], { variants: null }); }],
+    ["non-string variant", page => { Object.assign(page.orders[0].items[0], { variants: [{ name: "Size", value: 3 }] }); }],
+    ["extra variant field", page => { Object.assign(page.orders[0].items[0], { variants: [{ name: "Size", value: "", address: "synthetic-private" }] }); }],
+    ["invalid status", page => { Object.assign(page.orders[0], { isPaid: "true" }); }],
+    ["missing item identity", page => { Reflect.deleteProperty(page.orders[0].items[0], "transactionId"); }],
+    ["malformed order items", page => { Object.assign(page.orders[0], { items: null }); }],
+    ["too many orders", page => { page.orders.push(...structuredClone(page.orders), ...structuredClone(page.orders)); }],
+    ["too many items", page => { page.orders[0].items = Array.from({ length: 101 }, () => structuredClone(page.orders[0].items[0])); }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const page = pickerPage([{ name: "Size", value: "" }]); mutate(page);
+    const response = await handleFulfillmentRequest(request(`${pickerPath}&maxCreated=1700000000`), environment, async () => Response.json(page));
+    assert.equal(response.status, 503, label); assert.equal((await response.json()).code, "upstream_unavailable", label);
+  }
+});
+
+test("validated picker revision changes are recoverable but unrelated mismatches stay unavailable", async () => {
+  const page = pickerPage(); page.connectionRevision = 2;
+  const changed = await handleFulfillmentRequest(request(pickerPath), environment, async () => Response.json(page));
+  assert.equal(changed.status, 409);
+  const error = await changed.json(); assert.equal(error.code, "connection_changed");
+  assert.deepEqual(Object.keys(error).sort(), ["code", "requestId"]);
+  assert.equal(changed.headers.get("cache-control"), "private, no-store");
+  for (const mutate of [
+    (value: PickerPage) => { value.shopId = "9"; },
+    (value: PickerPage) => { value.orders[0].items[0].receiptId = "9"; },
+    (value: PickerPage) => { value.offset = "1"; },
+    (value: PickerPage) => { value.nextOffset = "0"; },
+    (value: PickerPage) => { Object.assign(value.orders[0].items[0], { address: "synthetic-private" }); },
+  ]) {
+    const invalid = structuredClone(page); mutate(invalid);
+    assert.equal((await handleFulfillmentRequest(request(pickerPath), environment, async () => Response.json(invalid))).status, 503);
+  }
+});
+
+test("picker display exceptions never relax mapping input or other response validation", async () => {
+  for (const [, variants] of displayAnomalies) {
+    const response = await handleFulfillmentRequest(request("suppliers/bp/mappings/preview", "POST", { variants, etsySku: "" }), environment, noUpstream);
+    assert.equal(response.status, 400);
+    const mappings = { revision: 1, rules: [{ variants, sku: "SYNTHETIC" }] };
+    assert.equal((await handleFulfillmentRequest(request("suppliers/bp/mappings"), environment, async () => Response.json(mappings))).status, 503);
+  }
 });

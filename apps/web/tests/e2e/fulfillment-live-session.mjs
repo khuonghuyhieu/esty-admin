@@ -123,6 +123,20 @@ try {
           await api("suppliers/bp/artwork", "PUT", { expectedRevision: revision, entries: bpArtwork });
         }
         result = { reset: true };
+      } else if (input.operation === "picker-variants") {
+        const anomalies = [
+          [{ formatted_name: "Personalization", formatted_value: "" }],
+          [{ formatted_name: "Personalization", formatted_value: "x".repeat(257) }],
+          [{ formatted_name: "n".repeat(129), formatted_value: "M" }],
+          Array.from({ length: 9 }, (_, i) => ({ formatted_name: `Extra ${i}`, formatted_value: "M" })),
+          [{ formatted_name: "Personalization", formatted_value: "\ud800" }],
+          [{ formatted_name: "", formatted_value: "M" }],
+        ];
+        for (const [index, pairs] of anomalies.entries()) receipts[Math.floor(index / 2)].transactions[index % 2].variations.push(...pairs);
+        result = { changedItems: anomalies.length };
+      } else if (input.operation === "expire-credential") {
+        await f.admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second' WHERE workspace_id=$1 AND state='active'", [f.workspace]);
+        result = { expired: true };
       } else if (input.operation === "source") {
         assert.ok(["normal", "changed", "unavailable"].includes(input.mode)); mode = input.mode; result = { mode };
       } else if (input.operation === "authority") {
@@ -132,7 +146,8 @@ try {
       } else if (input.operation === "counts") {
         const batches = await f.admin.query("SELECT count(*) AS count FROM app_private.bp_batches WHERE workspace_id=$1", [f.workspace]);
         const memberships = await f.admin.query("SELECT count(*) AS count FROM app_private.bp_export_memberships WHERE workspace_id=$1", [f.workspace]);
-        result = { batches: Number(batches.rows[0].count), memberships: Number(memberships.rows[0].count), providerReads: reads, originalZip: receipts[0].zip };
+        const current = await f.admin.query("SELECT revision FROM app_private.etsy_connections WHERE workspace_id=$1", [f.workspace]);
+        result = { batches: Number(batches.rows[0].count), memberships: Number(memberships.rows[0].count), providerReads: reads, originalZip: receipts[0].zip, connectionRevision: current.rows[0].revision, refreshCalls: f.state.refreshCalls };
       } else throw new Error("Unknown fixture operation");
       response.setHeader("content-type", "application/json"); response.end(JSON.stringify(result));
     })().catch(() => { response.statusCode = 500; response.end('{"code":"fixture_control_failed"}'); });

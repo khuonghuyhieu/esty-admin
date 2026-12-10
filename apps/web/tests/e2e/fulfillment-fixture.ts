@@ -1,5 +1,6 @@
 import type { components } from "../../src/lib/api/generated";
 import { fields } from "../../src/features/fulfillment/model.ts";
+import type { PickerResponse } from "../../src/features/fulfillment/picker-response.ts";
 
 type S = components["schemas"];
 export const csvHeader = "Name,Email,Lineitem quantity,Lineitem name,Lineitem sku,Reference Sku,Shipping Name,Shipping Address1,Shipping Address2,Shipping City,Shipping Zip,Shipping Province,Shipping Country,Shipping Phone,Design front url,Design back url,Mockup front url,Mockup back url,Design left sleeve,Design right sleeve,Design front oversize,Design back oversize,Design neck,Design pouch pocket,Design hood,Design left hem,Design right hem,Design Yoke,Mockup left sleeve,Mockup right sleeve,Mockup front oversize,Mockup back oversize,Mockup neck,Mockup pouch pocket,Mockup hood,Mockup Left Hem,Mockup Right Hem,Mockup Yoke,Unit Amount,Currency,Shipping method,IOSS Number,Store name,Shipping label file,Reference item id,Production Service,Additional Services,Design Left Front Leg,Design Left Back Leg,Design Right Front Leg,Design Right Back Leg,Mockup Front Legs,Mockup Back Legs,Design Visor,Design Left Side,Design Right Side,Mockup Visor,Mockup Left Side,Mockup Right Side,Design Front Layer,Design Background Layer,Mockup Front Layer,Mockup Background Layer";
@@ -121,7 +122,7 @@ export class FulfillmentFixture {
     }
     if (path === "etsy/orders") {
       const offset = Number(parsed.searchParams.get("offset") ?? 0);
-      return ok({ shopId: "12001", connectionRevision: 1, count: "7", offset: String(offset), maxCreated: "1796688000", nextOffset: offset === 0 ? "4" : null, orders: this.orders.slice(offset, offset + 4) } satisfies S["FulfillmentOrders"]);
+      return ok({ shopId: "12001", connectionRevision: 1, count: "7", offset: String(offset), maxCreated: "1796688000", nextOffset: offset === 0 ? "4" : null, orders: this.orders.slice(offset, offset + 4), unavailableVariantItems: [] } satisfies PickerResponse);
     }
     if (path === "drafts") {
       const value = body as S["FulfillmentDraftCreate"];

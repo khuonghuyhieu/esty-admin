@@ -92,6 +92,99 @@ export function fulfillmentLiveTests() {
     test.setTimeout(120000);
     test.beforeEach(async ({ context }) => { await control("reset"); await session(context); });
 
+    test("Load items recovers actual credential refresh only after an explicit fresh-page retry", async ({ page }, info) => {
+      await control("reset", { configured: true });
+      const before = await control("counts"), revision = Number(before.connectionRevision);
+      const requests: URL[] = [], mutations: string[] = [];
+      page.on("request", request => {
+        const url = new URL(request.url());
+        if (url.pathname === "/api/app/fulfillment/etsy/orders") requests.push(url);
+        if (url.pathname.startsWith("/api/app/fulfillment/") && request.method() !== "GET") mutations.push(url.pathname);
+      });
+      await page.goto("/fulfillment/new"); await control("expire-credential");
+      const first = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
+      await page.getByRole("button", { name: "Load items", exact: true }).click();
+      const changed = await first; expect(changed.status()).toBe(409);
+      expect(await changed.json()).toMatchObject({ code: "connection_changed" });
+      await expect(page.getByRole("status").first()).toHaveText("The Etsy connection changed. Check the connected shop and load items again.");
+      await expect(page.getByRole("button", { name: "Load items", exact: true })).toBeEnabled();
+      await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(0);
+      expect(requests).toHaveLength(1); expect(requests[0].searchParams.get("expectedConnectionRevision")).toBe(String(revision));
+      await screenshot(page, info, "load-items-revision-retry.png");
+      await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+      expect(requests).toHaveLength(2); expect(requests[1].searchParams.get("expectedConnectionRevision")).toBe(String(revision + 1));
+      await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true }).check();
+      await control("expire-credential");
+      const continuation = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
+      await page.getByRole("button", { name: "Next page of items" }).click();
+      expect((await continuation).status()).toBe(409);
+      await expect(page.getByRole("status").first()).toHaveText("The Etsy connection changed. Check the connected shop and load items again.");
+      await expect(page.getByText("0 items selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Review selected items" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Next page of items" })).toHaveCount(0);
+      expect(requests).toHaveLength(3); expect(requests[2].searchParams.get("offset")).toBe("5");
+      await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+      expect(requests).toHaveLength(4);
+      expect(requests[3].searchParams.get("expectedConnectionRevision")).toBe(String(revision + 2));
+      expect(requests[3].searchParams.has("offset")).toBe(false); expect(requests[3].searchParams.has("maxCreated")).toBe(false);
+      await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
+      await expect(page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true })).not.toBeChecked();
+      expect(mutations).toEqual([]);
+      expect(await control("counts")).toMatchObject({ connectionRevision: revision + 2, refreshCalls: Number(before.refreshCalls) + 2, batches: 0, memberships: 0 });
+      await screenshot(page, info, "load-items-revision-recovered.png");
+    });
+
+    test("Load items recovery never reuses stale configuration when its recheck fails", async ({ page }) => {
+      await control("reset", { configured: true }); await page.goto("/fulfillment/new");
+      await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+      await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true }).check();
+      await control("expire-credential");
+      // Negative dependency failure only. The picker/refresh still goes through actual Nest.
+      const assignment = "**/api/app/fulfillment/suppliers/bp/assignment";
+      await page.route(assignment, route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "upstream_unavailable" }) }));
+      await page.getByRole("button", { name: "Next page of items" }).click();
+      await expect(page.getByRole("button", { name: "Check availability" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Load items", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(0);
+      await page.unroute(assignment);
+      await page.getByRole("button", { name: "Check availability" }).click(); await idle(page);
+      await expect(page.getByText("0 items selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Review selected items" })).toBeDisabled();
+      await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
+      await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
+      expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
+    });
+
+    test("Load items retains anomalous Etsy variations as selectable identities without changing mapping", async ({ page }, info) => {
+      await control("reset", { configured: true }); await control("picker-variants");
+      await page.goto("/fulfillment/new");
+      const loaded = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
+      await page.getByRole("button", { name: "Load items", exact: true }).click();
+      const response = await loaded; expect(response.status()).toBe(200);
+      const body = await response.json();
+      expect(body.orders.map((order: { receiptId: string }) => order.receiptId)).toEqual([0, 1, 2, 3, 4].map(receipt));
+      expect(body.nextOffset).toBe("5"); expect(body.offset).toBe("0");
+      expect(body.unavailableVariantItems).toEqual([item(0), item(0, 1), item(1), item(1, 1), item(2), item(2, 1)]);
+      await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
+      await expect(page.getByText("Variation details unavailable here. Review this item before export.", { exact: true })).toHaveCount(6);
+      await expect(page.getByText("Color: Blue / Size: M · SKU Shirt-Collection_01-BP", { exact: true })).toHaveCount(4);
+      await screenshot(page, info, "load-items-variation-warning.png");
+      await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true }).check();
+      await page.getByRole("button", { name: "Next page of items" }).click(); await idle(page);
+      await expect(page.getByText("Variation details unavailable here. Review this item before export.", { exact: true })).toHaveCount(0);
+      await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(5)})`, exact: true }).check();
+      const created = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/app/fulfillment/drafts");
+      await page.getByRole("button", { name: "Review selected items" }).click();
+      expect((await created).postDataJSON().selection).toEqual([
+        { receiptId: receipt(0), transactionId: item(0, 1) }, { receiptId: receipt(5), transactionId: item(5) },
+      ]);
+      await preview(page);
+      await expect(page.getByRole("textbox", { name: `Lineitem sku for item ${item(0, 1)}`, exact: true })).toHaveValue("SYNTHETIC-BP-M-BLUE");
+      await expect(page.getByRole("textbox", { name: `Lineitem sku for item ${item(5)}`, exact: true })).toHaveValue("SYNTHETIC-BP-M-BLUE");
+      expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
+      await screenshot(page, info, "load-items-unchanged-mapping.png");
+    });
+
     test("Owner config, seven receipts/eight items, exact CSV, idempotent export and immutable history", async ({ page }, info) => {
       const exportCalls: { path: string; expectedRevision: number; idempotencyKey: string }[] = [];
       page.on("request", request => {
