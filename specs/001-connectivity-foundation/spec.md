@@ -1,5 +1,13 @@
 # Feature specification: Connectivity foundation
 
+## Exact fulfillment five-to-six predecessor and provisioning release
+
+The owner-authorized [bounded transition design](plan.md#fulfillment-exact-five-to-six-release-predecessor) adds a separate `fulfillment-schema-bridge`, never reuses historical Team4→5 authority. The predecessor packages the unchanged five migrations and accepts only exact five or the registered sixth entry `1796860800000-burgerprints-fulfillment`, SHA-256 `ab4dc2813f80dc35b95a8dd804d3d496460ceae551f5eec3580fcfbee1a88fd7`. Strict readiness remains exact; the final six-entry feature runtime is strict, not transitional.
+
+Active hosted-v1 must remain independently authorized and actual-value attested through bridge installation, registered versioned5→6 migration, strict6 candidate/final and subsequent exact-six routine delivery. The explicit bridge-install intent is valid only for protected-main current-schema-only five-entry installation after an accepted strict5 provisioning predecessor. Full completed-origin/consumed lineage, checksum-bound artifact/source/controller/configuration, protected approval, alias/journal and serialized migration controls remain mandatory. Missing provisioning or substituted transition identity must refuse, not fall back to an off or generic-compatible route.
+
+Source/local proof must distinguish bridge compatibility from strict candidate readiness and prove the predecessor before/after SQL using synthetic fixtures. This predecessor contains no migration6 asset or fulfillment feature. Draft #33 must integrate the new controller/runtime contracts and pass review/new CI before separately approved production operations. No production configuration, secret, provider/SQL or Git action is authorized here; all earlier evidence remains historical.
+
 ## Checked-artifact discovery compatibility
 
 FR-073 discovery must not rely on GitHub's remote run-status filter: query the exact main push revision without `status`, then independently require completed/success/attempt1 and all existing run, workflow, repository, artifact and approval provenance. The shared protected-bridge discovery path retains the same checks and its separate authority. Missing, ambiguous, expired, incomplete or invalid evidence still refuses before production. [Bounded fix and verification](plan.md#be-deploy-artifact-discovery-without-remote-status-filtering).

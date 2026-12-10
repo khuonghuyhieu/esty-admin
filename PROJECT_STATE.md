@@ -1,5 +1,17 @@
 # Current handoff
 
+## Fulfillment five-to-six predecessor — source/local freeze
+
+**READY_FOR_REVIEW / STOP WRITES** for coordinator `t1qn`, independent worktree `esty-admin-fulfillment-schema-bridge`, branch `feat/bp-fulfillment-schema-bridge`, base `7fe89160ea1c6b02154f449b89ffe0485449841a`. No independent review, publication or production action occurred. [Design, exact identities and cumulative evidence](specs/001-connectivity-foundation/plan.md#fulfillment-exact-five-to-six-release-predecessor) · [Canonical checks and serial rollout](README.md#fulfillment-five-to-six-local-verification-and-release-order).
+
+The predecessor still packages the original five migrations. Explicit `fulfillment-schema-bridge` accepts only exact5/registered6 while preserving hosted-v1. Protected-main bridge installation, registered versioned5→6 and later strict6 provisioning admission retain full origin/consumed lineage, source/artifact/configuration/approval/alias/journal and serialized migration boundaries. Ordinary strict and historical Team/activation authorities remain separate. Draft #33 must integrate this controller/runtime contract, keep its final runtime strict and obtain new review/CI/artifact approval before a separately approved migration release.
+
+Actual Node24.22.1 compiler0 and manifest current. Config/real-loopback TLS PostgreSQL-wire/Nest HTTP, startup, artifact/offline and CI checks passed in the disclosed batches. Final affected release/Etsy run467 tests:460 passed,0 failed,7 conditional integration skips. The three lineage positive controls and explicit negative stages passed: the five earlier consumed-chain/request refusals are not counted as later-guard coverage; additional valid fixtures specifically reach the later provisioning guard. The historical Etsy owner repair changes only its fixture to existing `etsyReleaseManifest`.
+
+The emitted synthetic six-artifact flow passed migration authorization, confirmed-report continuation, strict6 candidate/final, later routine6 and refusal/effect checks with real network0/SQL0. Real operator staging/import closure retained exactly five migrations and157 dependency packages. Both workflow YAMLs and75 Bash blocks passed syntax checks; actionlint/shellcheck were unavailable. Initial compiler/test/cwd/fixture failures remain in the plan and task-local evidence; no claim of one final passing full-suite invocation or actual account CRUD/cloud/native/hosted acceptance.
+
+Evidence and per-file `freeze.json`: `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-fulfillment-bridge-zcpdj50a/`. Existing/other worktrees, FE, package/lock, historical pins and owner files remain untouched. Temporary dependency links and smoke launchers are removed at freeze. Independent review, publication, #33 integration/new CI, clean Linux artifact, owner configuration/approval, bridge install, actual migration6 and strict6 hosted acceptance remain separate gates.
+
 ## Current CI and deployment status
 
 The backend split is live. **BE CI** is the required check and creates the release artifact on `main`. **BE Deploy** accepts no custom inputs and requires production approval. **BE maintenance** covers approved migration, activation and recovery. Frontend deployment still runs through Vercel Git integration. [Operator guide by ticket type](README.md#current-be-manual-release-guide)

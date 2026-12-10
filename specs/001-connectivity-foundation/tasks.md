@@ -1,5 +1,15 @@
 # Tasks: Connectivity foundation
 
+## Exact fulfillment five-to-six release predecessor
+
+[Owner-authorized bounded design and serial consumer contract](plan.md#fulfillment-exact-five-to-six-release-predecessor), branch `feat/bp-fulfillment-schema-bridge`, base `7fe89160ea1c6b02154f449b89ffe0485449841a`. Preserve all earlier task identities and evidence.
+
+- [x] FSB-A Read selected governance and feature012 references without changing other worktrees; verify exact base and published migration checksum; record source/workflow scope and serial order before source, report plan to coordinator `t1qn`.
+- [x] FSB-B Implemented exact-five-packaged/exact-five-or-approved-six readiness, explicit bridge configuration and protected hosted-v1 markers; strict and historical modes remain separate.
+- [x] FSB-C Implemented registered bridge-install, versioned5→6 and later strict6 provisioning release admission, full consumed lineage and predecessor/candidate checks; existing source/artifact/config/approval/alias/journal and serialized migration controls remain mandatory.
+- [x] FSB-D Node24 compiler0/manifest current; config/real-loopback HTTP/artifact/CI and final affected release/Etsy checks passed in disclosed batches (final460 passed/0 failed/7 conditional skips). Synthetic transition and operator closure passed. Five earlier consumed-chain refusals retain exact-stage assertions and are not counted as later-guard coverage; valid additional fixtures reach later guards with positive controls. [Actual failures, checks and limits](plan.md#actual-local-verification-and-negative-proof-boundaries).
+- [x] FSB-E Recorded results/failures, serial release/#33 integration contract and open production gates; per-file `freeze.json` and task-local evidence accompany READY_FOR_REVIEW/STOP WRITES to `t1qn`. Coordinator alone owns independent review; no publication or live action is implied.
+
 ## BE Deploy artifact resolver compatibility
 
 [Authorized narrow design](plan.md#be-deploy-artifact-discovery-without-remote-status-filtering), base `7b7b1109a2f3d260da9b7c2cb8b951bcec95f2ba`; preserve all earlier task identities and hosted gates.
