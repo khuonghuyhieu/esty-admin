@@ -1111,10 +1111,12 @@ const run: RunIdentity = { revision: 'a'.repeat(40), tree: 'b'.repeat(40), run: 
 const credentials = { github: 'synthetic-github-token', vercel: 'synthetic-vercel-token', bearer: 'c'.repeat(64), bypass: 'synthetic-platform-bypass' };
 
 function releaseRequest(mode: 'current-schema-only' | 'versioned-migration' | 'etsy-strict-cutover' = 'current-schema-only') {
-  const previous = migrationManifest.slice(0, 3);
+  const previous = migrationManifest.slice(0, mode === 'versioned-migration' ? 5 : 3);
   const target = mode === 'current-schema-only' ? previous : mode === 'etsy-strict-cutover' ? etsyReleaseManifest : migrationManifest;
   return {
-    version: 1, mode, repository, target: 'supabase:abcdefghijklmnopqrst', controller: { ...run, revision: 'c'.repeat(40) },
+    version: 1, mode, repository, target: mode === 'versioned-migration' ? retainedActivation.target : 'supabase:abcdefghijklmnopqrst',
+    ...(mode === 'versioned-migration' ? { accountProvisioning: 'hosted-v1' as const } : {}),
+    controller: { ...run, revision: 'c'.repeat(40) },
     producer: { ...run, run: '122' }, artifactId: '456', artifactDigest: 'd'.repeat(64), sourceDigest: '0'.repeat(64),
     archiveDigest: 'e'.repeat(64), operatorDigest: 'f'.repeat(64), configDigest: '1'.repeat(64), historicalHandoffDigest,
     schema: { beforeDigest: sha256(JSON.stringify(previous)), targetDigest: sha256(JSON.stringify(target)), before: previous, target },
@@ -1683,7 +1685,7 @@ test('fulfillment bridge intent survives authenticated relay and cannot become h
 });
 
 test('registered six-schema provisioning admission requires the exact migration, explicit controller and existing approvals', () => {
-  const target = [...migrationManifest, fulfillmentTransition.migration], before = [...migrationManifest];
+  const target = [...migrationManifest], before = migrationManifest.slice(0, 5);
   const migration = { ...releaseRequest('versioned-migration'), target: retainedActivation.target,
     accountProvisioning: 'hosted-v1', schema: { before, target, beforeDigest: fulfillmentTransition.beforeDigest,
       targetDigest: fulfillmentTransition.targetDigest } };

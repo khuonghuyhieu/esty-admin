@@ -1,5 +1,40 @@
 # Implementation plan: Connectivity foundation
 
+## PR33 accepted-main integration
+
+### Authority, parents and conflict plan
+
+The owner authorized sole-writer local integration in `esty-admin-fulfillment-be`, branch `feat/bp-fulfillment-be`, starting clean at published draft33 HEAD `c5137bde811f305ae30f1bd4c8886f3e09aecb01`. Anonymous public fetch of only `refs/heads/main` returned exactly `d3498bb7a4f6beb5115ed3994f32551c10fbec92`; merge base is `7fe89160ea1c6b02154f449b89ffe0485449841a`. The no-commit/no-fast-forward merge keeps HEAD and ORIG_HEAD at c5137bde and MERGE_HEAD at d3498bb7. No commit, push, rebase, reset or branch/worktree creation occurred; stacked draft34 ancestry is unchanged.
+
+Owner-confirmed acceptance receipt: BE Deploy48472069818 on d3498bb7, `api.lovora.us`, deployment `dpl_9mMvwwGbPP1PbuDqgBLLyddaYpU2`, current-schema-only, hosted-v1, fulfillment-5-to-6, no SQL. This session did not repeat hosted/provider/private checks or change production configuration. Original feature012 planning was read only in the original worktree; its source/FE checkpoints remain separate from this integration.
+
+Before source edits, `merge-tree` identified six content conflicts and seven overlapping files. The precise plan and input inventories were retained in task-local `integration-plan.md` and `inputs.json`; the selected resolution was:
+
+- `app.ts`: retain fulfillment module/ingress and accepted protected bridge/provisioning headers together.
+- `config.ts` / `schema-transition.ts`: retain main's exact registered5/6 provisioning contract, immutable historical Team4/5 checks and five-packaged fulfillment bridge guard. Remove the obsolete broader `assertTeamAppManifest` export/callers. Current target remains strict6; its bridge modes refuse startup. Preserve the five-name historical Team target slice.
+- `config.test.ts`: retain actual compiled-six strict readiness and historical five-manifest bridge5/6/raw-key/attestation tests. Consolidate the duplicate synthetic-six test into actual compiled-six checks; do not append a seventh migration to the current six.
+- `http.test.ts` / existing `historical-team-fixture.ts`: combine current strict6 and isolated compiled-five application closures. Exercise actual Nest/probe HTTP over verified loopback TLS, including bridge5/6 and strict6-on5 refusal, protected headers and no unauthorized DB connection. No mocked readiness or production validation bypass.
+- `etsy.test.ts`: use immutable `etsyReleaseManifest` for historical3→4 owner approval while retaining fulfillment transport tests. The auto-merged artifact fixture keeps its exact historical five-entry Team pinning and accepted consumed-lineage contracts.
+- Existing CI/release fixture targets use the real six-entry manifest and exact five-entry predecessor, not an accidental seventh entry. Main's controller/workflow changes, sole exact native MJS allowance and packaging regression remain byte-identical.
+
+The registered migration remains `1796860800000-burgerprints-fulfillment.mjs`, SHA-256 `ab4dc2813f80dc35b95a8dd804d3d496460ceae551f5eec3580fcfbee1a88fd7`; six-entry manifest digest remains `c17bf1adeea6a77cfd8f9d91d098824e5877a441d6967fffc98ee3a67dd57c7c`. Canonical OpenAPI SHA-256 remains `8fb00ca0f98b2b5848ea5e48534f5a9ff0ef71364d1debc040516578aa834b2c`. Fulfillment implementation, generated API/web contract, shared web error mapping and migration bytes remain unchanged from c5137bde. No FE implementation work is included.
+
+### Actual checks, failures and limits
+
+Checks used pinned Node24.22.1, exact-lock public scratch dependencies, empty HOME and owned canonical0700 TMPDIR. No repository install or private configuration reuse. [Canonical commands](../../README.md#pr33-integrated-six-migration-target) include the existing runtime/controller checks and fulfillment fixture.
+
+- Initial build exited2: the bridge guard compared the literal six-element tuple length to5. A typed readonly reference, without copying or changing the guard/API, preserves runtime rejection and compiles with either packaged history. Subsequent build and compiler exited0; migration-manifest check passed.
+- Initial affected eight-suite run:1,515 tests,1,501 passed,3 failed,11 conditional integration skips. Config, real HTTP, startup, Etsy, release, artifact and offline checks passed. Three generic CI fixtures still requested3→6 without the newly mandatory exact5 predecessor/hosted-v1 intent. Corrected only that fixture to the actual registered5→6 request and approved target, not the validator or expected refusal. Final affected CI run:910 tests,906 passed,0 failed,4 existing skips. This is cumulative evidence, not one final full-suite pass; skipped genuine-evidence tests are not hosted acceptance.
+- API/OpenAPI, pinned Etsy transport, migration manifest and web generated-contract checks exited0. The canonical and generated contract bytes remain unchanged.
+- The default Docker socket was absent. Metadata-only discovery found the local OrbStack Unix socket; no owner Docker/auth configuration was read. The existing fulfillment runner used only a new ownership-labelled tmpfs PostgreSQL container on127.0.0.1:55442 and local API4312. Real Nest/auth/PostgreSQL with synthetic Etsy passed14/14,0 skips: seven receipts/eight items, exact63 headers/15 populated positions, resumable review/export, manual edits, atomic rollback and duplicate prevention, immutable history/download and authority/rate-limit failures. Container and fixture scratch were removed; shared services/volumes were untouched.
+- Actual public-only pinned Vercel65.4.0 native build, operator stage and sealed assembly exited0. Artifact SHA-256 `a31b2a5e97f11d74fcc5014ff8bca0da1015cc43e4cd6556271940aaea7bb48a`; exact source digest `33f21b4203b24eeea98cdcb5e4f9145ae829c1057ebc56fd0f67cbf594ba1de2`. `verifyArtifact` and `assertSourceFiles` passed. Node24, canonical main handler, duration10/cancellation and the sole native registry MJS path remain enforced.
+- Permission-restricted actual native runtime/fulfillment/operator/source-prebuild imports passed with network attempts0. The sealed runtime proves strict6-on6, rejects5/extra history and six-packaged bridge restart; historical five identity and exact sixth entry match. The separate HTTP/config/release suites preserve bridge5/6 and full historical/consumed lineage. This is not a provider deployment or real migration-controller SQL run.
+- Automatic isolated npm output reported9 locked-dependency vulnerabilities (2 moderate,6 high,1 critical). No dependency changes, independent vulnerability triage or remediation were included.
+
+Evidence root: `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-pr33-integration-6chx1dbr/`. It retains input/conflict plan, all failed/passing build and test logs, codegen logs, native invocation/build/operator logs, native closure/provenance receipts, exact merge-vs-parent patches/inventories and final per-file `freeze.json`. Public native artifact/build trees remain for review; temporary dependency links and throwaway runners/probes are removed at freeze.
+
+**READY_FOR_REVIEW / STOP WRITES.** All conflicts are resolved and changes staged, with the merge deliberately uncommitted. The Darwin/arm64 development artifact identifies original HEAD/tree plus the exact integrated source digest; it is not a merge commit, clean published Linux artifact or new CI pass. Coordinator `t1qn` owns independent review/CI publication. The owner owns PR merge, fresh production approvals and any actual migration; the prior bridge receipt does not authorize them. No original/FE/bridge worktree source writes, real provider/auth/private reads, production SQL/settings/deployment, reviewer/other agent or transferred watch occurred.
+
 ## Fulfillment exact five-to-six release predecessor
 
 ### Authority, problem and immutable identities

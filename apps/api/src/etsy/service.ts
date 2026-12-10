@@ -12,6 +12,9 @@ import { etsyId, EtsyProvider, ETSY_READ_SCOPE, isEtsySampleResource } from './p
 import type { EtsyMetadata, EtsyReadCheck, EtsyTokens } from './provider.js';
 import { ordersPage } from './orders.js';
 import { ordersDiagnostic } from './orders-diagnostics.js';
+import { selectedReceipt } from '../fulfillment/etsy-source.js';
+import type { SourceItem } from '../fulfillment/etsy-source.js';
+import type { Selection } from '../fulfillment/configuration.js';
 
 interface Connection {
   id: string; workspace_id: string; app_ref: string; intended_shop_id: string; etsy_user_id: string | null; shop_id: string | null;
@@ -612,6 +615,43 @@ export class EtsyService {
           throw cooldownError;
         }
       }
+      throw error;
+    }
+  }
+
+  async fulfillmentRead(identity: VerifiedIdentity, expected: number, shopId: string, selection: Selection[], signal: AbortSignal) {
+    if (!selection.length || selection.length > 4) throw new AppError('invalid_request');
+    const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
+    if (connection.shop_id !== shopId) throw new AppError('forbidden');
+    const controller = new AbortController(), sourceSignal = AbortSignal.any([signal,controller.signal]);
+    try {
+      const receiptIds = [...new Set(selection.map(row => row.receiptId))];
+      // Four bounded receipt reads, then at most four distinct purchased-image reads.
+      const receipts = await Promise.all(receiptIds.map(async receiptId => [receiptId,
+        selectedReceipt(await this.provider.fulfillmentReceipt(tokens,shopId,receiptId,sourceSignal),receiptId,shopId)] as const));
+      const images = new Map<string, Promise<string>>();
+      const items: SourceItem[] = await Promise.all(selection.map(async selected => {
+        const receipt = receipts.find(([id]) => id === selected.receiptId)![1];
+        const item = receipt.items.find(row => row.transaction_id === selected.transactionId);
+        if (!item) throw new AppError('invalid_request');
+        let mockup = '';
+        if (item.listing_id && item.listing_id !== '0' && item.listing_image_id) {
+          const key = `${item.listing_id}/${item.listing_image_id}`;
+          let pending = images.get(key);
+          if (!pending) {
+            pending = this.provider.fulfillmentImage(tokens,item.listing_id,item.listing_image_id,sourceSignal);
+            images.set(key,pending);
+          }
+          mockup = await pending;
+        }
+        return { ...selected,item,shipping:receipt.shipping,mockup };
+      }));
+      await this.database.transaction(signal,currentGrant);
+      return { items, currentGrant, revision:connection.revision };
+    } catch (error) {
+      controller.abort();
+      if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited')
+        await this.recordReadCooldown(error.retryAfterSeconds,signal,currentGrant);
       throw error;
     }
   }

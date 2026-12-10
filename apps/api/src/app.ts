@@ -20,10 +20,13 @@ import { EtsyController } from './etsy/controller.js';
 import { EtsyService } from './etsy/service.js';
 import { EtsyProvider } from './etsy/provider.js';
 import { etsyBodyLimit, etsyIngress } from './etsy/ingress.js';
+import { FulfillmentModule } from './fulfillment/fulfillment.module.js';
+import { fulfillmentIngress } from './fulfillment/ingress.js';
 
 export function createApplicationModule(config: ApiConfig, requiredMigrations = expectedMigrations) {
   @Module({
     controllers: config.appFoundation ? [HealthController, AppController, ...(config.etsy ? [EtsyController] : [])] : [HealthController],
+    exports: config.appFoundation && config.etsy ? [AppDatabase, AuthVerifier, AppAuthGuard, EtsyService] : [],
     providers: [
       { provide: PostgresProbe, useFactory: () => {
         const probe = new PostgresProbe(config.database, config.appFoundation ? expectedMigrations : requiredMigrations,
@@ -48,7 +51,10 @@ export function createApplicationModule(config: ApiConfig, requiredMigrations = 
     ],
   })
   class FoundationModule {}
-  return FoundationModule;
+  if (!config.appFoundation || !config.etsy) return FoundationModule;
+  @Module({ imports:[FoundationModule,FulfillmentModule.register(FoundationModule,config.appFoundation.workspaceId)] })
+  class ApplicationModule {}
+  return ApplicationModule;
 }
 
 export function configureApplication(app: INestApplication, config: ApiConfig): void {
@@ -57,6 +63,7 @@ export function configureApplication(app: INestApplication, config: ApiConfig): 
   if (config.etsy && config.appFoundation) app.use(etsyIngress(config.etsy, app.get(EtsyService), access!));
   if (access) app.use(access);
   if (config.etsy && config.appFoundation) app.use(etsyBodyLimit);
+  if (config.etsy && config.appFoundation) app.use(fulfillmentIngress);
   if (config.activationConfigDigest || config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge') {
     app.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
       if (request.url === '/health/live' || request.url === '/health/ready') {

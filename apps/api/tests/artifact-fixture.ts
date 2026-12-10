@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { artifactTarget, assembleArtifact, builderConfig, canonical, finalRoutes, inventory, readArtifactFile, sha256, sourceFiles, toolPins, removeArtifactTree } from '../scripts/artifact.js';
 import type { FileRecord, SourceIdentity, ToolEvidence, VerifiedArtifact } from '../scripts/artifact.js';
 import { migrationManifest } from '../src/generated/migrations.js';
+import { assertTeamTransitionManifest } from '../src/config/schema-transition.js';
 import { readFile } from 'node:fs/promises';
 import { crc32, gzipSync, gunzipSync } from 'node:zlib';
 import { routineContext, selectRoutine, resolveRoutine } from '../scripts/routine-retained.mjs';
@@ -245,6 +246,10 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   let sourceRoot = currentSource;
   const migration = await readFile(new URL('../../migrations/1792972800000-foundation.mjs', import.meta.url), 'utf8');
   const base = await artifactFixture('release', migration), bundle = join(base.root, 'bundle'), transfer = join(base.root, 'transfer');
+  // These retained modes exercise the archived Team4→5 approval, not the current application schema.
+  const migrations = strict === 'bridge' || strict === 'team' ? migrationManifest.slice(0, 5)
+    : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations;
+  if (strict === 'bridge' || strict === 'team') assertTeamTransitionManifest(migrations);
   await mkdir(bundle); await mkdir(transfer, { mode: 0o700 });
   if (strict === 'bridge') {
     // Preserve the one-time public runtime identity instead of repinning it to new privileged source.
@@ -270,7 +275,7 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   }
   const build = structuredClone(base.artifact.manifest.build);
   if (strict) {
-    for (const entry of strict === 'bridge' || strict === 'team' ? migrationManifest : etsyReleaseManifest) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
+    for (const entry of migrations) await cp(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url),
       join(base.operator, `apps/api/migrations/${entry.name}.mjs`));
     await cp(new URL('../scripts/etsy-release.js', import.meta.url), join(base.operator, 'apps/api/build/scripts/etsy-release.js'));
     const cliRoot = join(base.root, 'tools/vercel');
@@ -282,7 +287,7 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   const files = sourceFiles(sourceRoot);
   const artifact = await assembleArtifact({ raw: base.raw, operator: base.operator, destination: join(bundle, 'artifact'),
     config: base.config, source: { ...base.artifact.manifest.source, repository: 'https://github.com/khuonghuyhieu/esty-admin',
-      files, digest: sha256(canonical(files)) }, migrations: strict === 'bridge' || strict === 'team' ? [...migrationManifest] : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations, build });
+      files, digest: sha256(canonical(files)) }, migrations, build });
   await cp(join(artifact.root, 'operator'), join(bundle, 'runner'), { recursive: true });
   const runner = inventory(join(bundle, 'runner'));
   await writeFile(join(bundle, 'receipt.json'), JSON.stringify({ version: 1, revision: artifact.manifest.source.revision,

@@ -247,6 +247,33 @@ export class EtsyProvider {
     return projectOrders(result, page);
   }
 
+  async fulfillmentReceipt(tokens: EtsyTokens, shopId: string, receiptId: string, signal: AbortSignal) {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    return this.request(`/v3/application/shops/${etsyId(shopId)}/receipts/${etsyId(receiptId)}`,
+      { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal);
+  }
+
+  async fulfillmentImage(tokens: EtsyTokens, listingId: string, imageId: string, signal: AbortSignal): Promise<string> {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    let status: number | undefined, result: Record<string,unknown>;
+    try {
+      result = await this.request(`/v3/application/listings/${etsyId(listingId)}/images/${etsyId(imageId)}`,
+        { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal,false,value => { status=value; });
+    } catch (error) {
+      if (status === 404) return '';
+      throw error;
+    }
+    try {
+      if (etsyId(result.listing_image_id) !== imageId || (result.listing_id !== undefined && etsyId(result.listing_id) !== listingId)) throw new Error();
+    } catch { throw new EtsyFailure('upstream_unavailable'); }
+    const value = result.url_fullxfull;
+    if (typeof value !== 'string' || value.length > 2048) return '';
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.hash ? value : '';
+    } catch { return ''; }
+  }
+
   private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false,
     observedStatus?: (status: number) => void, diagnostic?: OrdersDiagnostic): Promise<Record<string, unknown>> {
     const deadline = AbortSignal.timeout(timeout), signal = AbortSignal.any([parent, deadline]);

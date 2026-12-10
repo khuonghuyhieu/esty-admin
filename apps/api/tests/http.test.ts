@@ -17,6 +17,7 @@ import { AuthAdmin } from '../src/app-foundation/adapters/auth-admin.js';
 import { AppError } from '../src/app-foundation/application/errors.js';
 import { capabilities, capabilitiesFor, permits } from '../src/app-foundation/application/policy.js';
 import { displayName, record, revision } from '../src/app-foundation/application/validation.js';
+import { historicalTeamRuntime } from './historical-team-fixture.js';
 import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 
 function url(port: number) {
@@ -409,9 +410,11 @@ test('app-enabled local HTTP enforces both credential boundaries before DB and k
   assert.equal(app.get(PostgresProbe).pool.totalCount, 0);
 });
 
-test('hosted Team health preserves protected provisioning through the exact fulfillment history transition', async t => {
+test('hosted strict six and historical bridge preserve protected provisioning across exact histories', async t => {
+  const historical = await historicalTeamRuntime(t, true);
+  const five = historical.names, six = expectedMigrations;
   for (const mode of ['strict', 'fulfillment-schema-bridge'] as const) await t.test(mode, async t => {
-  let history: readonly string[] = expectedMigrations;
+  let history: readonly string[] = mode === 'strict' ? six : five;
   const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history));
   const values = {
     API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
@@ -425,11 +428,13 @@ test('hosted Team health preserves protected provisioning through the exact fulf
     APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_health_canary',
   };
   const digest = runtimeConfigDigest(values);
-  const config = parseConfig({ ...values, APP_ACTIVATION_CONFIG_DIGEST: digest });
+  const parse = mode === 'strict' ? parseConfig : historical.parseConfig;
+  const config = parse({ ...values, APP_ACTIVATION_CONFIG_DIGEST: digest });
   // Production parsing/attestation is real; only the DB transport is replaced by
   // a verified, loopback-only PostgreSQL wire peer, never the configured host.
   const database = { ...parseConfig({ DATABASE_URL: url(peer.port) }).database, host: 'localhost', ssl: { ca: peer.ca } };
-  const app = await createApplication({ ...config, database });
+  const create = mode === 'strict' ? createApplication : historical.createApplication;
+  const app = await create({ ...config, database });
   t.after(() => app.close());
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl(), headers = { Authorization: `Bearer ${values.PREVIEW_ACCESS_KEY}` };
@@ -450,12 +455,11 @@ test('hosted Team health preserves protected provisioning through the exact fulf
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.doesNotMatch(JSON.stringify([...response.headers]) + await response.text(), /sb_secret_|owned_health_canary/);
   }
-  const six = [...expectedMigrations, fulfillmentTransition.migration.name];
-  for (const next of [six, [...six, '1796860800001-extra'], [...expectedMigrations, '1796860800000-unapproved'],
-    [six[1]!, six[0]!, ...six.slice(2)], [...expectedMigrations, expectedMigrations[4]!], expectedMigrations.slice(0, 4)]) {
+  for (const next of [five, six, [...six, '1796860800001-extra'], [...five, '1796860800000-unapproved'],
+    [six[1]!, six[0]!, ...six.slice(2)], [...five, five[4]!], five.slice(0, 4)]) {
     history = next;
     const response = await fetch(origin + '/health/ready', { headers });
-    const ready = next === six && mode === 'fulfillment-schema-bridge';
+    const ready = next === six || (next === five && mode === fulfillmentTransition.mode);
     assert.equal(response.status, ready ? 200 : 503);
     assert.deepEqual(await response.json(), ready ? { status: 'ready', database: 'up', migrations: 'current' }
       : { status: 'degraded', reason: 'migrations_pending' });
@@ -539,9 +543,11 @@ test('activation health attests actual bound configuration only after technical 
 
 test('Team bridge health marks transitional readiness only behind technical authorization', async t => {
   const peer = await silentPeer(); t.after(() => peer.close());
+  const historical=await historicalTeamRuntime(t);
   for (const mode of ['strict', 'team-schema-bridge']) await t.test(mode, async t => {
     const key = 'a'.repeat(64);
-    const app = await createApplication(parseConfig({
+    const parse = mode === 'team-schema-bridge' ? historical.parseConfig : parseConfig;
+    const app = await createApplication(parse({
       DATABASE_URL: `postgresql://app_runtime:synthetic-only@127.0.0.1:${peer.port}/fixture`,
       APP_SCHEMA_MODE: mode, APP_FOUNDATION_ENABLED: 'true', APP_WORKSPACE_ID: randomUUID(),
       APP_AUTH_URL: `http://127.0.0.1:${peer.port}`, APP_AUTH_API_KEY: 'synthetic-key', PREVIEW_ACCESS_KEY: key,

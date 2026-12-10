@@ -1,5 +1,14 @@
 # Tasks: Connectivity foundation
 
+## PR33 accepted-main integration
+
+[Exact parents, conflict plan and actual verification](plan.md#pr33-accepted-main-integration). Preserve all earlier task identities and evidence.
+
+- [x] FSI-A Verified clean published c5137bde and exact fetched main d3498bb7; read original feature012 planning without writes and recorded the precise conflict map before source edits.
+- [x] FSI-B Created/resolved only the authorized no-commit merge/index; retained fulfillment/contract/migration bytes, main controller/packaging authority, historical4/5 and registered5/6 contracts, and strict6 target behavior.
+- [x] FSI-C Completed pinned build/codegen/schema checks, affected runtime/controller suites, isolated PostgreSQL fulfillment14/14 and actual native build/closure. Retained initial compiler/three CI-fixture failures, final CI906 passes/4 skips and all development/hosted limits.
+- [x] FSI-D Recorded merge parents/state, staged diff inventories and per-file hashes; removed only task-owned fixture/helpers/links, returned source ownership to `t1qn`, then READY_FOR_REVIEW/STOP WRITES without commit/publication/reviewer or production action.
+
 ## Exact fulfillment five-to-six release predecessor
 
 [Owner-authorized bounded design and serial consumer contract](plan.md#fulfillment-exact-five-to-six-release-predecessor), branch `feat/bp-fulfillment-schema-bridge`, base `7fe89160ea1c6b02154f449b89ffe0485449841a`. Preserve all earlier task identities and evidence.

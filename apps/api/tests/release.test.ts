@@ -365,7 +365,7 @@ test('post-five current release refuses missing, forked or unresolved transition
 function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigrationFixture>[0],
   phase: 'install' | 'migration' | 'routine', artifact = f.artifact, fault = '') {
   const h = completedTeamReleaseFixture({ ...f, artifact }, fault);
-  const five = [...migrationManifest], six = [...five, fulfillmentTransition.migration];
+  const five = migrationManifest.slice(0, 5), six = [...migrationManifest];
   const identity = (request: ReleaseRequest, id: string) => ({ id, revision: request.controller.revision,
     tree: request.controller.tree, artifactDigest: request.artifactDigest, sourceDigest: request.sourceDigest,
     configDigest: request.configDigest });

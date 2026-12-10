@@ -2,6 +2,21 @@
 
 [GitHub Actions deployment guide](#current-be-manual-release-guide) · [T302 and T308 acceptance](#t302-and-t308-acceptance)
 
+## PR33 integrated six-migration target
+
+The `feat/bp-fulfillment-be` integration combines published c5137bde with exact accepted main d3498bb7 in a deliberately uncommitted merge. It packages the unchanged registered sixth migration and must use final `APP_SCHEMA_MODE=strict` with independently approved hosted-v1. The owner-confirmed five-packaged bridge deployment is the predecessor, not the target runtime. [Parents, conflict decisions, checks and failure disclosures](specs/001-connectivity-foundation/plan.md#pr33-accepted-main-integration).
+
+Use Node24.22.1, owned public dependencies, empty HOME/private0700 TMPDIR and repository-root cwd. Existing runtime/controller/artifact commands below still apply. Additional integration checks actually exercised:
+
+```sh
+npm run build --workspace=@esty-admin/api
+npm run codegen:check --workspace=@esty-admin/api
+node apps/web/scripts/codegen.mjs --check
+node apps/api/scripts/fulfillment-local-check.mjs
+```
+
+The fulfillment runner requires an available local Unix Docker socket (set `DOCKER_HOST` when using an isolated empty HOME), existing `postgres:17-alpine`, and free loopback55442/4312. It creates/removes only its ownership-labelled tmpfs fixture; never substitute a host/shared/production database. The existing development `artifact:build` procedure remains required for native packaging proof. Review/CI publication, PR merge and production migration are separate coordinator/owner gates; no release command is authorized by these local checks.
+
 ## Fulfillment five-to-six local verification and release order
 
 The independent `feat/bp-fulfillment-schema-bridge` increment starts at `7fe89160ea1c6b02154f449b89ffe0485449841a`. It still packages **five** migrations. Its explicit `fulfillment-schema-bridge` admits only exact ordered five or the approved `1796860800000-burgerprints-fulfillment` sixth entry; ordinary readiness remains strict. [Bounded design, exact identities, actual results and limits](specs/001-connectivity-foundation/plan.md#fulfillment-exact-five-to-six-release-predecessor). Source/local freeze is READY_FOR_REVIEW, not independent review or production approval.

@@ -1,5 +1,15 @@
 # Current handoff
 
+## PR33 accepted-main integration — local no-commit freeze
+
+**READY_FOR_REVIEW / STOP WRITES**, coordinator `t1qn`, `esty-admin-fulfillment-be` / `feat/bp-fulfillment-be`. HEAD/ORIG_HEAD remain published `c5137bde811f305ae30f1bd4c8886f3e09aecb01`; MERGE_HEAD is exact fetched main `d3498bb7a4f6beb5115ed3994f32551c10fbec92`. Six conflicts resolved, changes staged, no commit. Draft34 ancestry is unchanged.
+
+Owner-confirmed bridge acceptance remains BE Deploy48472069818, `api.lovora.us`, deployment `dpl_9mMvwwGbPP1PbuDqgBLLyddaYpU2`, current-schema-only/hosted-v1/fulfillment-5-to-6 with no SQL. This integration preserves that controller/lineage contract and packages the exact sixth migration for the **strict6** target; it does not repeat or extend production authorization. Canonical/generated FE-compatible contract and fulfillment implementation remain unchanged.
+
+Build/codegen/schema checks passed. Initial affected run:1,501 passed,3 CI-fixture failures,11 skips; after correcting the fixtures to actual registered5→6 + hosted-v1, final CI906 passed/0 failed/4 skips. Other affected suites passed in the initial batch. Real isolated Nest/PostgreSQL/synthetic Etsy fulfillment14/14 and actual native build/closure passed. [Full conflict decisions, failures and limitations](specs/001-connectivity-foundation/plan.md#pr33-accepted-main-integration).
+
+Artifact `a31b2a5e97f11d74fcc5014ff8bca0da1015cc43e4cd6556271940aaea7bb48a` is a Darwin/arm64 development overlay, not a published merge/Linux CI release. Evidence, merge patches/inventories and per-file `freeze.json`: `/private/var/folders/4h/l740s8vn7j543mbxnnjwnw200000gn/T/esty-pr33-integration-6chx1dbr/`. No task-owned job/watch remains at handback. No other-worktree writes, commit/push/rebase/reset, provider/private/auth read, reviewer, production SQL or deployment. Coordinator owns review/publication; owner owns PR merge and migration approval. Earlier blocks below remain historical evidence.
+
 ## PR35 native packaging repair — source/local freeze
 
 **READY_FOR_REVIEW / STOP WRITES**, coordinator `t1qn`; same `feat/bp-fulfillment-schema-bridge` worktree, published HEAD `6a6f8da6662c770416b18a92802e80941d139637`. The reported native CI failure is reproduced locally: upstream native build/operator stage succeeded, then packaging rejected the emitted registry. The one-line repair admits only `apps/api/src/config/fulfillment-transition.mjs`; no native map, general extension allowance or weaker inventory/hash policy.

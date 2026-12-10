@@ -13,6 +13,8 @@ const errorStatuses: Record<AppError["code"], number> = {
   dependency_unavailable: 503, bootstrap_conflict: 409, configuration_unavailable: 503,
   upstream_unavailable: 503, upstream_rate_limited: 429, reconnect_required: 409,
   outcome_unknown: 503, connection_changed: 409, connection_busy: 409,
+  stale_preview: 409, already_exported: 409, invalid_export: 400,
+  duplicate_mapping: 409, duplicate_artwork: 409, catalog_conflict: 409,
 };
 
 function record(value: unknown, keys: readonly string[]): value is Record<string, unknown> {

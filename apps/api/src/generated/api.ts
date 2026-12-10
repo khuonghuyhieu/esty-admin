@@ -1,5 +1,264 @@
 // Generated from feature 001 OpenAPI. Run api:codegen; do not edit.
 export interface paths {
+    "/v1/app/fulfillment/suppliers/bp/assignment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["getFulfillmentAssignment"];
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        put: operations["putFulfillmentAssignment"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/suppliers/bp/mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["getFulfillmentMappings"];
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        put: operations["putFulfillmentMappings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/suppliers/bp/artwork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["getFulfillmentArtwork"];
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        put: operations["putFulfillmentArtwork"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/suppliers/bp/mappings/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        post: operations["previewFulfillmentMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/suppliers/bp/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["getFulfillmentCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/suppliers/bp/catalog-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        post: operations["createFulfillmentCatalogImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/suppliers/bp/catalog-imports/{id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        post: operations["applyFulfillmentCatalogImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/etsy/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["getFulfillmentOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        post: operations["createFulfillmentDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/drafts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["getFulfillmentDraft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Receipt fields A,G,H,J,K,L,M,AO require transactionId:null; item fields C,D,E,F,O,Q,AS require selected exact transactionId. Edits are deltas; value:null clears an override. Selection replacement preserves edits for retained identities. Every mutation uses expectedRevision; refresh with preview after edits. */
+        patch: operations["updateFulfillmentDraft"];
+        trace?: never;
+    };
+    "/v1/app/fulfillment/drafts/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Resumable exact Etsy enrichment, at most4 items per request with bounded provider concurrency. Up to20 selected items across20 receipts; seven-receipt batches supported. Repeat with returned revision until previewComplete; calling after completion starts a fresh review. Preserve edits; configuration drift restarts enrichment. Only complete issue-free preview is ready. */
+        post: operations["previewFulfillmentDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/drafts/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Resumable revalidation of at most4 selected items per call. Repeat identical expectedRevision/idempotencyKey while state=validating; no batch or membership exists yet. Source/configuration drift returns stale_preview409. Validation window120s, restart after expiry. Final transaction rechecks authority, grant and configuration and atomically saves immutable CSV/batch/unique membership. Exact replay returns exported original batch. This is a bounded multi-read Etsy snapshot, not an atomic upstream snapshot; no BP upload. */
+        post: operations["exportFulfillmentDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["listFulfillmentBatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/batches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["getFulfillmentBatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/batches/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        get: operations["downloadFulfillmentBatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -415,6 +674,218 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        FulfillmentField: "A" | "C" | "D" | "E" | "F" | "G" | "H" | "J" | "K" | "L" | "M" | "O" | "Q" | "AO" | "AS";
+        FulfillmentAssignment: {
+            /** @constant */
+            supplier: "bp";
+            shopId: components["schemas"]["EtsyPositiveInt64"] | null;
+            enabled: boolean;
+            revision: number;
+        };
+        FulfillmentAssignmentUpdate: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            enabled: boolean;
+            expectedRevision: number;
+        };
+        FulfillmentVariant: {
+            name: string;
+            value: string;
+        };
+        FulfillmentRule: {
+            variants: components["schemas"]["FulfillmentVariant"][];
+            sku: string;
+        };
+        FulfillmentMappings: {
+            revision: number;
+            rules: components["schemas"]["FulfillmentRule"][];
+        };
+        FulfillmentMappingsUpdate: {
+            expectedRevision: number;
+            rules: components["schemas"]["FulfillmentRule"][];
+        };
+        FulfillmentArtworkEntry: {
+            code: string;
+            /** Format: uri */
+            url: string;
+        };
+        FulfillmentArtwork: {
+            revision: number;
+            entries: components["schemas"]["FulfillmentArtworkEntry"][];
+        };
+        FulfillmentArtworkUpdate: {
+            expectedRevision: number;
+            entries: components["schemas"]["FulfillmentArtworkEntry"][];
+        };
+        FulfillmentCatalogRow: {
+            sku: string;
+            product: string;
+            facility: string;
+            color: string;
+            size: string;
+        };
+        FulfillmentCatalog: {
+            revision: number;
+            items: components["schemas"]["FulfillmentCatalogRow"][];
+            nextOffset: number | null;
+        };
+        FulfillmentCatalogImportRequest: {
+            expectedRevision: number;
+            rows: components["schemas"]["FulfillmentCatalogRow"][];
+        };
+        FulfillmentCatalogImport: {
+            /** Format: uuid */
+            id: string;
+            revision: number;
+            rowCount: number;
+            affectedSkus: string[];
+            duplicateSkus: string[];
+            canApply: boolean;
+        };
+        FulfillmentRevisionRequest: {
+            expectedRevision: number;
+        };
+        FulfillmentIssue: {
+            field: components["schemas"]["FulfillmentField"];
+            /** @enum {string} */
+            code: "missing_etsy_shipping" | "unknown_shipping_service" | "missing_etsy_value" | "missing_variant_rule" | "ambiguous_variant_rule" | "missing_artwork" | "unavailable_mockup" | "invalid_value" | "unsafe_formula" | "additional_address";
+        };
+        FulfillmentCell: {
+            value: string;
+            /** @enum {string} */
+            source: "etsy" | "configuration" | "manual";
+        };
+        FulfillmentSelection: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+        };
+        FulfillmentEdit: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"] | null;
+            field: components["schemas"]["FulfillmentField"];
+            value: string | null;
+        };
+        FulfillmentPreviewRow: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            cells: {
+                A: components["schemas"]["FulfillmentCell"];
+                C: components["schemas"]["FulfillmentCell"];
+                D: components["schemas"]["FulfillmentCell"];
+                E: components["schemas"]["FulfillmentCell"];
+                F: components["schemas"]["FulfillmentCell"];
+                G: components["schemas"]["FulfillmentCell"];
+                H: components["schemas"]["FulfillmentCell"];
+                J: components["schemas"]["FulfillmentCell"];
+                K: components["schemas"]["FulfillmentCell"];
+                L: components["schemas"]["FulfillmentCell"];
+                M: components["schemas"]["FulfillmentCell"];
+                O: components["schemas"]["FulfillmentCell"];
+                Q: components["schemas"]["FulfillmentCell"];
+                AO: components["schemas"]["FulfillmentCell"];
+                AS: components["schemas"]["FulfillmentCell"];
+            };
+            issues: components["schemas"]["FulfillmentIssue"][];
+            additionalAddress: string;
+        };
+        FulfillmentDraft: {
+            /** Format: uuid */
+            id: string;
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            revision: number;
+            connectionRevision: number;
+            configurationRevision: number;
+            /** @enum {string} */
+            state: "editing" | "reviewed" | "ready" | "exported";
+            selection: components["schemas"]["FulfillmentSelection"][];
+            edits: components["schemas"]["FulfillmentEdit"][];
+            rows: components["schemas"]["FulfillmentPreviewRow"][];
+            batchId: string | null;
+            previewComplete: boolean;
+            remainingReceiptIds: components["schemas"]["EtsyPositiveInt64"][];
+        };
+        FulfillmentDraftCreate: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            expectedConnectionRevision: number;
+            selection: components["schemas"]["FulfillmentSelection"][];
+        };
+        FulfillmentDraftUpdate: {
+            expectedRevision: number;
+            selection?: components["schemas"]["FulfillmentSelection"][];
+            edits?: components["schemas"]["FulfillmentEdit"][];
+        };
+        FulfillmentExportRequest: {
+            expectedRevision: number;
+            /** Format: uuid */
+            idempotencyKey: string;
+        };
+        FulfillmentExportResult: {
+            /** @constant */
+            state: "validating";
+            remainingReceiptIds: components["schemas"]["EtsyPositiveInt64"][];
+        } | {
+            /** @constant */
+            state: "exported";
+            batch: components["schemas"]["FulfillmentBatch"];
+        };
+        FulfillmentBatch: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            draftId: string;
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            /** @constant */
+            supplier: "bp";
+            /** Format: date-time */
+            exportedAt: string;
+            orderCount: number;
+            itemCount: number;
+            csvSha256: string;
+        };
+        FulfillmentBatchDetail: {
+            batch: components["schemas"]["FulfillmentBatch"];
+            rows: components["schemas"]["FulfillmentPreviewRow"][];
+        };
+        FulfillmentBatchList: {
+            items: components["schemas"]["FulfillmentBatch"][];
+            nextCursor: string | null;
+        };
+        FulfillmentPickerItem: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            title: string | null;
+            sku: string | null;
+            quantity: string | null;
+            variants: components["schemas"]["FulfillmentVariant"][];
+            previousBatchId: string | null;
+        };
+        FulfillmentPickerOrder: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            status: string | null;
+            isPaid: boolean | null;
+            isShipped: boolean | null;
+            items: components["schemas"]["FulfillmentPickerItem"][];
+        };
+        FulfillmentOrders: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            connectionRevision: number;
+            count: components["schemas"]["EtsyNonnegativeInt64"];
+            offset: components["schemas"]["EtsyNonnegativeInt64"];
+            maxCreated: components["schemas"]["EtsyPositiveInt64"];
+            nextOffset: components["schemas"]["EtsyNonnegativeInt64"] | null;
+            orders: components["schemas"]["FulfillmentPickerOrder"][];
+        };
+        FulfillmentMappingPreviewRequest: {
+            variants: components["schemas"]["FulfillmentVariant"][];
+            etsySku: string;
+        };
+        FulfillmentMappingPreview: {
+            revision: number;
+            sku: string;
+            artworkUrl: string;
+            designCode: string | null;
+            issues: components["schemas"]["FulfillmentIssue"][];
+        };
         Unauthorized: {
             /** @constant */
             status: "unauthorized";
@@ -749,7 +1220,7 @@ export interface components {
         };
         AppError: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthenticated" | "forbidden" | "not_found" | "revision_conflict" | "last_owner" | "invitation_conflict" | "account_conflict" | "delivery_unavailable" | "dependency_unavailable" | "bootstrap_conflict" | "configuration_unavailable" | "upstream_unavailable" | "upstream_rate_limited" | "reconnect_required" | "outcome_unknown" | "connection_changed" | "connection_busy";
+            code: "invalid_request" | "unauthenticated" | "forbidden" | "not_found" | "revision_conflict" | "stale_preview" | "already_exported" | "invalid_export" | "duplicate_mapping" | "duplicate_artwork" | "catalog_conflict" | "last_owner" | "invitation_conflict" | "account_conflict" | "delivery_unavailable" | "dependency_unavailable" | "bootstrap_conflict" | "configuration_unavailable" | "upstream_unavailable" | "upstream_rate_limited" | "reconnect_required" | "outcome_unknown" | "connection_changed" | "connection_busy";
             retryAfterSeconds?: number;
             /** Format: uuid */
             requestId: string;
@@ -987,6 +1458,490 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getFulfillmentAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentAssignment"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    putFulfillmentAssignment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentAssignmentUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentAssignment"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    getFulfillmentMappings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentMappings"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    putFulfillmentMappings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentMappingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentMappings"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    getFulfillmentArtwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentArtwork"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    putFulfillmentArtwork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentArtworkUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentArtwork"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    previewFulfillmentMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentMappingPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentMappingPreview"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    getFulfillmentCatalog: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentCatalog"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    createFulfillmentCatalogImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentCatalogImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentCatalogImport"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    applyFulfillmentCatalogImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentRevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentCatalog"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    getFulfillmentOrders: {
+        parameters: {
+            query: {
+                shopId: components["schemas"]["EtsyPositiveInt64"];
+                expectedConnectionRevision: number;
+                limit?: number;
+                offset?: components["schemas"]["EtsyNonnegativeInt64"];
+                maxCreated?: components["schemas"]["EtsyPositiveInt64"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOrders"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    createFulfillmentDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentDraftCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDraft"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    getFulfillmentDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDraft"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    updateFulfillmentDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentDraftUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDraft"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    previewFulfillmentDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentRevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDraft"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    exportFulfillmentDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentExportResult"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    listFulfillmentBatches: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentBatchList"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    getFulfillmentBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentBatchDetail"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    downloadFulfillmentBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
     getLiveness: {
         parameters: {
             query?: never;

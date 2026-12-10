@@ -1,0 +1,84 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { VerifiedIdentity } from '../app-foundation/adapters/auth-verifier.js';
+import { AppError } from '../app-foundation/application/errors.js';
+import { record, uuid } from '../app-foundation/application/validation.js';
+import { fields, revision, type Row, type Schema } from './configuration.js';
+import { FulfillmentDrafts } from './drafts.js';
+import { projectItem, fieldIssue, consistentReceipts } from './preview.js';
+
+export const csvHeaders = 'Name,Email,Lineitem quantity,Lineitem name,Lineitem sku,Reference Sku,Shipping Name,Shipping Address1,Shipping Address2,Shipping City,Shipping Zip,Shipping Province,Shipping Country,Shipping Phone,Design front url,Design back url,Mockup front url,Mockup back url,Design left sleeve,Design right sleeve,Design front oversize,Design back oversize,Design neck,Design pouch pocket,Design hood,Design left hem,Design right hem,Design Yoke,Mockup left sleeve,Mockup right sleeve,Mockup front oversize,Mockup back oversize,Mockup neck,Mockup pouch pocket,Mockup hood,Mockup Left Hem,Mockup Right Hem,Mockup Yoke,Unit Amount,Currency,Shipping method,IOSS Number,Store name,Shipping label file,Reference item id,Production Service,Additional Services,Design Left Front Leg,Design Left Back Leg,Design Right Front Leg,Design Right Back Leg,Mockup Front Legs,Mockup Back Legs,Design Visor,Design Left Side,Design Right Side,Mockup Visor,Mockup Left Side,Mockup Right Side,Design Front Layer,Design Background Layer,Mockup Front Layer,Mockup Background Layer'.split(',');
+const positions = [0,2,3,4,5,6,7,9,10,11,12,14,16,40,44];
+export function serializeCsv(rows: Row[]): Buffer {
+  if (!rows.length || !consistentReceipts(rows) || rows.some(row => row.issues.length || fields.some(field => fieldIssue(field,row.cells[field].value)))) throw new AppError('invalid_export');
+  const records = [csvHeaders.join(',')];
+  for (const row of rows) {
+    const cells = Array<string>(63).fill('');
+    fields.forEach((field,index) => {
+      const value = row.cells[field].value;
+      cells[positions[index]!] = /[",\r\n]/.test(value) ? `"${value.replaceAll('"','""')}"` : value;
+    });
+    records.push(cells.join(','));
+  }
+  return Buffer.from(records.join('\r\n')+'\r\n','utf8');
+}
+export async function exportDraft(drafts: FulfillmentDrafts, identity: VerifiedIdentity, id: string, body: unknown, signal: AbortSignal): Promise<Schema['FulfillmentExportResult']> {
+  uuid(id); const input = record(body,['expectedRevision','idempotencyKey']);
+  const expected = revision(input.expectedRevision), key = uuid(input.idempotencyKey), repo = drafts.repo;
+  const initial = await repo.transaction(identity,signal,async client => {
+    const draft = await repo.draft(client,id), view = draft.view;
+    const {config} = await repo.scope(client,view.shopId);
+    if (view.batchId) {
+      const batch = await repo.batch(client,view.batchId);
+      if (batch.confirmation_key !== key || batch.draft_revision !== expected) throw new AppError('revision_conflict');
+      return {batch:batch.summary};
+    }
+    if (view.revision !== expected) throw new AppError('revision_conflict');
+    if (view.configurationRevision !== config.assignment.revision) throw new AppError('stale_preview');
+    if (view.state !== 'ready' || !view.previewComplete || view.rows.length !== view.selection.length) throw new AppError('invalid_export');
+    if ((await client.query('SELECT id FROM app_private.bp_batches WHERE workspace_id=$1 AND confirmation_key=$2',[repo.workspaceId,key])).rowCount) throw new AppError('revision_conflict');
+    if (draft.validation && (draft.validation.key !== key || draft.validation.revision !== expected)) throw new AppError('revision_conflict');
+    if (!draft.validation || Date.now()-draft.validation.startedAt > 120000) draft.validation = {key,revision:expected,startedAt:Date.now(),checked:[]};
+    return {draft,config};
+  });
+  if ('batch' in initial) return {state:'exported',batch:initial.batch!};
+  const {draft,config} = initial, validation = draft.validation!;
+  const pending = draft.view.selection.filter(item => !validation.checked.includes(item.transactionId)).slice(0,4);
+  const source = await drafts.etsy.fulfillmentRead(identity,draft.view.connectionRevision,draft.view.shopId,pending,signal);
+  for (const item of source.items) {
+    if (projectItem(item,config,draft.view.edits).fingerprint !== draft.facts[item.transactionId]) throw new AppError('stale_preview');
+  }
+  return repo.transaction(identity,signal,async client => {
+    await source.currentGrant(client);
+    const current = await repo.draft(client,id), view = current.view;
+    const {config:latest} = await repo.scope(client,view.shopId,source.revision);
+    // A concurrent exact replay observes the winner, not a second membership write.
+    if (view.batchId) {
+      const batch = await repo.batch(client,view.batchId);
+      if (batch.confirmation_key !== key || batch.draft_revision !== expected) throw new AppError('revision_conflict');
+      return {state:'exported',batch:batch.summary};
+    }
+    if (view.revision !== expected) throw new AppError('revision_conflict');
+    if (latest.assignment.revision !== config.assignment.revision || Date.now()-validation.startedAt > 120000) throw new AppError('stale_preview');
+    if (current.validation && (current.validation.key !== key || current.validation.revision !== expected)) throw new AppError('revision_conflict');
+    const prior = current.validation?.startedAt === validation.startedAt ? current.validation.checked : validation.checked;
+    validation.checked = [...new Set([...prior,...source.items.map(item => item.transactionId)])];
+    current.validation = validation;
+    const remaining = view.selection.filter(item => !validation.checked.includes(item.transactionId));
+    if (remaining.length) {
+      await repo.saveDraft(client,current);
+      return {state:'validating',remainingReceiptIds:[...new Set(remaining.map(item => item.receiptId))]};
+    }
+    const exists = await client.query('SELECT transaction_id FROM app_private.bp_export_memberships WHERE workspace_id=$1 AND shop_id=$2 AND transaction_id=ANY($3::bigint[])',[repo.workspaceId,view.shopId,view.selection.map(item => item.transactionId)]);
+    if (exists.rowCount) throw new AppError('already_exported');
+    if ((await client.query('SELECT id FROM app_private.bp_batches WHERE workspace_id=$1 AND confirmation_key=$2',[repo.workspaceId,key])).rowCount) throw new AppError('revision_conflict');
+    const csv = serializeCsv(view.rows), batch: Schema['FulfillmentBatch'] = { id:randomUUID(),draftId:id,shopId:view.shopId,supplier:'bp',
+      exportedAt:new Date().toISOString(),orderCount:new Set(view.selection.map(item => item.receiptId)).size,itemCount:view.selection.length,
+      csvSha256:createHash('sha256').update(csv).digest('hex') };
+    await client.query('INSERT INTO app_private.bp_batches(workspace_id,id,draft_id,shop_id,actor_id,confirmation_key,draft_revision,summary,rows,csv) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [repo.workspaceId,batch.id,id,view.shopId,identity.userId,key,expected,batch,JSON.stringify(view.rows),csv]);
+    for (const item of view.selection) await client.query('INSERT INTO app_private.bp_export_memberships(workspace_id,shop_id,transaction_id,receipt_id,batch_id) VALUES($1,$2,$3,$4,$5)',[repo.workspaceId,view.shopId,item.transactionId,item.receiptId,batch.id]);
+    view.state = 'exported'; view.batchId = batch.id; view.revision++; current.validation = null;
+    await repo.saveDraft(client,current);
+    return {state:'exported',batch};
+  });
+}
