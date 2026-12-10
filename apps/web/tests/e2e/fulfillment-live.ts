@@ -108,6 +108,7 @@ export function fulfillmentLiveTests() {
       expect(legacy.status).toBe(200); expect(legacy.cache).toBe("private, no-store");
       expect(legacy.body.orders[0]).not.toHaveProperty("deliveryLocality");
       expect(legacy.body.orders[0].items[0]).not.toHaveProperty("details");
+      expect(legacy.body.orders[0]).not.toHaveProperty("createdAt");
       const { unavailableVariantItems: legacyWarnings, ...legacyCanonical } = legacy.body;
       expect(legacyWarnings).toEqual([]);
       await info.attach("legacy-picker.json", { body: Buffer.from(JSON.stringify(legacyCanonical)), contentType: "application/json" });
@@ -116,6 +117,7 @@ export function fulfillmentLiveTests() {
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       const response = await loaded; expect(response.status()).toBe(200);
       expect(new URL(response.url()).searchParams.get("include")).toBe("picker_details");
+      expect(new URL(response.url()).searchParams.get("sort")).toBe("newest");
       const body = await response.json();
       expect(body.orders[0].items.map((row: { details: { thumbnail: { imageId: string } } }) => row.details.thumbnail.imageId))
         .toEqual(["9007199254742002", "9007199254742003"]);
@@ -149,6 +151,58 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("textbox", { name: `Mockup front url for item ${item(0, 1)}`, exact: true })).toHaveValue("https://assets.example.invalid/purchased-b.png");
       await expect(page.getByRole("textbox", { name: `Design front url for item ${item(0)}`, exact: true })).toHaveValue("https://assets.example.invalid/front-01.png");
       await screenshot(page, info, "picker-enriched-review.png");
+    });
+
+    test("newest-first Load items keeps older orders reachable and refreshes the cutoff only on a fresh load", async ({ page }, info) => {
+      await control("reset", { configured: true });
+      const source = await control("newest-receipts");
+      await page.goto("/fulfillment/new");
+      async function load(button: string) {
+        const pending = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
+        await page.getByRole("button", { name: button, exact: true }).click(); await idle(page);
+        const response = await pending;
+        expect(response.status()).toBe(200); expect(response.headers()["cache-control"]).toBe("private, no-store");
+        expect(new URL(response.url()).searchParams.get("sort")).toBe("newest");
+        return { body: await response.json(), query: new URL(response.url()).searchParams };
+      }
+      const first = await load("Load items");
+      expect(first.query.has("offset")).toBe(false); expect(first.query.has("maxCreated")).toBe(false);
+      expect(first.body.orders.map((order: { receiptId: string }) => order.receiptId)).toEqual([8,9,0,1,2].map(receipt));
+      expect(first.body.orders.slice(0,2).map((order: { createdAt: string }) => order.createdAt)).toEqual([source.todayCreatedAt, source.todayCreatedAt]);
+      expect(BigInt(first.body.orders[2].createdAt)).toBeLessThan(BigInt(first.body.orders[0].createdAt) - BigInt(86400));
+      expect(first.body.orders[3].status).toBe("canceled"); expect(first.body.count).toBe("10");
+      for (const [position, index] of [8,9,0,1,2].entries()) {
+        await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ }).nth(position * 2))
+          .toHaveAccessibleName(`Select Synthetic, "Blue" Shirt (${item(index)})`);
+      }
+      const selected = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(8)})`, exact: true });
+      await selected.check(); await screenshot(page, info, "newest-first-tied-orders.png");
+      // Nest runs separately with real Auth/DB clocks; await the actual next creation second, not a guessed delay.
+      await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(Number(first.body.maxCreated));
+      const inserted = await control("insert-new-sale", { after: first.body.maxCreated });
+      const next = await load("Next page of items");
+      expect(next.query.get("offset")).toBe("5"); expect(next.query.get("maxCreated")).toBe(first.body.maxCreated);
+      expect(next.body.maxCreated).toBe(first.body.maxCreated); expect(next.body.count).toBe("10");
+      expect(next.body.orders.map((order: { receiptId: string }) => order.receiptId)).toEqual([3,4,5,6,7].map(receipt));
+      expect(next.body.nextOffset).toBeNull();
+      await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(5)})`, exact: true }).check();
+      const fresh = await load("Load items");
+      expect(fresh.query.has("offset")).toBe(false); expect(fresh.query.has("maxCreated")).toBe(false);
+      expect(fresh.body.offset).toBe("0"); expect(fresh.body.count).toBe("11");
+      expect(BigInt(fresh.body.maxCreated)).toBeGreaterThan(BigInt(first.body.maxCreated));
+      expect(fresh.body.orders.map((order: { receiptId: string }) => order.receiptId)).toEqual([10,8,9,0,1].map(receipt));
+      expect(fresh.body.orders[0]).toMatchObject(inserted);
+      await expect(selected).toBeChecked(); await expect(page.getByText("2 items selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(10)})`, exact: true })).not.toBeChecked();
+      const counts = await control("counts");
+      expect(counts).toMatchObject({ receiptPages: 3, imageBatches: 3, receiptDetails: 0, providerReads: 6, batches: 0, memberships: 0 });
+      expect(counts.receiptQueries).toEqual([
+        { limit: "5", offset: "0", max_created: first.body.maxCreated, sort_on: "created", sort_order: "desc" },
+        { limit: "5", offset: "5", max_created: first.body.maxCreated, sort_on: "created", sort_order: "desc" },
+        { limit: "5", offset: "0", max_created: fresh.body.maxCreated, sort_on: "created", sort_order: "desc" },
+      ]);
+      await info.attach("newest-cutoff-pages.json", { body: Buffer.from(JSON.stringify({ first: first.body, next: next.body, fresh: fresh.body })), contentType: "application/json" });
+      await screenshot(page, info, "newest-first-fresh-load.png");
     });
 
     test("missing, failed and browser-unloadable picker images never remove or disable items", async ({ page }, info) => {

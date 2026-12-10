@@ -110,7 +110,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
     },
     items: async (shopId: string, expectedConnectionRevision: number, cursor?: string, maxCreated?: string): Promise<ItemPage> => {
       const result = await request<PickerResponse>(`etsy/orders?${new URLSearchParams({
-        shopId, expectedConnectionRevision: String(expectedConnectionRevision), limit: "5", include: "picker_details", ...(cursor ? { offset: cursor } : {}), ...(maxCreated ? { maxCreated } : {}),
+        shopId, expectedConnectionRevision: String(expectedConnectionRevision), limit: "5", include: "picker_details", sort: "newest", ...(cursor ? { offset: cursor } : {}), ...(maxCreated ? { maxCreated } : {}),
       })}`);
       if (result.shopId !== shopId || result.connectionRevision !== expectedConnectionRevision) throw new FulfillmentFailure("revision_conflict");
       return { nextCursor: result.nextOffset, maxCreated: result.maxCreated, connectionRevision: result.connectionRevision,

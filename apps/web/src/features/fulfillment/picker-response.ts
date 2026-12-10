@@ -32,16 +32,22 @@ export function pickerResponse(value: unknown, query: URLSearchParams): PickerRe
     || page.offset !== (query.get("offset") ?? "0")
     || (query.has("maxCreated") && page.maxCreated !== query.get("maxCreated"))) return null;
 
-  // Mirror the unchanged Nest picker identity/cursor relationships, without changing limits.
+  // Validate the authenticated requested ordering; response metadata never opts a legacy request in.
   const count = BigInt(page.count), offset = BigInt(page.offset), limit = BigInt(query.get("limit") ?? "5");
   const remaining = count - offset, next = offset + BigInt(page.orders.length);
   if (remaining < BigInt(0) || BigInt(page.orders.length) !== (remaining < limit ? remaining : limit)
     || page.nextOffset !== (next === count ? null : String(next))) return null;
-  let previousReceipt = BigInt(0);
-  const transactions = new Set<string>();
+  const newest = query.get("sort") === "newest";
+  let previous = newest ? BigInt(page.maxCreated) : BigInt(0);
+  const receipts = newest ? new Set<string>() : undefined, transactions = new Set<string>();
   for (const order of page.orders) {
-    if (BigInt(order.receiptId) <= previousReceipt) return null;
-    previousReceipt = BigInt(order.receiptId);
+    const position = newest ? order.createdAt : order.receiptId;
+    if (position === undefined) return null;
+    const current = BigInt(position);
+    if (receipts?.has(order.receiptId)
+      || (newest ? current < BigInt(946684800) || current > previous : current <= previous)) return null;
+    previous = current;
+    receipts?.add(order.receiptId);
     for (const item of order.items) {
       if (item.receiptId !== order.receiptId || transactions.has(item.transactionId)) return null;
       if (item.details?.thumbnail) {

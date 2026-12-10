@@ -31,13 +31,14 @@ const maximumResponse = 2 * 1024 * 1024;
 
 function queryFor(route: string, url: URL): string {
   const query = url.searchParams, keys = [...query.keys()];
-  const allowed = route === "etsy/orders" ? ["shopId", "expectedConnectionRevision", "limit", "offset", "maxCreated", "include"]
+  const allowed = route === "etsy/orders" ? ["shopId", "expectedConnectionRevision", "limit", "offset", "maxCreated", "include", "sort"]
     : route === "batches" ? ["limit", "cursor"] : route === "suppliers/bp/catalog" ? ["limit", "offset"] : [];
   if (url.search.length > 1024 || /%(?![a-f0-9]{2})/i.test(url.search) || new Set(keys).size !== keys.length || keys.some(key => !allowed.includes(key))) throw new SessionFailure(400, "invalid_request");
   if (route === "etsy/orders" && (!query.has("shopId") || !query.has("expectedConnectionRevision"))) throw new SessionFailure(400, "invalid_request");
   for (const [key, value] of query) {
     const valid = key === "cursor" ? fulfillmentId(value)
       : key === "include" ? value === "picker_details"
+      : key === "sort" ? value === "newest"
       : key === "shopId" || key === "maxCreated" ? isFulfillment(value, "EtsyPositiveInt64")
       : key === "offset" && route === "etsy/orders" ? isFulfillment(value, "EtsyNonnegativeInt64")
       : /^(0|[1-9]\d{0,9})$/.test(value) && Number(value) >= (key === "limit" ? 1 : 0)
