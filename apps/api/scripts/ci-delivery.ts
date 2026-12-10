@@ -35,6 +35,7 @@ import { bridgeBeforeDigest, bridgePackagedDigest, bridgeProposal, bridgeHash, b
   validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution, assertBridgeRuntimeSource } from './team-bridge-policy.mjs';
 import { runBridgePhase, bridgePhaseContext } from './team-bridge-install.js';
 import type { BridgeProposal } from './team-bridge-install.js';
+import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 
 export interface ReleaseRequest {
   version: 1;
@@ -51,6 +52,7 @@ export interface ReleaseRequest {
   configDigest: string;
   historicalHandoffDigest: string;
   accountProvisioning?: 'hosted-v1';
+  schemaCompatibility?: 'fulfillment-5-to-6';
   continuation?: EtsyContinuationApproval;
   bridge?: BridgeProposal;
   schema: { beforeDigest: string; targetDigest: string; before: Manifest; target: Manifest };
@@ -123,9 +125,11 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   const continuation = value !== null && typeof value === 'object' && Object.hasOwn(value, 'continuation');
   const bridge = value !== null && typeof value === 'object' && Object.hasOwn(value, 'bridge');
   const provisioning = value !== null && typeof value === 'object' && Object.hasOwn(value, 'accountProvisioning');
+  const compatibility = value !== null && typeof value === 'object' && Object.hasOwn(value, 'schemaCompatibility');
   const data = releaseObject(value, ['version', 'mode', 'repository', 'target', 'controller', 'producer', 'artifactId',
     'artifactDigest', 'sourceDigest', 'archiveDigest', 'operatorDigest', 'configDigest', 'historicalHandoffDigest', 'schema', 'migration',
-    ...(continuation ? ['continuation'] : []), ...(bridge ? ['bridge'] : []), ...(provisioning ? ['accountProvisioning'] : [])]);
+    ...(continuation ? ['continuation'] : []), ...(bridge ? ['bridge'] : []), ...(provisioning ? ['accountProvisioning'] : []),
+    ...(compatibility ? ['schemaCompatibility'] : [])]);
   if (data.version !== 1 || data.repository !== repository || !releaseString(data.target, /^supabase:[a-z]{20}$/)
     || typeof data.mode !== 'string' || !['current-schema-only', 'versioned-migration', 'etsy-strict-cutover', 'team-bridge-install'].includes(data.mode)
     || !releaseString(data.artifactId, /^[1-9][0-9]{0,19}$/) || data.historicalHandoffDigest !== historicalHandoffDigest
@@ -136,9 +140,15 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   releaseManifest(schema.before); releaseManifest(schema.target);
   if (schema.beforeDigest !== manifestDigest(schema.before) || schema.targetDigest !== manifestDigest(schema.target)
     || canonical(schema.before) !== canonical(schema.target.slice(0, schema.before.length))) releaseRefusal();
-  if (provisioning && (data.accountProvisioning !== 'hosted-v1' || data.mode !== 'current-schema-only'
-    || schema.beforeDigest !== bridgePackagedDigest || schema.targetDigest !== bridgePackagedDigest
+  const currentProvisioning = data.mode === 'current-schema-only' && schema.beforeDigest === schema.targetDigest
+    && (schema.targetDigest === fulfillmentTransition.beforeDigest || schema.targetDigest === fulfillmentTransition.targetDigest);
+  const fulfillmentMigration = data.mode === 'versioned-migration'
+    && schema.beforeDigest === fulfillmentTransition.beforeDigest && schema.targetDigest === fulfillmentTransition.targetDigest;
+  if (provisioning && (data.accountProvisioning !== 'hosted-v1' || (!currentProvisioning && !fulfillmentMigration)
     || data.target !== retainedActivation.target)) releaseRefusal();
+  if (schema.targetDigest === fulfillmentTransition.targetDigest && !provisioning) releaseRefusal();
+  if (compatibility && (data.schemaCompatibility !== fulfillmentTransition.compatibility || !provisioning
+    || !currentProvisioning || schema.targetDigest !== fulfillmentTransition.beforeDigest)) releaseRefusal();
   if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
   if (bridge) {
     const proposal = validateBridgeProposal(data.bridge);
@@ -584,6 +594,7 @@ export async function approvedRoutineRequest(artifact: VerifiedArtifact, selecti
     artifactDigest: approved.artifactDigest, sourceDigest: approved.sourceDigest, archiveDigest: approved.archiveDigest,
     operatorDigest: approved.operatorDigest, configDigest: controls.configDigest, historicalHandoffDigest,
     ...(controls.accountProvisioning === 'hosted-v1' ? { accountProvisioning: 'hosted-v1' } : {}),
+    ...(controls.schemaCompatibility === fulfillmentTransition.compatibility ? { schemaCompatibility: 'fulfillment-5-to-6' } : {}),
     schema: { beforeDigest: controls.schemaDigest, targetDigest: controls.schemaDigest,
       before: artifact.manifest.migrations, target: artifact.manifest.migrations }, migration: null };
   if (controls.mode === 'team-bridge-install') {

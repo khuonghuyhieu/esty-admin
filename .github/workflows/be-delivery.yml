@@ -266,6 +266,8 @@ jobs:
       BE_DELIVERY_SCHEMA_SHA256: ${{ vars.BE_DELIVERY_SCHEMA_SHA256 }}
       BE_MIGRATION_PACKET_JSON: ${{ vars.BE_MIGRATION_PACKET_JSON }}
       BE_MIGRATION_PACKET_SHA256: ${{ vars.BE_MIGRATION_PACKET_SHA256 }}
+      BE_ACCOUNT_PROVISIONING_MODE: ${{ vars.BE_ACCOUNT_PROVISIONING_MODE }}
+      BE_SCHEMA_COMPATIBILITY: ${{ vars.BE_SCHEMA_COMPATIBILITY }}
     steps:
       - name: Check out the actual published controller without persisted credentials
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

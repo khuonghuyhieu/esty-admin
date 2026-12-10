@@ -2,6 +2,51 @@
 
 [GitHub Actions deployment guide](#current-be-manual-release-guide) · [T302 and T308 acceptance](#t302-and-t308-acceptance)
 
+## PR33 integrated six-migration target
+
+The `feat/bp-fulfillment-be` integration combines published c5137bde with exact accepted main d3498bb7 in a deliberately uncommitted merge. It packages the unchanged registered sixth migration and must use final `APP_SCHEMA_MODE=strict` with independently approved hosted-v1. The owner-confirmed five-packaged bridge deployment is the predecessor, not the target runtime. [Parents, conflict decisions, checks and failure disclosures](specs/001-connectivity-foundation/plan.md#pr33-accepted-main-integration).
+
+Use Node24.22.1, owned public dependencies, empty HOME/private0700 TMPDIR and repository-root cwd. Existing runtime/controller/artifact commands below still apply. Additional integration checks actually exercised:
+
+```sh
+npm run build --workspace=@esty-admin/api
+npm run codegen:check --workspace=@esty-admin/api
+node apps/web/scripts/codegen.mjs --check
+node apps/api/scripts/fulfillment-local-check.mjs
+```
+
+The fulfillment runner requires an available local Unix Docker socket (set `DOCKER_HOST` when using an isolated empty HOME), existing `postgres:17-alpine`, and free loopback55442/4312. It creates/removes only its ownership-labelled tmpfs fixture; never substitute a host/shared/production database. The existing development `artifact:build` procedure remains required for native packaging proof. Review/CI publication, PR merge and production migration are separate coordinator/owner gates; no release command is authorized by these local checks.
+
+## Fulfillment five-to-six local verification and release order
+
+The independent `feat/bp-fulfillment-schema-bridge` increment starts at `7fe89160ea1c6b02154f449b89ffe0485449841a`. It still packages **five** migrations. Its explicit `fulfillment-schema-bridge` admits only exact ordered five or the approved `1796860800000-burgerprints-fulfillment` sixth entry; ordinary readiness remains strict. [Bounded design, exact identities, actual results and limits](specs/001-connectivity-foundation/plan.md#fulfillment-exact-five-to-six-release-predecessor). Source/local freeze is READY_FOR_REVIEW, not independent review or production approval.
+
+Run from this worktree's repository root with Node24 and the approved existing dependencies. The observed checks used an empty HOME and owned0700 TMPDIR; do not install or reuse private configuration to run these tests. These are reproducible local commands, not a claim that a single final full-suite invocation passed:
+
+```sh
+node apps/api/scripts/migration-manifest.mjs --check
+node node_modules/typescript/bin/tsc -p apps/api/tsconfig.json
+node --test apps/api/build/tests/config.test.js apps/api/build/tests/http.test.js \
+  apps/api/build/tests/startup.test.js apps/api/build/tests/artifact.test.js \
+  apps/api/tests/hosted-config.test.mjs
+node --test apps/api/build/tests/ci.test.js
+node --test apps/api/build/tests/release.test.js apps/api/build/tests/etsy.test.js
+node apps/api/scripts/stage-operator.mjs
+```
+
+Do not run the root-relative CI fixtures from `apps/api`; their staging checks require repository-root cwd. Initial failures, the fixture-only historical Etsy repair and the five earlier consumed-chain refusals remain disclosed in the plan. Final affected release/Etsy checks:460 passed,0 failed,7 conditional integration skips. Real-loopback readiness and disposable synthetic release proof are not cloud SQL, account CRUD, native production artifact or hosted acceptance.
+
+### Separately authorized serial rollout
+
+1. Coordinator reviews this predecessor/controller increment, then separately authorizes publication and a clean checked Linux artifact. Confirm the latest accepted journal and actual runtime are strict5 with hosted-v1. If that accepted baseline is missing, stop for a separately approved strict5 baseline release; runtime headers alone do not replace journal authority.
+2. Separately approve bridge runtime configuration: `APP_SCHEMA_MODE=fulfillment-schema-bridge`, existing `APP_ACCOUNT_PROVISIONING_MODE=hosted-v1`, unchanged separate provisioning authority and recomputed actual-value configuration digest. For this installation only, select `BE_SCHEMA_COMPATIBILITY=fulfillment-5-to-6`, `BE_ACCOUNT_PROVISIONING_MODE=hosted-v1` and exact five digest `0ed318b24125f9355a013da3303bd0c3cc95b78b82d072c59d732dc5b63b0dd1`. Use protected-main **BE Deploy**, current-schema-only; verify the same final deployment ID, explicit bridge/provisioning markers, protected health and configuration commitment before SQL. No historical Team bridge policy/witness is reused.
+3. Integrate this controller/runtime contract into draft #33's six-entry source before release, resolving its schema/config changes deliberately. Preserve the registered migration checksum `ab4dc2813f80dc35b95a8dd804d3d496460ceae551f5eec3580fcfbee1a88fd7`; keep the final runtime **strict**. Obtain review/new CI and exact artifact approval on the combined published source. The old `c5137bde` artifact is not automatically compatible with this new controller contract.
+4. Clear the bridge-install selector **before** the versioned dispatch; keep hosted-v1 intent. Set the independently approved exact-six schema digest `c17bf1adeea6a77cfd8f9d91d098824e5877a441d6967fffc98ee3a67dd57c7c`, strict runtime commitment and fresh current controller/producer/artifact/packet/predecessor/compatibility/recovery approvals. Run the existing serialized **BE maintenance** versioned migration path. The same compatible predecessor must prove bridge+provisioning before and after confirmed SQL; candidate and final must prove strict6+provisioning without any transitional marker.
+5. Only after same-ID strict6 acceptance, use normal protected-main **BE Deploy** with exact-six schema and explicit hosted-v1; keep the bridge selector absent. Unknown SQL/create/promotion or changed alias/configuration remains fenced for reconciliation. Do not reset/retry, down-migrate or roll back to strict5 after schema6.
+
+This checklist does not authorize reading/replacing owner files, redoing reported setup, secrets in chat, deployment, SQL, DNS, billing or publication. Production configuration and acceptance remain owner/coordinator gates.
+
+
 ## BE end-to-end diagnostics — review accepted
 
 **READY_FOR_BE_END_TO_END_LOGGING_ACCEPTED; source/local review accepted, not production approval.** Root accepted ONE verified Company Codex `gpt-6-luna` medium read-only review by `t1dw`, with no confirmed actionable findings; the same pass completed its source/base comparison after tooling-only failures. No fixes or checks were rerun. [Review and docs-only closeout](specs/001-connectivity-foundation/plan.md#t230-accepted-diagnostic-review-and-docs-only-closeout). The owner reports `BE_DELIVERY_ENABLED=true`; older `false` statements remain earlier status, not instructions to toggle the gate or repeat setup. The existing manual release route is unchanged. A prior packet may be expired and cannot bind changed source after future publication: new publication/artifact/approval and actual-run gates require separate authorization. No dispatch/retry, SQL, deployment or configuration action is granted here.

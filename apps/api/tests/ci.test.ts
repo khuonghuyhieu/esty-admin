@@ -50,6 +50,7 @@ import { approvedSchema, authorizeRoutineMigration, confirmedMigration, continue
 import type { RoutineMigrationPacket, RoutineSchema } from '../scripts/ci-migrations.js';
 import type { RoutineDeliveryApproval, RoutineProvider } from '../scripts/ci-provider.js';
 import type { MigrationReport } from '../scripts/migrations.js';
+import { manifestDigest } from '../scripts/migrations.js';
 import { canonical as retainedCanonical, githubReader, manualContext, readSelection, retainedActivation, retainedHistoricalArchive,
   selectRetained, validateSelection, verifyRelay, verifySelectedBundle, verifyWorkflowHead } from '../scripts/activation-retained.mjs';
 import { executeManualAction } from '../scripts/manual-activation.mjs';
@@ -77,6 +78,7 @@ import { observeBridgeHttpHistory, validateBridgeHttpObservation } from '../scri
 import type { BridgeHttpObservation } from '../scripts/bridge-history-proof.js';
 import type { HistoricalItem, HistoricalIo } from '../scripts/historical-release.js';
 import { officialCli } from '../scripts/ci-delivery.js';
+import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 
 test('Team bridge automatically selects authenticated CI bytes while retaining packaged five and live four', async t => {
   const f = await bridgeInstallFixture(); t.after(f.dispose);
@@ -1109,10 +1111,12 @@ const run: RunIdentity = { revision: 'a'.repeat(40), tree: 'b'.repeat(40), run: 
 const credentials = { github: 'synthetic-github-token', vercel: 'synthetic-vercel-token', bearer: 'c'.repeat(64), bypass: 'synthetic-platform-bypass' };
 
 function releaseRequest(mode: 'current-schema-only' | 'versioned-migration' | 'etsy-strict-cutover' = 'current-schema-only') {
-  const previous = migrationManifest.slice(0, 3);
+  const previous = migrationManifest.slice(0, mode === 'versioned-migration' ? 5 : 3);
   const target = mode === 'current-schema-only' ? previous : mode === 'etsy-strict-cutover' ? etsyReleaseManifest : migrationManifest;
   return {
-    version: 1, mode, repository, target: 'supabase:abcdefghijklmnopqrst', controller: { ...run, revision: 'c'.repeat(40) },
+    version: 1, mode, repository, target: mode === 'versioned-migration' ? retainedActivation.target : 'supabase:abcdefghijklmnopqrst',
+    ...(mode === 'versioned-migration' ? { accountProvisioning: 'hosted-v1' as const } : {}),
+    controller: { ...run, revision: 'c'.repeat(40) },
     producer: { ...run, run: '122' }, artifactId: '456', artifactDigest: 'd'.repeat(64), sourceDigest: '0'.repeat(64),
     archiveDigest: 'e'.repeat(64), operatorDigest: 'f'.repeat(64), configDigest: '1'.repeat(64), historicalHandoffDigest,
     schema: { beforeDigest: sha256(JSON.stringify(previous)), targetDigest: sha256(JSON.stringify(target)), before: previous, target },
@@ -1657,6 +1661,67 @@ test('Team provisioning release intent requires exact-five protected-main approv
   }
   assert.throws(() => assertBridgeRuntimeSource(f.artifact.manifest.source.files),
     'New privileged runtime source cannot enter the fixed historical bridge route');
+});
+
+test('fulfillment bridge intent survives authenticated relay and cannot become historical or migration authority', async t => {
+  const f = await dispatchMainFixture(true, 'fulfillment-5-to-6'); t.after(f.dispose);
+  const request = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
+  const bytes = canonical(request) + '\n';
+  await writeFile(join(f.transfer, 'request.json'), bytes, { mode: 0o600 });
+  f.env.BE_RELEASE_REQUEST_SHA256 = sha256(bytes);
+  const accepted = await authenticateRoutineDelivery({ bundle: f.bundle, transfer: f.transfer, env: f.env, read: f.read });
+  assert.equal(accepted.request.schemaCompatibility, fulfillmentTransition.compatibility);
+  assert.equal(accepted.request.accountProvisioning, 'hosted-v1');
+  assert.equal(accepted.request.migration, null);
+  assert.equal(accepted.request.bridge, undefined);
+  for (const patch of [{ BE_SCHEMA_COMPATIBILITY: '' }, { BE_SCHEMA_COMPATIBILITY: 'team-schema-bridge' },
+    { BE_ACCOUNT_PROVISIONING_MODE: '' }, { BE_DELIVERY_SCHEMA_SHA256: fulfillmentTransition.targetDigest },
+    { BE_DELIVERY_CONFIG_SHA256: '0'.repeat(64) }, { GITHUB_SHA: '0'.repeat(40) },
+    { BE_RELEASE_REQUEST_SHA256: '0'.repeat(64) }, { GITHUB_JOB: 'routine_candidate' }]) {
+    await assert.rejects(authenticateRoutineDelivery({ bundle: f.bundle, transfer: f.transfer, env: { ...f.env, ...patch }, read: f.read }));
+  }
+  const legacy = await bridgeInstallFixture(); t.after(legacy.dispose);
+  assert.throws(() => routineContext({ ...legacy.env, BE_SCHEMA_COMPATIBILITY: fulfillmentTransition.compatibility }, legacy.event));
+});
+
+test('registered six-schema provisioning admission requires the exact migration, explicit controller and existing approvals', () => {
+  const target = [...migrationManifest], before = migrationManifest.slice(0, 5);
+  const migration = { ...releaseRequest('versioned-migration'), target: retainedActivation.target,
+    accountProvisioning: 'hosted-v1', schema: { before, target, beforeDigest: fulfillmentTransition.beforeDigest,
+      targetDigest: fulfillmentTransition.targetDigest } };
+  const routine = { ...migration, mode: 'current-schema-only', migration: null,
+    schema: { before: target, target, beforeDigest: fulfillmentTransition.targetDigest, targetDigest: fulfillmentTransition.targetDigest } };
+  for (const request of [migration, routine]) {
+    assert.equal(validateReleaseRequest(request, releaseApproval(request)).accountProvisioning, 'hosted-v1');
+    for (const patch of [{ accountProvisioning: undefined }, { schemaCompatibility: fulfillmentTransition.compatibility },
+      { target: 'supabase:abcdefghijklmnopqrst' }, { accountProvisioning: 'hosted-v2' }]) {
+      const changed = { ...request, ...patch };
+      assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+    }
+    assert.throws(() => validateReleaseRequest(request, { version: 1, requestDigest: '0'.repeat(64) }));
+  }
+  for (const altered of [
+    [...before, { ...fulfillmentTransition.migration, sha256: '0'.repeat(64) }],
+    [...before, { ...fulfillmentTransition.migration, name: '1796860800000-unapproved' }],
+    [...target, { name: '1796860800001-extra', sha256: 'a'.repeat(64) }],
+    [target[1]!, target[0]!, ...target.slice(2)],
+  ]) {
+    const changed = { ...migration, schema: { ...migration.schema, target: altered, targetDigest: manifestDigest(altered) } };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  for (const patch of [{ compatibilityApproval: null }, { recoveryApproval: null }, { maintenanceApproval: 'a'.repeat(64) }]) {
+    const changed = { ...migration, migration: { ...migration.migration!, ...patch } };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  const f = routineMetadataFixture(), env = { ...f.env, BE_DELIVERY_MODE: 'versioned-migration',
+    BE_DELIVERY_SCHEMA_SHA256: fulfillmentTransition.targetDigest, BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    BE_RELEASE_TARGET: retainedActivation.target, BE_MIGRATION_PACKET_SHA256: 'a'.repeat(64) };
+  const event = { ...f.event, inputs: { ...f.event.inputs, mode: 'versioned-migration' } };
+  assert.equal(routineContext(env, event).accountProvisioning, 'hosted-v1');
+  for (const patch of [{ BE_ACCOUNT_PROVISIONING_MODE: '' }, { BE_RELEASE_CONTROLLER_SHA: '0'.repeat(40) },
+    { BE_SCHEMA_COMPATIBILITY: fulfillmentTransition.compatibility }, { BE_DELIVERY_SCHEMA_SHA256: 'b'.repeat(64) }]) {
+    assert.throws(() => routineContext({ ...env, ...patch }, event));
+  }
 });
 
 test('dispatch-main protected admission refuses stale handoff and lacks any manual fallback', async t => {

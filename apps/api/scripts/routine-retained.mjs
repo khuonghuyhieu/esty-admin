@@ -12,6 +12,7 @@ import { stoppedEtsyContinuation as stopped, stoppedReadinessContinuation as rea
   validateFailedReplacementReceiptArchive, isFailedReplacementReservation, manualGithubIo,
   validateAuthorizationProducerArchive, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
 import { bridgePolicyInput, bridgeHash, bridgePackagedDigest } from './team-bridge-policy.mjs';
+import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 
 const diagnosticContext = new AsyncLocalStorage();
 export function withRoutineDiagnostics(diagnostics, body) { return diagnosticContext.run(diagnostics, body); }
@@ -90,14 +91,22 @@ function contextShape(value) {
   const continuation = value && Object.hasOwn(value, 'heldIncident');
   const automatic = ['protected-main', 'protected-bridge'].includes(value?.authority);
   const provisioning = value && Object.hasOwn(value, 'accountProvisioning');
+  const compatibility = value && Object.hasOwn(value, 'schemaCompatibility');
   const context = object(value, ['version', 'controller', 'producerRun', 'artifactId', 'mode', 'approvalDigest', 'configDigest', 'schemaDigest', 'target', 'packetDigest',
-    ...(continuation ? ['heldIncident'] : []), ...(automatic ? ['authority'] : []), ...(provisioning ? ['accountProvisioning'] : [])]);
+    ...(continuation ? ['heldIncident'] : []), ...(automatic ? ['authority'] : []), ...(provisioning ? ['accountProvisioning'] : []),
+    ...(compatibility ? ['schemaCompatibility'] : [])]);
   check('context.protected-main-mode', !automatic || (!continuation && (context.authority === 'protected-bridge'
     ? context.mode === 'team-bridge-install' : context.mode === 'current-schema-only')));
   check('context.bridge-authority', context.mode !== 'team-bridge-install' || context.authority === 'protected-bridge');
+  const currentProvisioning = context.authority === 'protected-main' && context.mode === 'current-schema-only'
+    && [fulfillmentTransition.beforeDigest, fulfillmentTransition.targetDigest].includes(context.schemaDigest);
+  const fulfillmentMigration = !automatic && context.mode === 'versioned-migration'
+    && context.schemaDigest === fulfillmentTransition.targetDigest;
   check('context.account-provisioning', !provisioning || (context.accountProvisioning === 'hosted-v1'
-    && context.authority === 'protected-main' && context.mode === 'current-schema-only'
-    && context.schemaDigest === bridgePackagedDigest && context.target === retainedActivation.target));
+    && (currentProvisioning || fulfillmentMigration) && context.target === retainedActivation.target));
+  check('context.fulfillment-provisioning', context.schemaDigest !== fulfillmentTransition.targetDigest || provisioning);
+  check('context.schema-compatibility', !compatibility || (context.schemaCompatibility === fulfillmentTransition.compatibility
+    && currentProvisioning && context.schemaDigest === fulfillmentTransition.beforeDigest && provisioning));
   check('context.held-incident', !continuation || (['45106877912', '45539045779', '45578212592', '45646286338'].includes(value.heldIncident) && value.mode === 'etsy-strict-cutover'));
   const controller = object(context.controller, ['revision', 'run']);
   check('context.version', context.version === 1);
@@ -148,12 +157,15 @@ export function routineContext(env, event, resolved = undefined) {
     && heldIncident === (env.BE_HELD_INCIDENT ?? '') && (heldIncident === '' || inputs.mode === 'etsy-strict-cutover'));
   const provisioning = env.BE_ACCOUNT_PROVISIONING_MODE;
   check('context.account-provisioning-mode', provisioning === undefined || provisioning === '' || provisioning === 'hosted-v1');
+  const compatibility = env.BE_SCHEMA_COMPATIBILITY;
+  check('context.schema-compatibility-mode', compatibility === undefined || compatibility === '' || compatibility === fulfillmentTransition.compatibility);
   return contextShape({ version: 1, controller: { revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID },
     producerRun: automatic ? resolved?.producerRun ?? null : inputs.release_run_id,
     artifactId: automatic ? resolved?.artifactId ?? null : inputs.release_artifact_id, mode,
     approvalDigest: automatic ? resolved?.approvalDigest ?? null : env.BE_RELEASE_APPROVAL_SHA256,
     ...(automatic ? { authority: bridge ? 'protected-bridge' : 'protected-main' } : {}),
     ...(provisioning === 'hosted-v1' ? { accountProvisioning: provisioning } : {}),
+    ...(compatibility ? { schemaCompatibility: compatibility } : {}),
     configDigest: policy?.runtimeDigest ?? env.BE_DELIVERY_CONFIG_SHA256,
     schemaDigest: bridge ? bridgePackagedDigest : env.BE_DELIVERY_SCHEMA_SHA256, target: policy?.target ?? env.BE_RELEASE_TARGET,
     packetDigest: bridge ? bridgeHash(policy) : mode === 'current-schema-only' ? null : env.BE_MIGRATION_PACKET_SHA256,
@@ -744,6 +756,7 @@ async function main(args, env) {
           + `Target: \`${context.target}\` / https://api.lovora.us\n\n`
           + `Configuration: \`${context.configDigest}\`\n\nSchema: \`${context.schemaDigest}\`\n\n`
           + `Account provisioning: \`${request.accountProvisioning ?? 'off'}\` (explicit privileged runtime intent)\n\n`
+          + `Schema compatibility: \`${request.schemaCompatibility ?? 'strict'}\` (bridge installation only)\n\n`
           + (request.bridge ? `Live before/after: four / \`${request.bridge.liveAfterDigest}\`\n\n`
             + `Predecessor: \`${request.bridge.policy.predecessor.id}\`\n\nPolicy: \`${request.bridge.policyDigest}\`\n\n`
             + `Expires: \`${new Date(request.bridge.expires).toISOString()}\`\n\n` : '')

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { expectedMigrations, migrationManifest } from '../generated/migrations.js';
+import { fulfillmentTransition } from './fulfillment-transition.mjs';
 
-export type AppSchemaMode = 'strict' | 'activation-bridge' | 'team-schema-bridge';
+export type AppSchemaMode = 'strict' | 'activation-bridge' | 'team-schema-bridge' | 'fulfillment-schema-bridge';
 export const activationSchema = Object.freeze({
   oldDigest: '243818c0ebe11bc6ea8b12b3224810c88e888b18ec30dd5bfe58394f1f209496',
   targetDigest: '149cb530551c0f0e2b734c1aa1086eac5615e01ebca152a8203490c8d93200c3',
@@ -39,11 +40,24 @@ export function assertTeamTransitionManifest(manifest: readonly { name: string; 
     throw new Error('The exact Team transition migration identity differs.');
   }
 }
-export function assertTeamAppManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
-  // Current strict runtime may add reviewed migrations; the historical bridge may not.
-  assertAppManifest(manifest);
-  assertTeamTransitionManifest(manifest.slice(0, 5));
+export function assertFulfillmentBridgeManifest(): void {
+  const manifest: readonly { name: string; sha256: string }[] = migrationManifest;
+  if (manifest.length !== 5
+    || createHash('sha256').update(JSON.stringify(manifest)).digest('hex') !== fulfillmentTransition.beforeDigest) {
+    throw new Error('The fulfillment bridge requires the exact five-entry packaged manifest.');
+  }
 }
+export function assertProvisioningManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
+  const digest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+  if (digest !== fulfillmentTransition.beforeDigest && digest !== fulfillmentTransition.targetDigest) {
+    throw new Error('The exact provisioning migration identity differs.');
+  }
+}
+const fulfillmentBeforeNames = Object.freeze(expectedMigrations.slice(0, 5));
+const fulfillmentTargetNames = Object.freeze([...fulfillmentBeforeNames, fulfillmentTransition.migration.name]);
+const validFulfillmentManifest = (() => {
+  try { assertFulfillmentBridgeManifest(); return true; } catch { return false; }
+})();
 // Compute once; never hash the compiled manifest on each readiness request.
 const validTeamManifest = (() => {
   try { assertTeamTransitionManifest(); return true; } catch { return false; }
@@ -55,6 +69,11 @@ export function exactHistory(history: readonly { name: string }[], expected: rea
 }
 export function readyHistory(history: readonly { name: string }[], expected: readonly string[], mode: AppSchemaMode): boolean {
   if (mode === 'strict') return exactHistory(history, expected);
+  if (mode === fulfillmentTransition.mode) {
+    if (!validFulfillmentManifest || expected.length !== fulfillmentBeforeNames.length
+      || expected.some((name, index) => name !== fulfillmentBeforeNames[index])) return false;
+    return exactHistory(history, fulfillmentBeforeNames) || exactHistory(history, fulfillmentTargetNames);
+  }
   if (mode === 'team-schema-bridge') {
     if (!validTeamManifest || expected.length !== teamTransitionSchema.targetNames.length
       || expected.some((name, index) => name !== teamTransitionSchema.targetNames[index])) return false;
