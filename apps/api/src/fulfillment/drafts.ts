@@ -9,19 +9,21 @@ import type { Field, Schema } from './configuration.js';
 import { selectionInput } from './etsy-source.js';
 import { FulfillmentRepository, type StoredDraft } from './repository.js';
 import { projectItem, consistentReceipts } from './preview.js';
+import { importedFactsInput, importedForItem } from './imported-facts.js';
 
 export class FulfillmentDrafts {
   constructor(readonly repo: FulfillmentRepository, readonly etsy: EtsyService) {}
   create(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
-    const input = record(body,['shopId','expectedConnectionRevision','selection']);
+    const input = record(body,['shopId','expectedConnectionRevision','selection','importedFacts'],['shopId','expectedConnectionRevision','selection']);
     if (typeof input.shopId !== 'string') throw new AppError('invalid_request');
     const shopId = etsyId(input.shopId), expected = revision(input.expectedConnectionRevision), selection = selectionInput(input.selection);
+    const importedFacts = input.importedFacts === undefined ? undefined : importedFactsInput(input.importedFacts,selection);
     return this.repo.transaction(identity,signal,async client => {
       const {config} = await this.repo.scope(client,shopId,expected);
       const view: Schema['FulfillmentDraft'] = { id:randomUUID(),shopId,revision:1,connectionRevision:expected,
         configurationRevision:config.assignment.revision,state:'editing',selection,edits:[],rows:[],batchId:null,
         previewComplete:false,remainingReceiptIds:[...new Set(selection.map(row => row.receiptId))] };
-      const draft: StoredDraft = {view,facts:{},validation:null};
+      const draft: StoredDraft = {view,facts:{},validation:null,...(importedFacts ? {importedFacts} : {})};
       await client.query('INSERT INTO app_private.bp_drafts(workspace_id,id,shop_id,revision,document) VALUES($1,$2,$3,$4,$5)',[this.repo.workspaceId,view.id,shopId,1,draft]);
       return view;
     });
@@ -33,13 +35,16 @@ export class FulfillmentDrafts {
     });
   }
   update(identity: VerifiedIdentity, id: string, body: unknown, signal: AbortSignal) {
-    uuid(id); const input = record(body,['expectedRevision','selection','edits'],['expectedRevision']), expected = revision(input.expectedRevision);
+    uuid(id); const input = record(body,['expectedRevision','selection','edits','importedFacts'],['expectedRevision']), expected = revision(input.expectedRevision);
     const selection = input.selection === undefined ? undefined : selectionInput(input.selection);
     return this.repo.transaction(identity,signal,async client => {
       const draft = await this.repo.draft(client,id), view = draft.view;
       await this.repo.scope(client,view.shopId);
       if (view.batchId || view.revision !== expected) throw new AppError('revision_conflict');
       const selected = selection ?? view.selection;
+      const importedFacts = input.importedFacts === undefined
+        ? draft.importedFacts?.filter(fact => selected.some(row => row.receiptId === fact.receiptId && row.transactionId === fact.transactionId))
+        : importedFactsInput(input.importedFacts,selected);
       const edits = view.edits.filter(edit => selected.some(row => row.receiptId === edit.receiptId && (edit.transactionId === null || row.transactionId === edit.transactionId)));
       const keys = new Set<string>();
       for (const raw of list(input.edits ?? [],300)) {
@@ -57,6 +62,7 @@ export class FulfillmentDrafts {
       view.selection = selected; view.edits = edits; view.revision++; view.state = 'editing';
       view.previewComplete = false; view.remainingReceiptIds = [...new Set(selected.map(row => row.receiptId))];
       view.rows = []; draft.facts = {}; draft.validation = null;
+      if (importedFacts !== undefined) draft.importedFacts = importedFacts;
       await this.repo.saveDraft(client,draft); return view;
     });
   }
@@ -81,7 +87,7 @@ export class FulfillmentDrafts {
       if (config.assignment.revision !== initial.config.assignment.revision) throw new AppError('stale_preview');
       const draft = initial.draft, view = draft.view;
       for (const item of source.items) {
-        const projected = projectItem(item,config,view.edits);
+        const projected = projectItem(item,config,view.edits,importedForItem(draft.importedFacts,item));
         draft.facts[item.transactionId] = projected.fingerprint; view.rows.push(projected.row);
       }
       view.rows.sort((a,b) => view.selection.findIndex(item => item.transactionId === a.transactionId) - view.selection.findIndex(item => item.transactionId === b.transactionId));

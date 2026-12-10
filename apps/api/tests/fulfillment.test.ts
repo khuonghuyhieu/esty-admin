@@ -7,8 +7,9 @@ import { EtsyCredentials } from '../src/etsy/credentials.js';
 import { etsyFixture } from './etsy-fixture.js';
 import { bpReceipt, bpRules, bpArtwork, bpVariants } from './fulfillment-fixture.js';
 import { rulesInput, artworkInput, resolveMapping, fields, receiptFields, type Schema } from '../src/fulfillment/configuration.js';
-import { fieldIssue } from '../src/fulfillment/preview.js';
+import { fieldIssue, projectItem } from '../src/fulfillment/preview.js';
 import { selectedReceipt } from '../src/fulfillment/etsy-source.js';
+import { importedFactsInput, importedForItem } from '../src/fulfillment/imported-facts.js';
 
 import { parseContract, responseSchema } from './fulfillment-contract.js';
 const config = parseEtsyConfig({ETSY_ENABLED:'true',APP_FOUNDATION_ENABLED:'true',ETSY_CLIENT_ID:'synthetic_bp',
@@ -36,6 +37,92 @@ test('receipt projection rejects malformed and mismatched upstream identities',(
   const receipt = bpReceipt(0);
   for (const change of [{receipt_id:null},{receipt_id:'12'},{shop_id:'malformed'},{shop_id:'9'}]) {
     assert.throws(() => selectedReceipt({...receipt,...change},receipt.receipt_id,'8'),{code:'upstream_unavailable'});
+  }
+});
+
+test('selected import boundaries preserve exact identities and reject unrelated or inconsistent data',() => {
+  const selection = [{receiptId:'9007199254740993',transactionId:'9007199254741093'},
+    {receiptId:'9007199254740993',transactionId:'9007199254741094'}];
+  const fact = {...selection[0]!,shipping:{postalCode:'SW1A 1AA',countryCode:'GB'},variants:bpVariants};
+  assert.equal(importedFactsInput([fact],selection)[0]!.shipping!.postalCode,'SW1A 1AA');
+  for (const facts of [
+    [fact,fact], [{...fact,transactionId:'9007199254741095'}], [{...fact,receiptId:'1'}],
+    [{...fact,transactionId:9007199254741093}], [{...fact,rawFile:'private'}],
+    [{...fact,shipping:{countryCode:'United Kingdom'}}], [{...fact,shipping:{postalCode:'x'.repeat(2049)}}],
+    [{...fact,variants:[]}], [{...fact,variants:[{name:'Color',value:'Blue'},{name:'Color',value:'Red'}]}],
+    [fact,{...selection[1]!,shipping:{postalCode:'DIFFERENT'}}],
+  ]) assert.throws(()=>importedFactsInput(facts,selection),{code:'invalid_request'});
+  const parsed = importedFactsInput([fact,{...selection[1]!,shipping:{postalCode:''}}],selection);
+  assert.equal(importedForItem(parsed,selection[1]!)!.shipping!.postalCode,'SW1A 1AA');
+  assert.equal(importedForItem(parsed,selection[1]!)!.variants,undefined);
+});
+
+test('import projection checks routing impact, joins addresses, preserves manual priority and fingerprints raw authority',() => {
+  const receipt = bpReceipt(0), selected = selectedReceipt(receipt,receipt.receipt_id,'8');
+  const source = {receiptId:receipt.receipt_id,transactionId:receipt.transactions[0]!.transaction_id,
+    item:selected.items[0]!,shipping:selected.shipping,mockup:'https://assets.example.invalid/purchased.png'};
+  const configuration = {assignment:{supplier:'bp' as const,shopId:'8',enabled:true,revision:1},rules:bpRules,artwork:bpArtwork,catalog:[]};
+  const imported = {receiptId:source.receiptId,transactionId:source.transactionId,
+    shipping:{postalCode:'02108',secondLine:'Unit 4'},variants:[...bpVariants,{name:'Personalization',value:'A: B, C=D'}]};
+  const projected = projectItem(source,configuration,[],imported);
+  assert.equal(projected.row.cells.H.value,'123 Fixture Street, Unit 4');
+  assert.equal(projected.row.additionalAddress,'');
+  assert.equal(projected.row.cells.K.value,'02108'); assert.deepEqual(projected.row.issues,[]);
+  assert.equal(projected.row.cells.O.value,bpArtwork[0]!.url);
+  assert.notEqual(projectItem({...source,shipping:{...source.shipping,zip:'02108'}},configuration,[],imported).fingerprint,projected.fingerprint);
+  const repeated = projectItem({...source,shipping:{...source.shipping,first_line:'123 Fixture Street, Unit 4',second_line:'Unit 4'}},configuration,[],imported);
+  assert.equal(repeated.row.cells.H.value,'123 Fixture Street, Unit 4');
+  assert.equal(repeated.row.additionalAddress,'');
+  assert.ok(!repeated.row.issues.some(issue=>issue.field==='H'));
+  const changed = {...imported,shipping:{city:'Other city'},variants:[{name:'Color',value:'Red'},{name:'Size',value:'M'}]};
+  const conflict = projectItem(source,configuration,[],changed);
+  assert.ok(conflict.row.issues.some(issue=>issue.field==='E'&&issue.code==='invalid_value'));
+  assert.ok(conflict.row.issues.some(issue=>issue.field==='J'&&issue.code==='invalid_value'));
+  assert.equal(conflict.row.cells.J.value,'Boston');
+  const edits:Schema['FulfillmentEdit'][] = [
+    {receiptId:source.receiptId,transactionId:null,field:'J',value:'Manual city'},
+    {receiptId:source.receiptId,transactionId:source.transactionId,field:'E',value:'MANUAL-SKU'},
+  ];
+  const manual = projectItem(source,configuration,edits,changed).row;
+  assert.equal(manual.cells.J.value,'Manual city'); assert.equal(manual.cells.E.source,'manual');
+  assert.ok(!manual.issues.some(issue=>['E','J'].includes(issue.field)));
+  const noApiVariants = {...source,item:{...source.item,variations:[]}};
+  assert.equal(projectItem(noApiVariants,configuration,[],imported).row.cells.E.value,bpRules[0]!.sku);
+  assert.equal(projectItem(source,configuration,[],{...imported,variants:undefined}).row.cells.E.value,bpRules[0]!.sku);
+  const alternate = {...configuration,rules:[...bpRules,{variants:changed.variants,sku:bpRules[0]!.sku}]};
+  assert.ok(!projectItem(source,alternate,[],changed).row.issues.some(issue=>issue.field==='E'));
+  const distinct = {...configuration,rules:[...bpRules,{variants:changed.variants,sku:'DIFFERENT'}]};
+  assert.ok(projectItem(source,distinct,[],changed).row.issues.some(issue=>issue.field==='E'));
+  const ambiguous = {...configuration,rules:[...bpRules,{variants:[bpVariants[0]!],sku:'AMBIGUOUS'}]};
+  assert.ok(projectItem(source,ambiguous,[],imported).row.issues.some(issue=>issue.field==='E'));
+  const legacy = projectItem({...source,shipping:{...source.shipping,second_line:'Unit 4'}},configuration,[]);
+  assert.equal(legacy.row.cells.H.value,'123 Fixture Street');
+  assert.equal(legacy.row.additionalAddress,'Unit 4');
+  assert.ok(legacy.row.issues.some(issue=>issue.code==='additional_address'));
+});
+
+test('unrelated imported facts retain Etsy address2 until a missing first line is completed',() => {
+  const receipt = bpReceipt(0), selected = selectedReceipt(receipt,receipt.receipt_id,'8');
+  const configuration = {assignment:{supplier:'bp' as const,shopId:'8',enabled:true,revision:1},rules:bpRules,artwork:bpArtwork,catalog:[]};
+  const identity = {receiptId:receipt.receipt_id,transactionId:receipt.transactions[0]!.transaction_id};
+  for (const first_line of ['', '   ']) {
+    const source = {...identity,item:selected.items[0]!,shipping:{...selected.shipping,first_line,second_line:'Apt 4'},
+      mockup:'https://assets.example.invalid/purchased.png'};
+    for (const imported of [{...identity,variants:bpVariants},{...identity,shipping:{postalCode:'02108'}}]) {
+      const row = projectItem(source,configuration,[],imported).row;
+      assert.equal(row.cells.H.value.trim(),'');
+      assert.equal(row.additionalAddress,'Apt 4');
+      assert.ok(row.issues.some(issue=>issue.field==='H'&&issue.code==='additional_address'));
+      assert.ok(row.issues.some(issue=>issue.field==='H'&&['missing_etsy_shipping','invalid_value'].includes(issue.code)));
+      const manual = projectItem(source,configuration,[{receiptId:identity.receiptId,transactionId:null,field:'H',value:'123 Fixture Street, Apt 4'}],imported).row;
+      assert.equal(manual.cells.H.value,'123 Fixture Street, Apt 4');
+      assert.equal(manual.cells.H.source,'manual'); assert.equal(manual.additionalAddress,'');
+      assert.ok(!manual.issues.some(issue=>issue.field==='H'));
+    }
+    const completed = projectItem(source,configuration,[],{...identity,shipping:{firstLine:'123 Fixture Street'}}).row;
+    assert.equal(completed.cells.H.value,'123 Fixture Street, Apt 4');
+    assert.equal(completed.additionalAddress,'');
+    assert.ok(!completed.issues.some(issue=>issue.field==='H'));
   }
 });
 
@@ -154,6 +241,46 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const page=await ok('/suppliers/bp/catalog?offset=900&limit=100');assert.equal(page.items.length,82);assert.equal(page.nextOffset,null);
     assert.equal((await call('/suppliers/bp/catalog?offset=0&offset=1')).status,400);
     assert.equal((await call('/suppliers/bp/artwork?unexpected=1')).status,400);
+  });
+  await t.test('selected-only file facts are scoped, atomic, privately persisted and revision-bound without changing legacy responses',async()=>{
+    const selection=[select(0),select(0,1)], importedFacts=[{...select(0),shipping:{postalCode:'02108',secondLine:'Unit 4'},variants:bpVariants}];
+    const body={shopId:'8',expectedConnectionRevision:1,selection,importedFacts}, before=providerReads;
+    for(const actor of ['member','foreign'] as const) assert.equal((await call('/drafts','POST',body,actor)).status,403);
+    assert.equal((await call('/drafts','POST',{...body,shopId:'9'})).status,403);
+    assert.equal((await call('/drafts','POST',{...body,expectedConnectionRevision:0})).body.code,'connection_changed');
+    assert.equal((await call('/drafts','POST',{...body,importedFacts:[{...select(1),shipping:{name:'Unselected'}}]})).status,400);
+    assert.equal(providerReads,before);
+    let draft:Schema['FulfillmentDraft']=await ok('/drafts','POST',body);
+    const read=await ok(`/drafts/${draft.id}`);
+    assert.equal(Object.hasOwn(read,'importedFacts'),false); assert.deepEqual(read,draft);
+    const stored=()=>f.admin.query('SELECT document FROM app_private.bp_drafts WHERE workspace_id=$1 AND id=$2',[f.workspace,draft.id]);
+    assert.deepEqual((await stored()).rows[0].document.importedFacts,importedFacts);
+    draft=await preview(draft);
+    assert.equal(draft.state,'ready');
+    for(const row of draft.rows) {
+      assert.equal(row.cells.K.value,'02108'); assert.equal(row.cells.H.value,'123 Fixture Street, Unit 4');
+      assert.equal(row.cells.K.source,'etsy');
+    }
+    const priorRevision=draft.revision, priorDocument=(await stored()).rows[0].document;
+    const invalid=[{...select(0),shipping:{postalCode:'02108'}},{...select(0,1),shipping:{postalCode:'DIFFERENT'}}];
+    assert.equal((await call(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,importedFacts:invalid})).status,400);
+    assert.deepEqual((await stored()).rows[0].document,priorDocument);
+    draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,importedFacts:[{...select(0),shipping:{postalCode:'10001'}}],
+      edits:[{receiptId:select(0).receiptId,transactionId:null,field:'K',value:'90210'}]});
+    assert.equal(draft.previewComplete,false);
+    assert.equal((await call(`/drafts/${draft.id}/export`,'POST',{expectedRevision:priorRevision,idempotencyKey:randomUUID()})).body.code,'revision_conflict');
+    draft=await preview(draft);assert.ok(draft.rows.every(row=>row.cells.K.value==='90210'&&row.cells.K.source==='manual'));
+    draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,edits:[{receiptId:select(0).receiptId,transactionId:null,field:'K',value:null}]});
+    draft=await preview(draft);assert.ok(draft.rows.every(row=>row.cells.K.value==='10001'));
+    draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,selection:[select(0,1)]});
+    assert.deepEqual((await stored()).rows[0].document.importedFacts,[]);
+    draft=await preview(draft);assert.equal(draft.rows[0]!.cells.K.value,'');
+    draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,importedFacts:[{...select(0,1),shipping:{postalCode:'02108'}}]});
+    draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,importedFacts:[]});
+    assert.deepEqual((await stored()).rows[0].document.importedFacts,[]);
+    const mismatched:Schema['FulfillmentDraft']=await ok('/drafts','POST',{...body,selection:[{receiptId:select(0).receiptId,transactionId:select(1).transactionId}],
+      importedFacts:[{receiptId:select(0).receiptId,transactionId:select(1).transactionId,shipping:{postalCode:'02108'}}]});
+    assert.equal((await call(`/drafts/${mismatched.id}/preview`,'POST',{expectedRevision:mismatched.revision})).body.code,'invalid_request');
   });
   await t.test('unfiltered exact-ID picker omits shipping and purchases only selected siblings',async()=>{
     const page=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&limit=5');
@@ -391,6 +518,43 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     revision=(await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:false,expectedRevision:revision})).revision;
     assert.equal((await call(`/batches/${batch.id}`)).status,403);
     revision=(await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:true,expectedRevision:revision})).revision;
+  });
+  await t.test('import edits restart export preflight; raw API changes cannot hide behind fallback; saved CSV and replay stay immutable',async()=>{
+    const originals=[structuredClone(receipts[9]!),structuredClone(receipts[7]!)];
+    const selection=[select(9),select(9,1),select(7,1),select(8,1),select(6,1)];
+    receipts[9]!.zip=null; receipts[7]!.zip=null;
+    const facts=(postalCode:string)=>selection.map(item=>({...item,shipping:{postalCode,secondLine:''}}));
+    // Only receipts with missing API postal data receive file postal values.
+    const importedFacts=facts('02108');
+    let draft:Schema['FulfillmentDraft']=await ok('/drafts','POST',{shopId:'8',expectedConnectionRevision:1,selection,importedFacts});
+    draft=await preview(draft);assert.equal(draft.state,'ready');
+    let body={expectedRevision:draft.revision,idempotencyKey:randomUUID()};
+    assert.equal((await ok(`/drafts/${draft.id}/export`,'POST',body)).state,'validating');
+    draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,importedFacts:importedFacts.map(fact=>fact.receiptId===select(9).receiptId?{...fact,shipping:{postalCode:'10001',secondLine:''}}:fact)});
+    const persisted=(await f.admin.query('SELECT document FROM app_private.bp_drafts WHERE workspace_id=$1 AND id=$2',[f.workspace,draft.id])).rows[0].document;
+    assert.equal(persisted.validation,null);
+    assert.equal((await call(`/drafts/${draft.id}/export`,'POST',body)).body.code,'revision_conflict');
+    draft=await preview(draft);
+    receipts[9]!.zip='10001';
+    body={expectedRevision:draft.revision,idempotencyKey:randomUUID()};
+    assert.equal((await call(`/drafts/${draft.id}/export`,'POST',body)).body.code,'stale_preview');
+    receipts[9]!.zip=null;
+    const before=providerReads;
+    assert.equal((await ok(`/drafts/${draft.id}/export`,'POST',body)).state,'validating');
+    assert.ok(providerReads>before);
+    const exported=await ok(`/drafts/${draft.id}/export`,'POST',body);assert.ok(exported.state==='exported');
+    const replay=await ok(`/drafts/${draft.id}/export`,'POST',body);assert.deepEqual(replay,exported);
+    const headers={Authorization:`Bearer ${f.technical}`,'X-App-Access-Token':f.tokens.owner};
+    const url=`${f.origin}/v1/app/fulfillment/batches/${exported.batch.id}/file`;
+    const bytes=Buffer.from(await (await fetch(url,{headers})).arrayBuffer()), csv=parseCsv(bytes.toString('utf8'));
+    assert.equal(csv[1]![10],'10001'); assert.equal(csv[1]!.length,63);
+    assert.deepEqual(csv[1]!.flatMap((value,index)=>value?[index]:[]),[0,2,3,4,5,6,7,9,10,11,12,14,16,40,44]);
+    assert.equal(exported.batch.itemCount,5);assert.equal(exported.batch.orderCount,4);
+    assert.equal((await call(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,importedFacts:[]})).body.code,'revision_conflict');
+    receipts[9]=originals[0]!;receipts[7]=originals[1]!;
+    assert.deepEqual(Buffer.from(await (await fetch(url,{headers})).arrayBuffer()),bytes);
+    const duplicate=await preview(await create([select(9)]));
+    assert.equal((await call(`/drafts/${duplicate.id}/export`,'POST',{expectedRevision:duplicate.revision,idempotencyKey:randomUUID()})).body.code,'already_exported');
   });
   await t.test('source rate limits and authority revoked during read prevent PII response and mutations',async()=>{
     const draft=await create([select(9)]);rateLimit=true;

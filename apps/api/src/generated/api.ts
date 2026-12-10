@@ -821,15 +821,36 @@ export interface components {
             previewComplete: boolean;
             remainingReceiptIds: components["schemas"]["EtsyPositiveInt64"][];
         };
+        /** @description Selected receipt facts only. Nonempty Etsy API fields remain authoritative; explicit manual edits win. Empty fields supply no fallback or conflict. */
+        FulfillmentImportedShipping: {
+            name?: string;
+            firstLine?: string;
+            secondLine?: string;
+            city?: string;
+            postalCode?: string;
+            state?: string;
+            countryCode?: string;
+        };
+        /** @description One selected item, never a raw file or unselected customer record. Omit variants when parsing is ambiguous; canonical structured Etsy variants then apply. Non-routing personalization differences do not conflict when both mappings resolve to the same SKU. */
+        FulfillmentImportedFact: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            shipping?: components["schemas"]["FulfillmentImportedShipping"];
+            variants?: components["schemas"]["FulfillmentVariant"][];
+        };
         FulfillmentDraftCreate: {
             shopId: components["schemas"]["EtsyPositiveInt64"];
             expectedConnectionRevision: number;
             selection: components["schemas"]["FulfillmentSelection"][];
+            /** @description Optional selected-only facts. Existing response shapes and source enums stay unchanged; a source of etsy does not distinguish API from file. Material API/file disagreement blocks the affected field with invalid_value until an explicit manual edit. Exact Etsy identity is revalidated at preview and export. */
+            importedFacts?: components["schemas"]["FulfillmentImportedFact"][];
         };
         FulfillmentDraftUpdate: {
             expectedRevision: number;
             selection?: components["schemas"]["FulfillmentSelection"][];
             edits?: components["schemas"]["FulfillmentEdit"][];
+            /** @description When present, replaces all stored imported facts; [] clears them. Omission retains facts for the remaining selection. Changes invalidate preview and export preflight. Duplicate/unselected items or inconsistent nonempty sibling shipping facts reject atomically. */
+            importedFacts?: components["schemas"]["FulfillmentImportedFact"][];
         };
         FulfillmentExportRequest: {
             expectedRevision: number;
