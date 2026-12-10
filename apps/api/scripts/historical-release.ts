@@ -19,6 +19,7 @@ import type { ChecksDiagnostics } from './checks-diagnostics.js';
 import { verifyCompletedEtsyRecovery } from './etsy-release.js';
 import completedRecoveryReceipt from '../config/completed-etsy-recovery-receipt.json' with { type: 'json' };
 import { bridgeBeforeDigest, bridgePackagedDigest } from './team-bridge-policy.mjs';
+import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 
 export const historicalHandoffDigest = sha256(canonical({ evidence, retention: retainedHistoricalArchive }));
 export interface HistoricalItem { entry: Record<string, unknown>; status: Record<string, unknown> }
@@ -153,7 +154,11 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
   if (!items.some(item => item.entry.id === pin.journal)) return undefined;
   const currentTeam = request.mode === 'current-schema-only'
     && request.schema.beforeDigest === bridgePackagedDigest && request.schema.targetDigest === bridgePackagedDigest;
-  if (currentTeam) {
+  const currentFulfillment = request.mode === 'current-schema-only'
+    && request.schema.beforeDigest === fulfillmentTransition.targetDigest && request.schema.targetDigest === fulfillmentTransition.targetDigest;
+  const fulfillmentMigration = request.mode === 'versioned-migration'
+    && request.schema.beforeDigest === fulfillmentTransition.beforeDigest && request.schema.targetDigest === fulfillmentTransition.targetDigest;
+  if (currentTeam || currentFulfillment) {
     validateReleaseRequest(request, { version: 1, requestDigest: sha256(canonical(request)) });
     requireProof(request.target === retainedActivation.target, 'completed-team-target');
   }
@@ -162,8 +167,9 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
     || versioned, 'completed-request-mode');
   if (versioned) {
     validateReleaseRequest(request, { version: 1, requestDigest: sha256(canonical(request)) });
-    requireProof(request.target === retainedActivation.target && request.schema.before.length === 4 && request.schema.target.length === 5
-      && request.schema.beforeDigest === bridgeBeforeDigest && request.schema.targetDigest === bridgePackagedDigest, 'completed-bridge-transition');
+    requireProof(request.target === retainedActivation.target && (fulfillmentMigration
+      || (request.schema.before.length === 4 && request.schema.target.length === 5
+        && request.schema.beforeDigest === bridgeBeforeDigest && request.schema.targetDigest === bridgePackagedDigest)), 'completed-bridge-transition');
   }
   const { proofIo, recheck } = historicalMetadataReadback(io, signal);
   let position = -1;
@@ -192,10 +198,10 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
     && run.head_sha === verified.request.controller.revision && workflow.encoding === 'base64' && typeof workflow.content === 'string'
     && sha256(Buffer.from(workflow.content, 'base64')) === pin.workflowDigest
     && equal([...statuses].reverse().map(row => row.description), verified.descriptions), 'completed-final-binding');
-  // Recovery proves the origin, not a later migration/current-five predecessor.
-  // The full consumed chain must bind the newest accepted live schema below.
-  if (versioned) requireProof(equal(request.schema.before, verified.request.schema.target), 'completed-origin-schema');
-  else if (!currentTeam) bindPredecessor(request, verified.predecessor, verified.request.schema.target, !request.bridge);
+  // Recovery proves the origin, not a later schema's predecessor. The complete
+  // consumed chain below must establish each registered transition in order.
+  if (versioned && !fulfillmentMigration) requireProof(equal(request.schema.before, verified.request.schema.target), 'completed-origin-schema');
+  else if (!versioned && !currentTeam && !currentFulfillment) bindPredecessor(request, verified.predecessor, verified.request.schema.target, !request.bridge);
   return { consumed: { id: pin.journal, request: verified.request, predecessor: verified.predecessor },
     resolved: new Set(pin.lineage.slice(1).map(row => Number(row[0]))), recheck };
 }
@@ -213,7 +219,21 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
   const api = `https://api.github.com/repos/${retention.repository}`;
   const { proofIo, recheck } = historicalMetadataReadback(io, signal);
   const consumed = await consumedPredecessor(items, proofIo, refused, completed);
-  if (completed && request.mode === 'versioned-migration') {
+  if (request.schemaCompatibility || request.schema.targetDigest === fulfillmentTransition.targetDigest) {
+    requireProof(completed !== undefined && consumed !== undefined && consumed.id !== completed.consumed.id
+      && consumed.request.target === request.target && consumed.request.accountProvisioning === 'hosted-v1',
+    'fulfillment-complete-provisioning-lineage');
+    if (request.schemaCompatibility) {
+      requireProof(consumed.request.mode === 'current-schema-only' && !consumed.request.schemaCompatibility
+        && consumed.request.schema.targetDigest === fulfillmentTransition.beforeDigest, 'fulfillment-strict-five-predecessor');
+    } else if (request.mode === 'versioned-migration') {
+      requireProof(consumed.request.schemaCompatibility === fulfillmentTransition.compatibility
+        && consumed.request.schema.targetDigest === fulfillmentTransition.beforeDigest, 'fulfillment-bridge-successor');
+    } else {
+      requireProof(!consumed.request.schemaCompatibility
+        && consumed.request.schema.targetDigest === fulfillmentTransition.targetDigest, 'fulfillment-strict-six-successor');
+    }
+  } else if (completed && request.mode === 'versioned-migration') {
     requireProof(consumed?.request.mode === 'team-bridge-install' && consumed.request.bridge !== undefined
       && consumed.request.target === request.target && equal(consumed.request.schema, request.schema), 'completed-bridge-successor');
   }

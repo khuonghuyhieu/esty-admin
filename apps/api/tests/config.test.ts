@@ -11,7 +11,8 @@ import { fixtureProfile } from '../scripts/app-fixture-profile.mjs';
 import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDigest } from '../src/config/activation-config.js';
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
 import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
-import { assertAppManifest, assertTeamTransitionManifest, assertTeamAppManifest, readyHistory } from '../src/config/schema-transition.js';
+import { assertAppManifest, assertTeamTransitionManifest, assertProvisioningManifest, readyHistory } from '../src/config/schema-transition.js';
+import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
@@ -372,20 +373,23 @@ test('Team transition manifest refuses checksum, order, missing and additional m
   ]) assert.throws(() => assertTeamTransitionManifest(manifest));
 });
 
-test('current provisioning requires exact Team prefix and valid suffix without reviving historical bridge', () => {
-  assertTeamAppManifest(migrationManifest);
+test('current strict six provisioning requires exact registered authority without reviving historical bridges', () => {
+  assertProvisioningManifest(migrationManifest);
   const historical=migrationManifest.slice(0,5), names=migrationManifest.map(row=>row.name);
-  assertTeamAppManifest(historical);
+  assertProvisioningManifest(historical);
   for(const manifest of [historical.slice(0,4),[...historical,historical[4]!],
     [...historical,{name:'1796860800000-invalid',sha256:'invalid'}],
     migrationManifest.map((row,index)=>index===4?{...row,sha256:'f'.repeat(64)}:row),
-    [...historical,{name:'invalid',sha256:'f'.repeat(64)}]])assert.throws(()=>assertTeamAppManifest(manifest));
+    [...historical,{name:'invalid',sha256:'f'.repeat(64)}],
+    [...migrationManifest,{name:'1796860800001-extra',sha256:'f'.repeat(64)}]])assert.throws(()=>assertProvisioningManifest(manifest));
   assert.throws(()=>parseConfig({...appLocal,APP_SCHEMA_MODE:'team-schema-bridge'}));
   assert.equal(readyHistory(migrationManifest,names,'strict'),true);
   assert.equal(readyHistory(historical,names,'strict'),false);
   assert.equal(readyHistory([...migrationManifest,{name:'1796860800001-unknown'}],names,'strict'),false);
   assert.equal(readyHistory([...migrationManifest].reverse(),names,'strict'),false);
   assert.equal(readyHistory(historical,historical.map(row=>row.name),'team-schema-bridge'),false);
+  assert.equal(readyHistory(migrationManifest,names,fulfillmentTransition.mode),false);
+  assert.equal(readyHistory(historical,historical.map(row=>row.name),fulfillmentTransition.mode),false);
 });
 
 test('owned fixture profiles reject cross-lane ports and normal-session timeboxing', () => {
@@ -491,6 +495,44 @@ test('hosted Team authority binds the raw secret and explicit strict-current pro
     APP_ACCOUNT_PROVISIONING_KEY: values.APP_ACCOUNT_PROVISIONING_KEY }), ConfigurationError);
   assert.throws(() => parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }), ConfigurationError);
 });
+test('fulfillment bridge preserves raw-key production authority and admits only the registered history pair', async t => {
+  const currentParseConfig = parseConfig;
+  const { parseConfig: parseHistorical, ConfigurationError: HistoricalConfigurationError, readyHistory: historicalReadyHistory, names: five } = await historicalTeamRuntime(t);
+  const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production',
+    APP_SCHEMA_MODE: fulfillmentTransition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_fulfillment_canary' };
+  const digest = runtimeConfigDigest(values), bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: digest };
+  assert.throws(() => currentParseConfig(bound), /exact five-entry/);
+  const config = parseHistorical(bound);
+  const six = [...five, fulfillmentTransition.migration.name], rows = (names: readonly string[]) => names.map(name => ({ name }));
+  assert.equal(config.accountProvisioning, 'hosted-v1');
+  assert.equal(config.appFoundation?.provisioningKey, values.APP_ACCOUNT_PROVISIONING_KEY);
+  assert.equal(config.appFoundation?.adminKey, undefined);
+  for (const history of [five, six]) assert.equal(historicalReadyHistory(rows(history), five, config.schemaMode), true);
+  for (const history of [[], five.slice(0, 4), [...five, '1796860800000-unapproved'],
+    [...six, '1796860800001-extra'], [...five, five[4]!], [five[1]!, five[0]!, ...six.slice(2)]]) {
+    assert.equal(historicalReadyHistory(rows(history), five, config.schemaMode), false);
+  }
+  assert.equal(historicalReadyHistory(rows(six), six, config.schemaMode), false);
+  assert.equal(historicalReadyHistory(rows(six), five, 'strict'), false);
+  assert.equal(historicalReadyHistory(rows(six), five, 'team-schema-bridge'), false);
+  for (const changes of [{ APP_ACCOUNT_PROVISIONING_MODE: undefined }, { APP_ACCOUNT_PROVISIONING_KEY: undefined },
+    { APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_changed_canary' }, { APP_SCHEMA_MODE: 'strict' },
+    { APP_FOUNDATION_ENABLED: 'false' }, { API_RUNTIME: 'local' }, { VERCEL_ENV: 'preview' },
+    { APP_ACTIVATION_CONFIG_DIGEST: undefined }, { PREVIEW_ACCESS_KEY: undefined }, { APP_EMAIL_ENABLED: 'true' },
+    { APP_AUTH_ADMIN_KEY: 'sb_secret_invitation_canary' }]) {
+    assert.throws(() => parseHistorical({ ...bound, ...changes }), HistoricalConfigurationError);
+  }
+  const target = migrationManifest;
+  assertProvisioningManifest(target);
+  for (const changed of [[...target, { name: '1796860800001-extra', sha256: 'a'.repeat(64) }],
+    [...migrationManifest.slice(0, 5), { ...fulfillmentTransition.migration, sha256: 'b'.repeat(64) }],
+    [...migrationManifest.slice(0, 4), fulfillmentTransition.migration, migrationManifest[4]!]]) {
+    assert.throws(() => assertProvisioningManifest(changed));
+  }
+});
+
+
 
 test('Team offline preparation validates actual input without authority injection or credential fallback', () => {
   const input = { runtime: setupInput().runtime, provisioningKey: 'sb_secret_provisioning_canary' };
