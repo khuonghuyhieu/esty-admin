@@ -4,6 +4,12 @@ import { projectOrderItems } from './order-items.js';
 import { ordersDiagnostic } from './orders-diagnostics.js';
 
 type Page = Pick<components['schemas']['EtsyOrdersRequest'], 'limit' | 'offset'> & { maxCreated: string };
+type PickerOrder = components['schemas']['EtsyOrderWithItems'] & {
+  deliveryLocality?: components['schemas']['FulfillmentDeliveryLocality'];
+};
+
+export const pickerText = (value: unknown): string | null =>
+  typeof value === 'string' && value.isWellFormed() && value.trim().length > 0 && value.length <= 256 ? value : null;
 const integer = (value: unknown, minimum = 0n): value is string => typeof value === 'string'
   && /^(0|[1-9]\d{0,18})$/.test(value) && BigInt(value) >= minimum && BigInt(value) <= 9223372036854775807n;
 
@@ -16,7 +22,7 @@ export function ordersPage(input: Record<string, unknown>): Page {
   return { limit: input.limit, offset: input.offset, maxCreated };
 }
 
-export function projectOrders(value: Record<string, unknown>, page: Page) {
+export function projectOrders(value: Record<string, unknown>, page: Page, pickerDetails = false) {
   const diagnostic = ordersDiagnostic.getStore();
   const fail = (): never => { throw new EtsyFailure('upstream_unavailable'); };
   const decimal = (value: unknown, field: 'count' | 'receipt_id' | 'create_timestamp' | 'created_timestamp', minimum = 0n): string => {
@@ -34,7 +40,7 @@ export function projectOrders(value: Record<string, unknown>, page: Page) {
   if (BigInt(value.results.length) !== expected) return fail();
   let previous = 0n;
   const transactions = new Set<string>();
-  const results = value.results.map((row: unknown): components['schemas']['EtsyOrderWithItems'] => {
+  const results = value.results.map((row: unknown): PickerOrder => {
     diagnostic?.enter('receipt', 'object_required', 'results');
     if (!row || typeof row !== 'object' || Array.isArray(row)) return fail();
     const fields = row as Record<string, unknown>;
@@ -58,7 +64,10 @@ export function projectOrders(value: Record<string, unknown>, page: Page) {
       if (transactions.has(item.transaction_id)) return fail();
       transactions.add(item.transaction_id);
     }
-    const result: components['schemas']['EtsyOrderWithItems'] = { receipt_id, create_timestamp, transactions: items };
+    const result: PickerOrder = { receipt_id, create_timestamp, transactions: items };
+    if (pickerDetails) result.deliveryLocality = {
+      city: pickerText(fields.city), state: pickerText(fields.state), country: pickerText(fields.country_iso),
+    };
     if (Object.hasOwn(fields, 'status') && typeof fields.status === 'string'
       && ['paid', 'completed', 'open', 'payment processing', 'canceled', 'fully refunded', 'partially refunded'].includes(fields.status)) {
       result.status = fields.status as typeof result.status;

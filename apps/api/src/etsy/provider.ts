@@ -237,14 +237,58 @@ export class EtsyProvider {
     return projectOrderItems(result, boundReceipt);
   }
 
-  async ordersWithItems(tokens: EtsyTokens, shopId: string, input: Record<string, unknown>, signal: AbortSignal) {
+  async ordersWithItems(tokens: EtsyTokens, shopId: string, input: Record<string, unknown>, signal: AbortSignal, pickerDetails = false) {
     if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
     const page = ordersPage(input);
     const query = new URLSearchParams({ limit: String(page.limit), offset: page.offset, max_created: page.maxCreated,
       sort_on: 'receipt_id', sort_order: 'asc' });
     const result = await this.request(`/v3/application/shops/${etsyId(shopId)}/receipts?${query}`,
       { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal, false, undefined, ordersDiagnostic.getStore());
-    return projectOrders(result, page);
+    return projectOrders(result, page, pickerDetails);
+  }
+
+  async fulfillmentPickerImages(tokens: EtsyTokens, pairs: ReadonlyArray<{ listingId: string; imageId: string }>,
+    signal: AbortSignal): Promise<Record<string, string | null>> {
+    if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
+    const listingIds = [...new Set(pairs.map(pair => etsyId(pair.listingId)))];
+    // No partial-page bias or request fan-out above Etsy's one-batch bound.
+    if (!listingIds.length || listingIds.length > 100) return {};
+    const wanted = new Set(pairs.map(pair => `${pair.listingId}/${etsyId(pair.imageId)}`));
+    const query = new URLSearchParams({ listing_ids: listingIds.join(','), includes: 'Images' });
+    const result = await this.request(`/v3/application/listings/batch?${query}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${tokens.accessToken}` } }, 1500, signal,
+      false, undefined, undefined, 1024 * 1024);
+    const images: Record<string, string | null> = {};
+    if (!Array.isArray(result.results)) return images;
+    for (const row of result.results) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      let listingId: string;
+      try { listingId = etsyId(row.listing_id); } catch { continue; }
+      if (!listingIds.includes(listingId) || !Array.isArray(row.images)) continue;
+      for (const image of row.images) {
+        if (!image || typeof image !== 'object' || Array.isArray(image)) continue;
+        let imageId: string;
+        try {
+          imageId = etsyId(image.listing_image_id);
+          if (Object.hasOwn(image, 'listing_id') && etsyId(image.listing_id) !== listingId) continue;
+        } catch { continue; }
+        const key = `${listingId}/${imageId}`;
+        if (!wanted.has(key)) continue;
+        // Ambiguous duplicate identity is unavailable, never an arbitrary first image.
+        if (Object.hasOwn(images, key)) { images[key] = null; continue; }
+        images[key] = null;
+        for (const value of [image.url_170x135, image.url_fullxfull]) {
+          if (typeof value !== 'string' || !value.isWellFormed() || value.length > 2048) continue;
+          try {
+            const url = new URL(value);
+            if (url.protocol === 'https:' && !url.username && !url.password && !url.hash && url.href.length <= 2048) {
+              images[key] = url.href; break;
+            }
+          } catch { /* An invalid optional image never discards its purchased item. */ }
+        }
+      }
+    }
+    return images;
   }
 
   async fulfillmentReceipt(tokens: EtsyTokens, shopId: string, receiptId: string, signal: AbortSignal) {
@@ -275,7 +319,7 @@ export class EtsyProvider {
   }
 
   private async request(path: string, init: RequestInit, timeout: number, parent: AbortSignal, appKeyOnly = false,
-    observedStatus?: (status: number) => void, diagnostic?: OrdersDiagnostic): Promise<Record<string, unknown>> {
+    observedStatus?: (status: number) => void, diagnostic?: OrdersDiagnostic, maximumBytes = 65536): Promise<Record<string, unknown>> {
     const deadline = AbortSignal.timeout(timeout), signal = AbortSignal.any([parent, deadline]);
     diagnostic?.enter('provider', 'transport');
     try {
@@ -314,7 +358,7 @@ export class EtsyProvider {
           signal.throwIfAborted();
           if (done) break;
           size += value.byteLength;
-          if (size > 65536) {
+          if (size > maximumBytes) {
             diagnostic?.reject('body_oversize');
             throw new Error();
           }

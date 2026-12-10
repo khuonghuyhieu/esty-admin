@@ -879,6 +879,116 @@
       }
     }
   },
+  "FulfillmentDeliveryLocality": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "city",
+      "state",
+      "country"
+    ],
+    "properties": {
+      "city": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "state": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "country": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    }
+  },
+  "FulfillmentPickerThumbnail": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "listingId",
+      "imageId",
+      "url"
+    ],
+    "properties": {
+      "listingId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "imageId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "pattern": "^https://",
+        "maxLength": 2048
+      }
+    }
+  },
+  "FulfillmentPickerDetails": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "thumbnail",
+      "shippingMethod",
+      "shippingUpgrade"
+    ],
+    "properties": {
+      "thumbnail": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/FulfillmentPickerThumbnail"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "shippingMethod": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "shippingUpgrade": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    }
+  },
   "FulfillmentPickerItem": {
     "type": "object",
     "additionalProperties": false,
@@ -945,6 +1055,9 @@
             "type": "null"
           }
         ]
+      },
+      "details": {
+        "$ref": "#/components/schemas/FulfillmentPickerDetails"
       }
     }
   },
@@ -998,6 +1111,9 @@
         "items": {
           "$ref": "#/components/schemas/FulfillmentPickerItem"
         }
+      },
+      "deliveryLocality": {
+        "$ref": "#/components/schemas/FulfillmentDeliveryLocality"
       }
     }
   },
