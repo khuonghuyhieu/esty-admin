@@ -206,6 +206,18 @@
         }
       }
     },
+    "/v1/app/integrations/etsy/shipping-check": {
+      "post": {
+        "operationId": "checkEtsyReceiptShipping",
+        "description": "Owner-only shipping presence diagnostic for one exact receipt in the saved bound shop. One getShopReceipt then at most one five-receipt getShopReceipts lookup in its creation second. No scan, raw values, address/contact disclosure, logging or result persistence. Existing grant, cooldown and final authority apply.",
+        "security": [{"PreviewAccess": [], "AppAccessToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyOrderItemsRequest"}}}},
+        "responses": {
+          "200": {"description": "Per-source presence only; not_found/window_incomplete/not_attempted are not missing field values", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EtsyShippingCheckResponse"}}}},
+          "default": {"description": "Safe application error; no automatic retry", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AppError"}}}}
+        }
+      }
+    },
     "/v1/app/integrations/etsy/orders-with-items": {
       "post": {
         "operationId": "readEtsyOrdersWithItems",
@@ -1336,6 +1348,44 @@
         "revision": {"type": "integer", "minimum": 1},
         "count": {"$ref": "#/components/schemas/EtsyNonnegativeInt64"},
         "results": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyOrderItem"}}
+      }},
+      "EtsyShippingPresence": {"type": "string", "enum": ["populated", "null", "blank", "missing", "invalid"], "description": "Presence and basic documented type validity only, never an address, contact, cost or date value."},
+      "EtsyShippingFields": {"type": "object", "additionalProperties": false, "required": ["name", "first_line", "second_line", "city", "state", "zip", "country_iso", "formatted_address", "total_shipping_cost"], "properties": {
+        "name": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "first_line": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "second_line": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "city": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "state": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "zip": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "country_iso": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "formatted_address": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "total_shipping_cost": {"$ref": "#/components/schemas/EtsyShippingPresence"}
+      }},
+      "EtsyShippingItem": {"type": "object", "additionalProperties": false, "required": ["transaction_id", "receipt_id", "shipping_method", "shipping_upgrade", "shipping_cost", "expected_ship_date"], "properties": {
+        "transaction_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "receipt_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "shipping_method": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "shipping_upgrade": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "shipping_cost": {"$ref": "#/components/schemas/EtsyShippingPresence"},
+        "expected_ship_date": {"$ref": "#/components/schemas/EtsyShippingPresence"}
+      }},
+      "EtsyShippingReceipt": {"type": "object", "additionalProperties": false, "required": ["receipt_id", "fields", "transactions", "items"], "properties": {
+        "receipt_id": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "fields": {"$ref": "#/components/schemas/EtsyShippingFields"},
+        "transactions": {"type": "string", "enum": ["populated", "empty", "null", "missing", "invalid"]},
+        "items": {"type": "array", "items": {"$ref": "#/components/schemas/EtsyShippingItem"}}
+      }},
+      "EtsyShippingSource": {"type": "object", "additionalProperties": false, "required": ["outcome"], "description": "Only found includes receipt. Only not_attempted includes reason. not_found on the list means absent from the complete bounded creation-second window, not globally absent. window_incomplete means absent from a truncated five-receipt window; no next page is requested.", "properties": {
+        "outcome": {"type": "string", "enum": ["found", "not_found", "window_incomplete", "not_attempted"]},
+        "reason": {"type": "string", "enum": ["single_not_found", "created_timestamp_unavailable"]},
+        "receipt": {"$ref": "#/components/schemas/EtsyShippingReceipt"}
+      }},
+      "EtsyShippingCheckResponse": {"type": "object", "additionalProperties": false, "required": ["shopId", "receiptId", "revision", "getShopReceipt", "getShopReceipts"], "properties": {
+        "shopId": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "receiptId": {"$ref": "#/components/schemas/EtsyPositiveInt64"},
+        "revision": {"type": "integer", "minimum": 1},
+        "getShopReceipt": {"$ref": "#/components/schemas/EtsyShippingSource"},
+        "getShopReceipts": {"$ref": "#/components/schemas/EtsyShippingSource"}
       }},
       "EtsyOrdersRequest": {"type": "object", "additionalProperties": false, "required": ["expectedRevision", "limit", "offset", "maxCreated"], "properties": {
         "expectedRevision": {"type": "integer", "minimum": 0, "maximum": 2147483646},

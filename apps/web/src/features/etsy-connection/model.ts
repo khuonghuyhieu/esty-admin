@@ -1,6 +1,7 @@
 import type { components, operations } from "../../lib/api/generated.ts";
 import { isOrderItems } from "./order-items.ts";
 import { isOrdersPage } from "./orders.ts";
+import { isShippingCheck } from "./shipping-check.ts";
 
 type Schemas = components["schemas"];
 export type Connection = Schemas["EtsyConnection"];
@@ -21,6 +22,7 @@ export interface EtsyOperations {
   disconnect: { input: Schemas["EtsyMutation"]; output: Disposition };
   sample: { input: Schemas["EtsySampleRequest"]; output: EtsySample };
   orderItems: { input: Schemas["EtsyOrderItemsRequest"]; output: Schemas["EtsyOrderItemsResponse"] };
+  shippingCheck: { input: Schemas["EtsyOrderItemsRequest"]; output: Schemas["EtsyShippingCheckResponse"] };
   orders: { input: Schemas["EtsyOrdersRequest"]; output: Schemas["EtsyOrdersResponse"] };
   sync: { input: operations["syncEtsyShop"]["requestBody"]["content"]["application/json"]; output: Observation };
 }
@@ -130,6 +132,7 @@ export function isEtsyOutput(operation: EtsyOperation, value: unknown, origin: s
     case "sync": return isObservation(value);
     case "sample": return isSample(value);
     case "orderItems": return isOrderItems(value);
+    case "shippingCheck": return isShippingCheck(value);
     case "orders": return isOrdersPage(value);
   }
 }
