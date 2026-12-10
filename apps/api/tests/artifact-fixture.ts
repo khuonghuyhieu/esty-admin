@@ -25,6 +25,7 @@ import { bridgeProposal, bridgeHttpAuthority, bridgeWitness, assertBridgeRuntime
 import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import bridgeRuntimeSnapshot from './team-bridge-runtime-fixture.json' with { type: 'json' };
+import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
   const chunks: Buffer[] = [];
   for (const entry of entries) {
@@ -305,13 +306,15 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   return { ...metadata, artifact, sourceRoot, bundle, transfer, selection, approval, archive, root: base.root, dispose: base.dispose };
 }
 
-export async function dispatchMainFixture(provisioning = false) {
+export async function dispatchMainFixture(provisioning = false, compatibility?: 'fulfillment-5-to-6') {
   const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
-    APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture' } : routineRuntime;
+    APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture',
+    ...(compatibility ? { APP_SCHEMA_MODE: fulfillmentTransition.mode } : {}) } : routineRuntime;
   const f = await routineIngressFixture(runtimeConfigDigest(runtime), provisioning ? 'team' : false);
   Object.assign(f.env, { BE_ROUTINE_SELECTION: 'dispatch-main', BE_ROUTINE_MAIN_ENABLED: 'true', GITHUB_JOB: 'production',
     GITHUB_WORKFLOW_REF: 'khuonghuyhieu/esty-admin/.github/workflows/be-deploy.yml@refs/heads/main' });
   if (provisioning) Object.assign(f.env, { BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', BE_RELEASE_TARGET: retainedActivation.target });
+  if (compatibility) f.env.BE_SCHEMA_COMPATIBILITY = compatibility;
   delete f.env.BE_RELEASE_CONTROLLER_SHA; delete f.env.BE_RELEASE_APPROVAL_SHA256;
   const event = { inputs: {} };
   await writeFile(f.env.GITHUB_EVENT_PATH!, JSON.stringify(event), { mode: 0o600 });

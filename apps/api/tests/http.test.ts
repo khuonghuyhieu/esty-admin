@@ -17,6 +17,7 @@ import { AuthAdmin } from '../src/app-foundation/adapters/auth-admin.js';
 import { AppError } from '../src/app-foundation/application/errors.js';
 import { capabilities, capabilitiesFor, permits } from '../src/app-foundation/application/policy.js';
 import { displayName, record, revision } from '../src/app-foundation/application/validation.js';
+import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
 
 function url(port: number) {
   return `postgresql://fixture:private-test-password@127.0.0.1:${port}/fixture`;
@@ -180,7 +181,7 @@ type PeerMode = 'current' | 'authentication' | 'schema_query' | 'history_query' 
 
 // Real pg framing over a verified loopback TLS socket; no PostgreSQL instance or
 // SQL mutation. Only the two fixed production reads are accepted by this peer.
-function readinessPeer(socket: TLSSocket, mode: PeerMode): void {
+function readinessPeer(socket: TLSSocket, mode: PeerMode, history: () => readonly string[] = () => expectedMigrations): void {
   let buffered = Buffer.alloc(0);
   let startup = true;
   socket.on('data', chunk => {
@@ -209,7 +210,7 @@ function readinessPeer(socket: TLSSocket, mode: PeerMode): void {
         if (mode !== 'schema_query') socket.write(rows(['schema', 'history'], [['foundation', 'foundation_migrations']]));
       } else {
         assert.equal(query, 'SELECT name FROM public.foundation_migrations ORDER BY id');
-        if (mode !== 'history_query') socket.write(rows(['name'], expectedMigrations.map(name => [name])));
+        if (mode !== 'history_query') socket.write(rows(['name'], history().map(name => [name])));
       }
     }
   });
@@ -408,13 +409,12 @@ test('app-enabled local HTTP enforces both credential boundaries before DB and k
   assert.equal(app.get(PostgresProbe).pool.totalCount, 0);
 });
 
-test('hosted Team health discloses raw-value-bound authority only behind application bearer protection', async t => {
-  const { Client, Pool } = await import('pg');
-  let sql = 0;
-  const noSql = () => { sql++; throw new Error('No database transport is permitted by this isolated health test'); };
-  t.mock.method(Client.prototype, 'connect', noSql); t.mock.method(Pool.prototype, 'connect', noSql);
+test('hosted Team health preserves protected provisioning through the exact fulfillment history transition', async t => {
+  for (const mode of ['strict', 'fulfillment-schema-bridge'] as const) await t.test(mode, async t => {
+  let history: readonly string[] = expectedMigrations;
+  const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history));
   const values = {
-    API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: 'strict',
+    API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
     SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: 'aws-0-ap-northeast-2.pooler.supabase.com',
     SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'app_runtime.eotmpaliqcxxcotrcols',
     DATABASE_URL: 'postgresql://app_runtime.eotmpaliqcxxcotrcols:synthetic-only@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
@@ -425,9 +425,12 @@ test('hosted Team health discloses raw-value-bound authority only behind applica
     APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_health_canary',
   };
   const digest = runtimeConfigDigest(values);
-  const app = await createApplication(parseConfig({ ...values, APP_ACTIVATION_CONFIG_DIGEST: digest }));
+  const config = parseConfig({ ...values, APP_ACTIVATION_CONFIG_DIGEST: digest });
+  // Production parsing/attestation is real; only the DB transport is replaced by
+  // a verified, loopback-only PostgreSQL wire peer, never the configured host.
+  const database = { ...parseConfig({ DATABASE_URL: url(peer.port) }).database, host: 'localhost', ssl: { ca: peer.ca } };
+  const app = await createApplication({ ...config, database });
   t.after(() => app.close());
-  const readiness = t.mock.method(app.get(PostgresProbe), 'check', async () => 'current' as const);
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl(), headers = { Authorization: `Bearer ${values.PREVIEW_ACCESS_KEY}` };
   for (const path of ['/health/live', '/health/ready']) {
@@ -437,14 +440,28 @@ test('hosted Team health discloses raw-value-bound authority only behind applica
     assert.equal(denied.headers.get('x-activation-config-digest'), null);
     await denied.arrayBuffer();
   }
-  assert.equal(readiness.mock.callCount(), 0);
+  assert.equal(peer.connections, 0);
   for (const path of ['/health/live', '/health/ready']) {
     const response = await fetch(origin + path, { headers });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('x-app-account-provisioning'), 'hosted-v1');
     assert.equal(response.headers.get('x-activation-config-digest'), digest);
+    assert.equal(response.headers.get('x-app-schema-mode'), mode === 'strict' ? null : mode);
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.doesNotMatch(JSON.stringify([...response.headers]) + await response.text(), /sb_secret_|owned_health_canary/);
+  }
+  const six = [...expectedMigrations, fulfillmentTransition.migration.name];
+  for (const next of [six, [...six, '1796860800001-extra'], [...expectedMigrations, '1796860800000-unapproved'],
+    [six[1]!, six[0]!, ...six.slice(2)], [...expectedMigrations, expectedMigrations[4]!], expectedMigrations.slice(0, 4)]) {
+    history = next;
+    const response = await fetch(origin + '/health/ready', { headers });
+    const ready = next === six && mode === 'fulfillment-schema-bridge';
+    assert.equal(response.status, ready ? 200 : 503);
+    assert.deepEqual(await response.json(), ready ? { status: 'ready', database: 'up', migrations: 'current' }
+      : { status: 'degraded', reason: 'migrations_pending' });
+    assert.equal(response.headers.get('x-app-account-provisioning'), 'hosted-v1');
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.equal(response.headers.get('x-activation-config-digest'), digest);
   }
   for (const [path, init, status] of [
     ['/health/live', { method: 'OPTIONS', headers: { Origin: values.BROWSER_ORIGIN, 'Access-Control-Request-Method': 'GET' } }, 204],
@@ -454,10 +471,11 @@ test('hosted Team health discloses raw-value-bound authority only behind applica
     assert.equal(response.status, status);
     assert.equal(response.headers.get('x-app-account-provisioning'), null);
     assert.equal(response.headers.get('x-activation-config-digest'), null);
+    assert.equal(response.headers.get('x-app-schema-mode'), null);
     await response.arrayBuffer();
   }
-  assert.equal(readiness.mock.callCount(), 1);
-  assert.equal(sql, 0);
+  assert.ok(peer.connections > 0);
+  });
 });
 
 test('activation health attests actual bound configuration only after technical authorization', async t => {

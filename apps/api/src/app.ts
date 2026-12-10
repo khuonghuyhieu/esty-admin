@@ -57,11 +57,13 @@ export function configureApplication(app: INestApplication, config: ApiConfig): 
   if (config.etsy && config.appFoundation) app.use(etsyIngress(config.etsy, app.get(EtsyService), access!));
   if (access) app.use(access);
   if (config.etsy && config.appFoundation) app.use(etsyBodyLimit);
-  if (config.activationConfigDigest || config.schemaMode === 'team-schema-bridge') {
+  if (config.activationConfigDigest || config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge') {
     app.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
       if (request.url === '/health/live' || request.url === '/health/ready') {
         if (config.activationConfigDigest) response.setHeader('X-Activation-Config-Digest', config.activationConfigDigest);
-        if (config.schemaMode === 'team-schema-bridge') response.setHeader('X-App-Schema-Mode', config.schemaMode);
+        if (config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge') {
+          response.setHeader('X-App-Schema-Mode', config.schemaMode);
+        }
         if (config.accountProvisioning) {
           response.setHeader('X-App-Account-Provisioning', config.accountProvisioning);
           response.setHeader('Cache-Control', 'private, no-store');

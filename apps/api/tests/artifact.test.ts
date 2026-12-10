@@ -104,6 +104,40 @@ test('assembly refuses wrong entrypoint, runtime, controls, private environment 
       source: fixture.artifact.manifest.source, build: fixture.artifact.manifest.build, config: fixture.config, migrations: fixture.artifact.manifest.migrations }));
   }
 });
+test('native fulfillment registry admission is exact and remains bound to the sealed inventory', async t => {
+  const fixture = await artifactFixture(); t.after(fixture.dispose);
+  const modulePath = 'apps/api/src/config/fulfillment-transition.mjs';
+  const nativePath = `functions/index.func/${modulePath}`;
+  const content = await readFile(new URL('../src/config/fulfillment-transition.mjs', import.meta.url));
+  await mkdir(dirname(join(fixture.raw, nativePath)), { recursive: true });
+  await writeFile(join(fixture.raw, nativePath), content);
+  const input = { raw: fixture.raw, operator: fixture.operator, source: fixture.artifact.manifest.source,
+    build: fixture.artifact.manifest.build, config: fixture.config, migrations: fixture.artifact.manifest.migrations };
+  const artifact = await assembleArtifact({ ...input, destination: join(fixture.root, 'registry-sealed') });
+  const verified = verifyArtifact(artifact.root, artifact.digest);
+  const sealedPath = `.vercel/output/${nativePath}`;
+  assert.equal(verified.manifest.files.find(file => file.path === sealedPath)?.sha256, sha256(content));
+  assert.deepEqual(readArtifactFile(verified.root, sealedPath), content);
+
+  // The real native builder emitted only this module, not a map or a general MJS subtree.
+  for (const [index, extra] of [
+    'apps/api/src/config/unexpected.mjs',
+    'apps/api/src/fulfillment-transition.mjs',
+    `${modulePath}.map`,
+    'apps/api/config/fulfillment-transition.mjs',
+  ].entries()) {
+    const path = join(fixture.raw, 'functions/index.func', extra);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content);
+    await assert.rejects(assembleArtifact({ ...input, destination: join(fixture.root, `registry-rejected-${index}`) }));
+    await unlink(path);
+  }
+
+  await chmod(join(artifact.root, sealedPath), 0o600);
+  await writeFile(join(artifact.root, sealedPath), 'export const tampered = true;\n');
+  await chmod(join(artifact.root, sealedPath), 0o444);
+  assert.throws(() => verifyArtifact(artifact.root, artifact.digest));
+});
 test('approval cannot override incompatible platform, target, tool pins or migration provenance', async t => {
   for (const change of ['platform', 'target', 'tools', 'config', 'migrations']) await t.test(change, async t => {
     const fixture = await artifactFixture(); t.after(fixture.dispose);
