@@ -596,17 +596,36 @@ export class EtsyService {
     }
   }
 
-  async ordersWithItems(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
+  async ordersWithItems(identity: VerifiedIdentity, body: unknown, signal: AbortSignal, pickerDetails = false) {
     const input = record(body, ['expectedRevision', 'limit', 'offset', 'maxCreated']);
     const expected = this.expected(input.expectedRevision), page = ordersPage(input);
     const diagnostic = ordersDiagnostic.getStore();
     diagnostic?.enter('read_grant');
     const { connection, tokens, currentGrant } = await this.readGrant(identity, expected, signal);
     try {
-      const result = await this.provider.ordersWithItems(tokens, connection.intended_shop_id, page, signal);
+      const result = await this.provider.ordersWithItems(tokens, connection.intended_shop_id, page, signal, pickerDetails);
+      let images: Record<string, string | null> = {};
+      if (pickerDetails) {
+        const pairs = result.results.flatMap(order => order.transactions.flatMap(item =>
+          item.listing_id && item.listing_id !== '0' && item.listing_image_id
+            ? [{ listingId: item.listing_id, imageId: item.listing_image_id }] : []));
+        if (pairs.length && new Set(pairs.map(pair => pair.listingId)).size <= 100) {
+          try {
+            await this.database.transaction(signal, async client => {
+              await currentGrant(client);
+              await this.cooldown(client);
+            });
+            images = await this.provider.fulfillmentPickerImages(tokens, pairs, signal);
+          } catch (error) {
+            if (signal.aborted || !(error instanceof EtsyFailure)
+              || !['upstream_unavailable', 'upstream_rate_limited', 'reconnect_required', 'configuration_unavailable'].includes(error.code)) throw error;
+            if (error.code === 'upstream_rate_limited') await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant);
+          }
+        }
+      }
       diagnostic?.enter('final_authority');
       await this.database.transaction(signal, currentGrant);
-      return { shopId: connection.intended_shop_id, revision: connection.revision, ...result };
+      return { shopId: connection.intended_shop_id, revision: connection.revision, ...result, ...(pickerDetails ? { images } : {}) };
     } catch (error) {
       if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited') {
         try { await this.recordReadCooldown(error.retryAfterSeconds, signal, currentGrant); }

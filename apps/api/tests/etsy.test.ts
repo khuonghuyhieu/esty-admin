@@ -610,6 +610,70 @@ test('order items reject incomplete, misbound, malformed and oversized responses
   assert.equal(cancelled, true);
 });
 
+test('picker image batch preserves exact purchased pairs, bounds requests and refuses ambiguous or unsafe images', async () => {
+  const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic', tokenType: 'Bearer' as const,
+    scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };
+  const listingId = '9007199254742001', first = '9007199254742002', second = '9007199254742003';
+  const pairs = [{ listingId, imageId: first }, { listingId, imageId: second }, { listingId: '42', imageId: first }];
+  const calls: URL[] = [];
+  const provider = new EtsyProvider(config, async (url, init) => {
+    calls.push(new URL(url));
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer 7.synthetic');
+    return new Response(JSON.stringify({ results: [
+      { listing_id: listingId, images: [
+        { listing_image_id: '1', url_170x135: 'https://assets.example.invalid/primary.png' },
+        { listing_id: listingId, listing_image_id: first, url_170x135: 'https://assets.example.invalid/purchased-a.png' },
+        { listing_id: listingId, listing_image_id: second, url_fullxfull: 'https://assets.example.invalid/purchased-b.png' },
+      ] },
+      { listing_id: '42', images: [{ listing_id: '42', listing_image_id: first, url_170x135: 'https://assets.example.invalid/other-listing.png' }] },
+      { listing_id: '43', images: [{ listing_image_id: first, url_fullxfull: 'https://assets.example.invalid/wrong-listing.png' }] },
+    ] }).replaceAll(`"${listingId}"`, listingId).replaceAll(`"${first}"`, first));
+  });
+  assert.deepEqual(await provider.fulfillmentPickerImages(tokens, [...pairs, pairs[0]!], AbortSignal.timeout(5000)), {
+    [`${listingId}/${first}`]: 'https://assets.example.invalid/purchased-a.png',
+    [`${listingId}/${second}`]: 'https://assets.example.invalid/purchased-b.png',
+    [`42/${first}`]: 'https://assets.example.invalid/other-listing.png',
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.pathname, '/v3/application/listings/batch');
+  assert.equal(calls[0]!.searchParams.get('listing_ids'), `${listingId},42`);
+  assert.equal(calls[0]!.searchParams.get('includes'), 'Images');
+  assert.deepEqual(await provider.fulfillmentPickerImages(tokens, [], AbortSignal.timeout(5000)), {});
+  assert.deepEqual(await provider.fulfillmentPickerImages(tokens,
+    Array.from({ length: 101 }, (_, index) => ({ listingId: String(index + 1), imageId: first })), AbortSignal.timeout(5000)), {});
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await provider.fulfillmentPickerImages(tokens,
+    Array.from({ length: 100 }, (_, index) => ({ listingId: index === 0 ? '42' : String(index + 100), imageId: first })), AbortSignal.timeout(5000)),
+    { [`42/${first}`]: 'https://assets.example.invalid/other-listing.png' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]!.searchParams.get('listing_ids')!.split(',').length, 100);
+  for (const images of [
+    [{ listing_id: '42', listing_image_id: first, url_fullxfull: 'https://assets.example.invalid/wrong.png' }],
+    [{ listing_image_id: second, url_fullxfull: 'https://assets.example.invalid/not-purchased.png' }],
+    ...['http://assets.example.invalid/a.png', 'https://user:password@assets.example.invalid/a.png',
+      'https://assets.example.invalid/a.png#fragment', 'javascript:alert(1)', 'https://assets.example.invalid/' + 'a'.repeat(2048)]
+      .map(url => [{ listing_image_id: first, url_fullxfull: url }]),
+    [{ listing_image_id: first, url_fullxfull: 'https://assets.example.invalid/a.png' },
+      { listing_image_id: first, url_fullxfull: 'https://assets.example.invalid/b.png' }],
+  ]) {
+    const invalid = new EtsyProvider(config, async () => Response.json({ results: [{ listing_id: listingId, images }] }));
+    assert.equal((await invalid.fulfillmentPickerImages(tokens, [pairs[0]!], AbortSignal.timeout(5000)))[`${listingId}/${first}`] ?? null, null);
+  }
+  const partial = new EtsyProvider(config, async () => Response.json({ results: [{ listing_id: listingId,
+    images: [{ listing_image_id: first, url_fullxfull: 'https://assets.example.invalid/a.png' }] }] }));
+  const found = await partial.fulfillmentPickerImages(tokens, pairs, AbortSignal.timeout(5000));
+  assert.equal(found[`${listingId}/${first}`], 'https://assets.example.invalid/a.png');
+  assert.equal(found[`${listingId}/${second}`], undefined);
+  const oversized = new EtsyProvider(config, async () => Response.json({ results: [], padding: 'a'.repeat(1024 * 1024) }));
+  await assert.rejects(oversized.fulfillmentPickerImages(tokens, pairs, AbortSignal.timeout(5000)), { code: 'upstream_unavailable' });
+  let cancelled = false;
+  const pending = new EtsyProvider(config, async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"results":')); }, cancel() { cancelled = true; },
+  })));
+  await assert.rejects(pending.fulfillmentPickerImages(tokens, pairs, AbortSignal.timeout(20)), { code: 'upstream_unavailable' });
+  assert.equal(cancelled, true);
+});
+
 test('orders with items paginate once per page without N+1 and preserve exact nested items', async () => {
   const tokens = { accessToken: '7.synthetic', refreshToken: 'synthetic', tokenType: 'Bearer' as const,
     scope: 'shops_r listings_r transactions_r' as const, expiresAt: Date.now() + 60000 };

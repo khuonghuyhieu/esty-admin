@@ -129,7 +129,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. */
+        /** @description Owner-only BP CSV pilot; current session/workspace and effective assignment are server checked. Private, no-store. No supplier requests. Without include, the legacy response is unchanged and no images are requested. include=picker_details adds locality from the same receipt page and transaction shipping details, plus best-effort exact purchased-image thumbnails. At most one deduplicated listing batch (100 unique listings); above that bound, all thumbnails are unavailable without dropping items. Image failure does not discard the page; rate limits still establish shared cooldown. Deploy backend capability before frontend opt-in. */
         get: operations["getFulfillmentOrders"];
         put?: never;
         post?: never;
@@ -850,6 +850,22 @@ export interface components {
             items: components["schemas"]["FulfillmentBatch"][];
             nextCursor: string | null;
         };
+        FulfillmentDeliveryLocality: {
+            city: string | null;
+            state: string | null;
+            country: string | null;
+        };
+        FulfillmentPickerThumbnail: {
+            listingId: components["schemas"]["EtsyPositiveInt64"];
+            imageId: components["schemas"]["EtsyPositiveInt64"];
+            /** Format: uri */
+            url: string;
+        };
+        FulfillmentPickerDetails: {
+            thumbnail: components["schemas"]["FulfillmentPickerThumbnail"] | null;
+            shippingMethod: string | null;
+            shippingUpgrade: string | null;
+        };
         FulfillmentPickerItem: {
             receiptId: components["schemas"]["EtsyPositiveInt64"];
             transactionId: components["schemas"]["EtsyPositiveInt64"];
@@ -858,6 +874,7 @@ export interface components {
             quantity: string | null;
             variants: components["schemas"]["FulfillmentVariant"][];
             previousBatchId: string | null;
+            details?: components["schemas"]["FulfillmentPickerDetails"];
         };
         FulfillmentPickerOrder: {
             receiptId: components["schemas"]["EtsyPositiveInt64"];
@@ -865,6 +882,7 @@ export interface components {
             isPaid: boolean | null;
             isShipped: boolean | null;
             items: components["schemas"]["FulfillmentPickerItem"][];
+            deliveryLocality?: components["schemas"]["FulfillmentDeliveryLocality"];
         };
         FulfillmentOrders: {
             shopId: components["schemas"]["EtsyPositiveInt64"];
@@ -1715,6 +1733,7 @@ export interface operations {
                 limit?: number;
                 offset?: components["schemas"]["EtsyNonnegativeInt64"];
                 maxCreated?: components["schemas"]["EtsyPositiveInt64"];
+                include?: "picker_details";
             };
             header?: never;
             path?: never;

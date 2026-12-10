@@ -63,11 +63,26 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     VALUES($1,$2,1,'active',$3,clock_timestamp()+interval '1 hour',clock_timestamp()+interval '1 day')`,[f.workspace,connection,envelope]);
   const receipts = Array.from({length:10},(_,index) => bpReceipt(index));
   let providerReads=0, changedTitle=false, wrongImage=false, missingImage=false, revoke=false, rateLimit=false;
+  let pickerPage: unknown, batchStatus = 200, batchReads = 0, duringImages: (() => Promise<void>) | undefined;
+  let batchImages: unknown = { results: [{ listing_id: '9007199254742001', images: [
+    { listing_image_id: '1', url_170x135: 'https://assets.example.invalid/primary.png' },
+    { listing_id: '9007199254742001', listing_image_id: '9007199254742002', url_170x135: 'https://assets.example.invalid/purchased-a.png' },
+    { listing_id: '9007199254742001', listing_image_id: '9007199254742003', url_170x135: 'https://assets.example.invalid/purchased-b.png' },
+  ] }] };
   f.state.handler = async (req,res) => {
     const url = new URL(req.url!,'https://api.etsy.com');
     if (url.pathname === '/v3/application/shops/8/receipts') {
       providerReads++; const offset=Number(url.searchParams.get('offset')),limit=Number(url.searchParams.get('limit'));
-      res.end(JSON.stringify({count:receipts.length,results:receipts.slice(offset,offset+limit)})); return true;
+      res.end(JSON.stringify(pickerPage ?? {count:receipts.length,results:receipts.slice(offset,offset+limit)})); return true;
+    }
+    if (url.pathname === '/v3/application/listings/batch') {
+      batchReads++;
+      assert.equal(url.searchParams.get('listing_ids'), '9007199254742001');
+      assert.equal(url.searchParams.get('includes'), 'Images');
+      if (duringImages) await duringImages();
+      res.statusCode = batchStatus;
+      if (batchStatus === 429) res.setHeader('Retry-After', '60');
+      res.end(JSON.stringify(batchImages)); return true;
     }
     const receipt = /^\/v3\/application\/shops\/8\/receipts\/(\d+)$/.exec(url.pathname);
     if (receipt) {
@@ -139,10 +154,84 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     assert.equal(page.orders.length,5);assert.equal(page.orders[1]!.status,'canceled');assert.equal(page.orders[0]!.isPaid,false);
     assert.equal(page.orders[0]!.items[0]!.transactionId,select(0).transactionId);
     assert.equal(JSON.stringify(page).includes('123 Fixture Street'),false);assert.equal(JSON.stringify(page).includes('Synthetic Recipient'),false);
+    assert.equal(batchReads,0);
+    assert.deepEqual(Object.keys(page.orders[0]!).sort(),['isPaid','isShipped','items','receiptId','status']);
+    assert.deepEqual(Object.keys(page.orders[0]!.items[0]!).sort(),['previousBatchId','quantity','receiptId','sku','title','transactionId','variants']);
     let draft=await preview(await create([select(0,1)]));assert.equal(draft.rows.length,1);assert.equal(draft.rows[0]!.transactionId,select(0,1).transactionId);
     assert.ok(draft.rows[0]!.issues.some(issue=>issue.field==='K'&&issue.code==='missing_etsy_shipping'));
     const invalid=await create([{receiptId:select(0).receiptId,transactionId:select(1).transactionId}]);
     assert.equal((await call(`/drafts/${invalid.id}/preview`,'POST',{expectedRevision:invalid.revision})).body.code,'invalid_request');
+  });
+  await t.test('opt-in picker uses one receipt page and one exact image batch, never disclosing full shipping details',async()=>{
+    const source = structuredClone(receipts.slice(0,5));
+    source[0]!.transactions[1]!.listing_image_id='9007199254742003';
+    pickerPage={count:10,results:source};
+    const before=providerReads, imagesBefore=batchReads;
+    const page=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&limit=5&include=picker_details');
+    assert.equal(providerReads-before,1);assert.equal(batchReads-imagesBefore,1);
+    assert.equal(page.nextOffset,'5');assert.equal(page.orders[1]!.status,'canceled');
+    assert.deepEqual(page.orders[0]!.deliveryLocality,{city:'Boston',state:'MA',country:'US'});
+    assert.deepEqual(page.orders[0]!.items.map(item=>item.details?.thumbnail),[
+      {listingId:'9007199254742001',imageId:'9007199254742002',url:'https://assets.example.invalid/purchased-a.png'},
+      {listingId:'9007199254742001',imageId:'9007199254742003',url:'https://assets.example.invalid/purchased-b.png'},
+    ]);
+    assert.equal(page.orders[0]!.items[0]!.details?.shippingMethod,'standard');
+    for(const privateValue of ['Synthetic Recipient','123 Fixture Street','02108','first_line','zip','formatted_address']) {
+      assert.equal(JSON.stringify(page).includes(privateValue),false);
+    }
+    const deniedBefore=providerReads;
+    for(const actor of ['member','foreign'] as const) assert.equal((await call('/etsy/orders?shopId=8&expectedConnectionRevision=1&include=picker_details','GET',undefined,actor)).status,403);
+    assert.equal(providerReads,deniedBefore);
+    assert.equal((await call('/etsy/orders?shopId=8&expectedConnectionRevision=1&include=all')).status,400);
+    pickerPage=undefined;
+  });
+  await t.test('missing locality/shipping and partial or failed images preserve selectable rows; image429 retains shared cooldown',async()=>{
+    const normalImages=batchImages;
+    pickerPage={count:1,results:[{...receipts[0],city:null,state:42,country_iso:undefined,transactions:[
+      {...receipts[0]!.transactions[0],shipping_method:null,shipping_upgrade:'express'},
+      {...receipts[0]!.transactions[1],listing_image_id:'9007199254742003',shipping_method:null},
+    ]}]};
+    batchImages={results:[{listing_id:'9007199254742001',images:[
+      {listing_image_id:'9007199254742002',url_fullxfull:'https://assets.example.invalid/purchased-a.png'},
+    ]}]};
+    const partial=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&include=picker_details');
+    assert.deepEqual(partial.orders[0]!.deliveryLocality,{city:null,state:null,country:null});
+    assert.equal(partial.orders[0]!.items[0]!.details?.shippingMethod,null);
+    assert.equal(partial.orders[0]!.items[0]!.details?.shippingUpgrade,'express');
+    assert.equal(partial.orders[0]!.items[0]!.details?.thumbnail?.imageId,'9007199254742002');
+    assert.equal(partial.orders[0]!.items[1]!.details?.thumbnail,null);
+    for(const status of [403,404,503,429]) {
+      batchStatus=status;
+      const page=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&include=picker_details');
+      assert.deepEqual(page.orders[0]!.items.map(item=>item.transactionId),receipts[0]!.transactions.map(item=>item.transaction_id));
+      assert.deepEqual(page.orders[0]!.items.map(item=>item.details?.thumbnail),[null,null]);
+    }
+    const before=providerReads, imagesBefore=batchReads;
+    const limited=await call('/etsy/orders?shopId=8&expectedConnectionRevision=1&include=picker_details');
+    assert.equal(limited.status,429);assert.equal(limited.body.code,'upstream_rate_limited');
+    assert.equal(providerReads,before);assert.equal(batchReads,imagesBefore);
+    await f.admin.query('DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1',[config.clientId]);
+    pickerPage=undefined;batchStatus=200;batchImages=normalImages;
+  });
+  await t.test('more than100 unique listing IDs skip images without truncating the page or shipping details',async()=>{
+    pickerPage={count:2,results:[0,1].map(index=>({...receipts[index],transactions:Array.from({length:index ? 1 : 100},(_,item)=>{
+      const id=String(10000+index*100+item);
+      return {receipt_id:receipts[index]!.receipt_id,transaction_id:id,listing_id:id,listing_image_id:'1',shipping_method:'standard'};
+    })}))};
+    const before=providerReads, imagesBefore=batchReads;
+    const page=await ok('/etsy/orders?shopId=8&expectedConnectionRevision=1&include=picker_details');
+    const items=page.orders.flatMap(order=>order.items);
+    assert.deepEqual(items.map(item=>item.transactionId),Array.from({length:101},(_,index)=>String(10000+index)));
+    assert.ok(items.every(item=>item.details?.thumbnail===null && item.details.shippingMethod==='standard'));
+    assert.equal(page.nextOffset,null);assert.equal(providerReads-before,1);assert.equal(batchReads,imagesBefore);
+    pickerPage=undefined;
+  });
+  await t.test('assignment authority changed during the image batch denies the entire picker response',async()=>{
+    duringImages=async()=>{revision=(await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:false,expectedRevision:revision})).revision;};
+    const denied=await call('/etsy/orders?shopId=8&expectedConnectionRevision=1&include=picker_details');
+    assert.equal(denied.status,403);assert.equal(Object.hasOwn(denied.body,'orders'),false);
+    duringImages=undefined;
+    revision=(await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:true,expectedRevision:revision})).revision;
   });
   let batch:Schema['FulfillmentBatch'], exportedBytes:Buffer;
   await t.test('seven receipts, shared edits, resumable review/export and immutable63-header15-field CSV',async()=>{
