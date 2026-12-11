@@ -123,15 +123,15 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
           shippingMethod: item.details?.shippingMethod ?? null, shippingUpgrade: item.details?.shippingUpgrade ?? null,
           status: `${order.status ?? "Unknown status"} · ${order.isPaid ? "Paid" : "Not paid"} · ${order.isShipped ? "Shipped" : "Not shipped"}` }))) };
     },
-    createDraft: async (shopId: string, expectedConnectionRevision: number, selection: Selection[]) => draftView(await request<Schemas["FulfillmentDraft"]>("drafts", "POST", { shopId, expectedConnectionRevision, selection } satisfies Schemas["FulfillmentDraftCreate"])),
-    patchDraft: async (draft: Draft, edits: Edit[], selection?: Selection[]) => {
+    createDraft: async (shopId: string, expectedConnectionRevision: number, selection: Selection[], importedFacts?: Schemas["FulfillmentImportedFact"][]) => draftView(await request<Schemas["FulfillmentDraft"]>("drafts", "POST", { shopId, expectedConnectionRevision, selection, ...(importedFacts ? { importedFacts } : {}) } satisfies Schemas["FulfillmentDraftCreate"])),
+    patchDraft: async (draft: Draft, edits: Edit[], selection?: Selection[], importedFacts?: Schemas["FulfillmentImportedFact"][]) => {
       const mapped = edits.map(edit => {
         const row = draft.selection.find(row => edit.scope === "receipt" ? row.receiptId === edit.id : row.transactionId === edit.id);
         if (!row) throw new FulfillmentFailure("invalid_request");
         return { receiptId: row.receiptId, transactionId: edit.scope === "receipt" ? null : row.transactionId, field: edit.field, value: edit.value };
       });
       return draftView(await request<Schemas["FulfillmentDraft"]>(`drafts/${encodeURIComponent(draft.id)}`, "PATCH", {
-        expectedRevision: draft.revision, edits: mapped, ...(selection ? { selection } : {}),
+        expectedRevision: draft.revision, edits: mapped, ...(selection ? { selection } : {}), ...(importedFacts ? { importedFacts } : {}),
       } satisfies Schemas["FulfillmentDraftUpdate"]));
     },
     preview: async (draft: Draft) => draftView(await request<Schemas["FulfillmentDraft"]>(`drafts/${encodeURIComponent(draft.id)}/preview`, "POST", { expectedRevision: draft.revision } satisfies Schemas["FulfillmentRevisionRequest"])),

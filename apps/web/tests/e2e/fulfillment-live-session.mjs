@@ -80,6 +80,7 @@ try {
   const initialReceipts = () => Array.from({ length: 10 }, (_, i) => ({ ...bpReceipt(i), create_timestamp: 1700000100 - i }));
   let receipts = initialReceipts();
   let mode = "normal", reads = 0, receiptPages = 0, receiptDetails = 0, imageBatches = 0, imageMode = "normal";
+  let filePhoto = false;
   let batchListingIds = [], receiptQueries = [];
   f.state.handler = async (request, response) => {
     const url = new URL(request.url, "https://api.etsy.com");
@@ -115,7 +116,7 @@ try {
       response.end(JSON.stringify(value)); return true;
     }
     if (url.pathname === "/v3/application/listings/9007199254742001/images/9007199254742002") {
-      reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742002", url_fullxfull: "https://assets.example.invalid/purchased.png" })); return true;
+      reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742002", url_fullxfull: filePhoto ? "https://i.etsystatic.com/fixture-picker/purchased-a.png" : "https://assets.example.invalid/purchased.png" })); return true;
     }
     if (url.pathname === "/v3/application/listings/9007199254742001/images/9007199254742003") {
       reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742003", url_fullxfull: "https://assets.example.invalid/purchased-b.png" })); return true;
@@ -140,13 +141,15 @@ try {
         await f.admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [f.workspace, f.owner]);
         await f.admin.query("DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1", [config.clientId]);
         receipts = initialReceipts(); mode = "normal"; reads = 0;
-        receiptPages = 0; receiptDetails = 0; imageBatches = 0; imageMode = "normal"; batchListingIds = []; receiptQueries = [];
+        receiptPages = 0; receiptDetails = 0; imageBatches = 0; imageMode = "normal"; batchListingIds = []; receiptQueries = []; filePhoto = false;
         if (input.configured === true) {
           let revision = (await api("suppliers/bp/assignment", "PUT", { shopId: "8", enabled: true, expectedRevision: 0 })).revision;
           revision = (await api("suppliers/bp/mappings", "PUT", { expectedRevision: revision, rules: bpRules })).revision;
           await api("suppliers/bp/artwork", "PUT", { expectedRevision: revision, entries: bpArtwork });
         }
         result = { reset: true };
+      } else if (input.operation === "file-photo") {
+        filePhoto = true; result = { changed: true };
       } else if (input.operation === "newest-receipts") {
         receipts[8].create_timestamp = receipts[9].create_timestamp = Math.floor(Date.now() / 1000) - 1;
         result = { todayCreatedAt: String(receipts[8].create_timestamp) };
