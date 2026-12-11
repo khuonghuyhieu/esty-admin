@@ -24,6 +24,7 @@ export function failureMessage(error: unknown): string {
     forbidden: "Current access could not be confirmed. Private fulfillment details are hidden. Check your session.",
     session_changed: "Your session changed. Reload this page before continuing.",
     outcome_unknown: "The export outcome is unconfirmed. Check export history or retry this exact confirmation; do not start another draft.",
+    file_configuration_changed: "BP settings changed. Reload BP settings, review the local values and confirm again. Your corrections stay in this tab.",
   };
   return messages[code] ?? messages.unavailable;
 }
@@ -123,15 +124,15 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
           shippingMethod: item.details?.shippingMethod ?? null, shippingUpgrade: item.details?.shippingUpgrade ?? null,
           status: `${order.status ?? "Unknown status"} · ${order.isPaid ? "Paid" : "Not paid"} · ${order.isShipped ? "Shipped" : "Not shipped"}` }))) };
     },
-    createDraft: async (shopId: string, expectedConnectionRevision: number, selection: Selection[], importedFacts?: Schemas["FulfillmentImportedFact"][]) => draftView(await request<Schemas["FulfillmentDraft"]>("drafts", "POST", { shopId, expectedConnectionRevision, selection, ...(importedFacts ? { importedFacts } : {}) } satisfies Schemas["FulfillmentDraftCreate"])),
-    patchDraft: async (draft: Draft, edits: Edit[], selection?: Selection[], importedFacts?: Schemas["FulfillmentImportedFact"][]) => {
+    createDraft: async (shopId: string, expectedConnectionRevision: number, selection: Selection[]) => draftView(await request<Schemas["FulfillmentDraft"]>("drafts", "POST", { shopId, expectedConnectionRevision, selection } satisfies Schemas["FulfillmentDraftCreate"])),
+    patchDraft: async (draft: Draft, edits: Edit[], selection?: Selection[]) => {
       const mapped = edits.map(edit => {
         const row = draft.selection.find(row => edit.scope === "receipt" ? row.receiptId === edit.id : row.transactionId === edit.id);
         if (!row) throw new FulfillmentFailure("invalid_request");
         return { receiptId: row.receiptId, transactionId: edit.scope === "receipt" ? null : row.transactionId, field: edit.field, value: edit.value };
       });
       return draftView(await request<Schemas["FulfillmentDraft"]>(`drafts/${encodeURIComponent(draft.id)}`, "PATCH", {
-        expectedRevision: draft.revision, edits: mapped, ...(selection ? { selection } : {}), ...(importedFacts ? { importedFacts } : {}),
+        expectedRevision: draft.revision, edits: mapped, ...(selection ? { selection } : {}),
       } satisfies Schemas["FulfillmentDraftUpdate"]));
     },
     preview: async (draft: Draft) => draftView(await request<Schemas["FulfillmentDraft"]>(`drafts/${encodeURIComponent(draft.id)}/preview`, "POST", { expectedRevision: draft.revision } satisfies Schemas["FulfillmentRevisionRequest"])),
@@ -139,6 +140,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
       const result = await request<Schemas["FulfillmentExportResult"]>(`drafts/${encodeURIComponent(draft.id)}/export`, "POST", { expectedRevision: draft.revision, idempotencyKey } satisfies Schemas["FulfillmentExportRequest"]);
       return result.state === "exported" ? { state: "exported", batch: batchView(result.batch) } : result;
     },
+    exportFile: async (payload: Schemas["FulfillmentFileExportRequest"]): Promise<Batch> => batchView(await request<Schemas["FulfillmentBatch"]>("file-exports", "POST", payload)),
     batches: async (cursor?: string) => {
       const result = await request<Schemas["FulfillmentBatchList"]>(`batches${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
       return { items: result.items.map(batchView), nextCursor: result.nextCursor };

@@ -18,7 +18,7 @@ export const fields = [
   { key: "AS", label: "Reference item id", shared: false },
 ] as const;
 export type Field = components["schemas"]["FulfillmentField"];
-export type Source = "Etsy" | "Configuration" | "Manual";
+export type Source = "Etsy" | "File" | "Configuration" | "Manual";
 export interface Cell { value: string; source: Source; issue?: string }
 export interface Shop { id: string; name: string }
 export interface Variant { option: string; value: string }

@@ -16,11 +16,14 @@ function request(path: string, method = "GET", body?: Record<string, unknown>, h
 const noUpstream = async (): Promise<Response> => assert.fail("Denied request reached upstream");
 const assignment = { supplier: "bp", enabled: true, shopId: "8", revision: 1 };
 const assignmentInput = { shopId: "8", enabled: true, expectedRevision: 0 };
+const fileExport = { shopId: "8", expectedConfigurationRevision: 3, idempotencyKey: id, rows: [{ receiptId: "9007199254740993", transactionId: "9007199254741093",
+  values: { A: "9007199254740993", C: "1", D: "Synthetic item", E: "BP-SKU", F: "Shirt-Collection_01-BP", G: "Synthetic Recipient", H: "123 Example Lane", J: "Boston", K: "01234", L: "MA", M: "US", O: "https://assets.example.test/front.png", Q: "https://assets.example.test/mockup.png", AO: "standard", AS: "9007199254741093" } }] };
 
 test("fulfillment rejects missing session, cross-origin, CSRF and generation before any upstream effect", async () => {
   for (const [headers, status] of [[{ cookie: "" }, 401], [{ origin: "https://evil.test" }, 403], [{ host: "evil.test" }, 403], [{ "sec-fetch-site": "cross-site" }, 403], [{ "x-csrf-token": "wrong" }, 403], [{ "x-session-generation": "old" }, 409]] as [Record<string, string>, number][]) {
     const result = await handleFulfillmentRequest(request("suppliers/bp/assignment", "PUT", assignmentInput, headers), environment, noUpstream);
     assert.equal(result.status, status); assert.equal(result.headers.get("cache-control"), "private, no-store");
+    assert.equal((await handleFulfillmentRequest(request("file-exports", "POST", fileExport, headers), environment, noUpstream)).status, status);
   }
   assert.equal((await handleFulfillmentRequest(request("suppliers/bp/assignment", "PUT", { ...assignmentInput, generation: "old" }), environment, noUpstream)).status, 409);
   assert.equal((await handleFulfillmentRequest(request("batches", "GET", undefined, { "x-session-generation": "old" }), environment, noUpstream)).status, 409);
@@ -64,6 +67,23 @@ test("current authority denial, stale preview and rate limits remain typed and p
     const result = await handleFulfillmentRequest(request(`drafts/${id}/export`, "POST", { expectedRevision: 1, idempotencyKey: id }), environment, async () => Response.json(body, { status }));
     assert.equal(result.status, status); assert.deepEqual(await result.json(), body); assert.equal(result.headers.get("cache-control"), "private, no-store");
     if (status === 429) assert.equal(result.headers.get("retry-after"), "2");
+  }
+});
+
+test("file export rejects malformed or extra private inputs and mismatched final batch identities", async () => {
+  const row = fileExport.rows[0];
+  for (const payload of [{ ...fileExport, originalFile: "private" }, { ...fileExport, actorId: id }, { ...fileExport, rows: [] },
+    { ...fileExport, rows: Array(21).fill(row) }, { ...fileExport, rows: [{ ...row, transactionId: 9007199254741093 }] },
+    { ...fileExport, rows: [{ ...row, values: { ...row.values, Email: "private@example.test" } }] },
+    { ...fileExport, rows: [{ ...row, values: { ...row.values, A: "9223372036854775808" } }] }]) {
+    assert.equal((await handleFulfillmentRequest(request("file-exports", "POST", payload), environment, noUpstream)).status, 400);
+  }
+  const batch = { id, draftId: id, shopId: "8", supplier: "bp", exportedAt: "2026-08-01T00:00:00.000Z", orderCount: 1, itemCount: 1, csvSha256: "a".repeat(64) };
+  const accepted = await handleFulfillmentRequest(request("file-exports", "POST", fileExport), environment, async () => Response.json(batch));
+  assert.equal(accepted.status, 200); assert.equal(accepted.headers.get("cache-control"), "private, no-store");
+  for (const result of [{ ...batch, shopId: "9" }, { ...batch, itemCount: 2 }, { ...batch, orderCount: 2 }, { ...batch, privateFile: "never-disclose" }]) {
+    const response = await handleFulfillmentRequest(request("file-exports", "POST", fileExport), environment, async () => Response.json(result));
+    assert.equal(response.status, 503); assert.equal((await response.text()).includes("never-disclose"), false);
   }
 });
 

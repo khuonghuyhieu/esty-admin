@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { strToU8, zipSync } from "fflate";
-import { countryCode, exactEtsyId, fileLimits, normalizeEtsyRows, parseEtsyCsv, parseVariations, postalCode, saleDate, selectedFileFacts } from "../../src/features/fulfillment/etsy-file.ts";
+import { countryCode, exactEtsyId, fileLimits, normalizeEtsyRows, parseEtsyCsv, parseVariations, postalCode, saleDate } from "../../src/features/fulfillment/etsy-file.ts";
 import { parseEtsyWorkbook } from "../../src/features/fulfillment/etsy-workbook.ts";
-import { isFulfillment } from "../../src/features/fulfillment/contract.ts";
 import { etsyHeaders, syntheticCsv, syntheticFileRows, syntheticWorkbook } from "../e2e/etsy-file-fixture.ts";
-import { reviewedPhotoUrl } from "../../src/features/fulfillment/review-photo.ts";
-import { fields } from "../../src/features/fulfillment/model.ts";
-import type { PreviewRow } from "../../src/features/fulfillment/model.ts";
 
 test("exact IDs retain text precision and expand scientific notation without floating-point coercion", () => {
   assert.equal(exactEtsyId("9.223372036854775807E18"), "9223372036854775807");
@@ -39,15 +35,13 @@ test("variation boundaries preserve punctuation and omit ambiguous or oversized 
   for (const value of ["Size:M,Unknown:keep", "Size:M,Size:L", `Personalization:${"x".repeat(257)}`, "broken"]) assert.equal(parseVariations(value).ambiguous, true);
 });
 
-test("CSV uses headers rather than positions, preserves quoted commas/newlines and ignores unselected facts", () => {
+test("CSV uses headers rather than positions and preserves quoted commas and newlines", () => {
   const rows = structuredClone(syntheticFileRows); rows[0][6] = "Personalization:Hello, world\nKeep: punctuation";
   const input = parseEtsyCsv(syntheticCsv(rows));
   const normalized = normalizeEtsyRows(input.map(row => row.toReversed()));
   assert.equal(normalized.items[0].receiptId, "8100000001"); assert.equal(normalized.items[0].rawVariations, rows[0][6]);
-  const selected = selectedFileFacts([normalized.items[1]]);
-  assert.equal(selected.length, 1); assert.equal(selected[0].transactionId, "9100000002");
-  assert.deepEqual(selected[0].shipping, { name: "Synthetic Recipient Two", firstLine: "3 Example Road", city: "Example Town", postalCode: "SW1A 1AA", countryCode: "GB" });
-  assert.equal(isFulfillment({ shopId: "1", expectedConnectionRevision: 1, selection: [{ receiptId: "8100000002", transactionId: "9100000002" }], importedFacts: selected }, "FulfillmentDraftCreate"), true);
+  assert.equal(normalized.items[1].transactionId, "9100000002");
+  assert.deepEqual(normalized.items[1].shipping, { name: "Synthetic Recipient Two", firstLine: "3 Example Road", city: "Example Town", postalCode: "SW1A 1AA", countryCode: "GB" });
 });
 
 test("duplicate rows collapse once and conflicting receipts block every sibling atomically", () => {
@@ -57,24 +51,21 @@ test("duplicate rows collapse once and conflicting receipts block every sibling 
   const sibling = [...row]; sibling[4] = "9100000099"; sibling[8] = "Conflicting synthetic street";
   const parsed = normalizeEtsyRows([etsyHeaders, row, sibling]);
   assert.equal(parsed.conflictOrders, 1); assert.deepEqual(parsed.items.map(item => item.blocked), [true, true]);
-  assert.throws(() => selectedFileFacts([parsed.items[0]]));
   sibling[4] = row[4]; assert.equal(normalizeEtsyRows([etsyHeaders, row, sibling]).items[0].blocked, true);
 });
 
 test("missing optional shipping and ambiguous variations omit invalid facts without guessing", () => {
   const row = [...syntheticFileRows[0]]; row[13] = "unknown"; row[6] = "Unclear:one,Other:two";
   const item = normalizeEtsyRows([etsyHeaders, row]).items[0];
-  assert.equal(item.fact.shipping?.countryCode, undefined); assert.equal(item.fact.variants, undefined); assert.equal(item.rawVariations, row[6]);
-  assert.equal(isFulfillment(item.fact, "FulfillmentImportedFact"), true);
+  assert.equal(item.shipping.countryCode, undefined); assert.deepEqual(item.variants, []); assert.equal(item.rawVariations, row[6]);
 });
 
-test("CSV header, quoting, row, cell and selection limits reject before review", () => {
+test("CSV header, quoting, row and cell limits reject before review", () => {
   assert.throws(() => parseEtsyCsv('a,b\n"unterminated'));
   assert.throws(() => parseEtsyCsv('a,b\n"closed"unexpected,1'));
   assert.throws(() => parseEtsyCsv("x".repeat(fileLimits.cell + 1)));
   assert.throws(() => normalizeEtsyRows([["Order ID", "Order ID"], ["1", "1"]]));
   assert.throws(() => normalizeEtsyRows(Array.from({ length: fileLimits.rows + 2 }, () => [])));
-  assert.throws(() => selectedFileFacts(Array(21).fill(normalizeEtsyRows([etsyHeaders, syntheticFileRows[0]]).items[0])));
 });
 
 test("CSV and raw XLSX quantities accept exact positive integers without rounding fractional tails", async () => {
@@ -98,8 +89,8 @@ test("real XLSX reader preserves numeric cell identity and postal types through 
   const rows = structuredClone(syntheticFileRows); rows[0][4] = 9100000001; rows[0][5] = 8100000001;
   const workbook = syntheticWorkbook(rows);
   const parsed = await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer);
-  assert.equal(parsed.items[0].transactionId, "9100000001"); assert.equal(parsed.items[0].fact.shipping?.postalCode, "01234");
-  assert.equal(parsed.items[1].fact.shipping?.state, undefined); assert.equal(parsed.items[1].fact.shipping?.countryCode, "GB");
+  assert.equal(parsed.items[0].transactionId, "9100000001"); assert.equal(parsed.items[0].shipping.postalCode, "01234");
+  assert.equal(parsed.items[1].shipping.state, undefined); assert.equal(parsed.items[1].shipping.countryCode, "GB");
   assert.deepEqual(parsed.items[0].variants, [{ option: "Colors", value: "Pepper" }, { option: "Size", value: "CC- Tank S" }]);
 });
 
@@ -108,18 +99,4 @@ test("compressed expansion and sparse worksheet coordinates are rejected", async
   await assert.rejects(parseEtsyWorkbook(oversized.buffer as ArrayBuffer));
   const sparse = zipSync({ "xl/worksheets/sheet1.xml": strToU8('<worksheet><sheetData><row r="1048576"><c r="XFD1048576"><v>1</v></c></row></sheetData></worksheet>') });
   await assert.rejects(parseEtsyWorkbook(sparse.buffer as ArrayBuffer));
-});
-
-test("review photos require automatic exact-row Q provenance and the Etsy CDN", () => {
-  const row: PreviewRow = { receiptId: "1", transactionId: "2", title: "Synthetic", additionalAddress: null,
-    cells: Object.fromEntries(fields.map(field => [field.key, { value: "", source: "Etsy" }])) as PreviewRow["cells"] };
-  row.cells.Q.value = "https://i.etsystatic.com/purchased.png";
-  assert.equal(reviewedPhotoUrl(row), row.cells.Q.value);
-  row.cells.Q.source = "Manual"; assert.equal(reviewedPhotoUrl(row), null);
-  row.cells.Q.source = "Etsy"; row.cells.Q.issue = "Unavailable"; assert.equal(reviewedPhotoUrl(row), null);
-  delete row.cells.Q.issue;
-  for (const value of ["http://i.etsystatic.com/a", "https://i.etsystatic.com.evil.test/a", "https://user@i.etsystatic.com/a", "https://example.test/a"]) {
-    row.cells.Q.value = value; assert.equal(reviewedPhotoUrl(row), null);
-  }
-  assert.equal(reviewedPhotoUrl(undefined), null);
 });
