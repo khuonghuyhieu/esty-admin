@@ -3,6 +3,7 @@ import type { ServerResponse } from 'node:http';
 import { AppAuthGuard, requestContext, type AppRequest } from '../app-foundation/transport/auth-guard.js';
 import { FulfillmentService } from './service.js';
 import { exportDraft } from './export.js';
+import { diagnosePreview } from './preview-diagnostics.js';
 
 @Controller('v1/app/fulfillment')
 @UseGuards(AppAuthGuard)
@@ -37,7 +38,10 @@ export class FulfillmentController {
   @Patch('drafts/:id')
   updateDraft(@Req() req: AppRequest,@Param('id') id: string,@Body() body: unknown) { const {identity,signal} = requestContext(req); return this.service.drafts.update(identity,id,body,signal); }
   @Post('drafts/:id/preview') @HttpCode(200)
-  preview(@Req() req: AppRequest,@Param('id') id: string,@Body() body: unknown) { const {identity,signal} = requestContext(req); return this.service.drafts.preview(identity,id,body,signal); }
+  preview(@Req() req: AppRequest,@Param('id') id: string,@Body() body: unknown) {
+    const {identity,signal,requestId} = requestContext(req);
+    return diagnosePreview(requestId,() => this.service.drafts.preview(identity,id,body,signal));
+  }
   @Post('drafts/:id/export') @HttpCode(200)
   export(@Req() req: AppRequest,@Param('id') id: string,@Body() body: unknown) { const {identity,signal} = requestContext(req); return exportDraft(this.service.drafts,identity,id,body,signal); }
   @Get('batches')

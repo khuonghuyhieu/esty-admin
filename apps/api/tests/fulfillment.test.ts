@@ -4,6 +4,10 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { ServerResponse } from 'node:http';
+import { AppError } from '../src/app-foundation/application/errors.js';
+import { capturePreviewSource, diagnosePreview } from '../src/fulfillment/preview-diagnostics.js';
+import { ordersDiagnostic } from '../src/etsy/orders-diagnostics.js';
 import { parseEtsyConfig } from '../src/config/config.js';
 import { EtsyCredentials } from '../src/etsy/credentials.js';
 import { EtsyProvider, ETSY_READ_SCOPE, type EtsyTokens } from '../src/etsy/provider.js';
@@ -157,6 +161,25 @@ test('optional purchased image transport failure remains editable without swallo
   await assert.rejects(receiptFailure.fulfillmentReceipt(tokens,'8','123',new AbortController().signal),{code:'upstream_unavailable'});
 });
 
+test('Preview failure logging is bounded, upstream-only and cannot replace the original error',async t=>{
+  const logs:string[]=[],secret='SECRET_UNTRUSTED_VALUE',failure=new AppError('upstream_unavailable');
+  let loggingFails=false;
+  t.mock.method(console,'info',(line:string)=>{if(loggingFails)throw new Error(secret);logs.push(line);});
+  await assert.rejects(diagnosePreview(secret,()=>capturePreviewSource('receipt',async()=>{
+    ordersDiagnostic.getStore()!.enter('receipt_address','invalid_value',secret);
+    ordersDiagnostic.getStore()!.status(Number.NaN);
+    throw failure;
+  })),error=>error===failure);
+  assert.deepEqual(JSON.parse(logs[0]!),{event:'fulfillment_preview_failure',stage:'receipt_address',reason:'invalid_value'});
+  assert.equal(logs.join('').includes(secret),false);
+  logs.length=0;
+  await assert.rejects(diagnosePreview(randomUUID(),async()=>{throw new AppError('invalid_request');}),{code:'invalid_request'});
+  assert.deepEqual(logs,[]);
+  loggingFails=true;
+  await assert.rejects(diagnosePreview(randomUUID(),()=>capturePreviewSource('image',async()=>{throw failure;})),error=>error===failure);
+  assert.equal(ordersDiagnostic.getStore(),undefined);
+});
+
 function parseCsv(text: string): string[][] {
   const rows:string[][]=[], row:string[]=[], chars:string[]=[]; let quoted=false;
   for (let i=0;i<text.length;i++) {
@@ -184,6 +207,7 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
   let pickerPage: unknown, batchStatus = 200, batchReads = 0, duringImages: (() => Promise<void>) | undefined;
   let selectedImageStatus=200, selectedImageTimeout=false, selectedImageReads=0;
   let duringSelectedImage: (() => Promise<void>) | undefined;
+  let receiptOverride: ((id:string,response:ServerResponse)=>Promise<void>) | undefined;
   const receiptQueries: URLSearchParams[] = [];
   let batchImages: unknown = { results: [{ listing_id: '9007199254742001', images: [
     { listing_image_id: '1', url_170x135: 'https://assets.example.invalid/primary.png' },
@@ -213,6 +237,7 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const receipt = /^\/v3\/application\/shops\/8\/receipts\/(\d+)$/.exec(url.pathname);
     if (receipt) {
       providerReads++;
+      if(receiptOverride){await receiptOverride(receipt[1]!,res);return true;}
       if (rateLimit) {res.statusCode=429;res.setHeader('Retry-After','1');res.end('{}');return true;}
       if (revoke) {revoke=false;await f.admin.query('DELETE FROM auth.sessions WHERE id=$1',[f.sessions.owner]);}
       const value = structuredClone(receipts.find(row => row.receipt_id === receipt[1]));
@@ -278,6 +303,91 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const page=await ok('/suppliers/bp/catalog?offset=900&limit=100');assert.equal(page.items.length,82);assert.equal(page.nextOffset,null);
     assert.equal((await call('/suppliers/bp/catalog?offset=0&offset=1')).status,400);
     assert.equal((await call('/suppliers/bp/artwork?unexpected=1')).status,400);
+  });
+  await t.test('Preview503 diagnostics identify exact mandatory source failures without disclosing data or trusting caller IDs',async sub=>{
+    const logs:string[]=[],secret='SECRET_CUSTOMER_PAYLOAD';
+    sub.mock.method(console,'info',(line:string)=>logs.push(line));
+    const draft=await create([select(1)]), base=structuredClone(receipts[1]!);
+    const invoke=async(current:Schema['FulfillmentDraft'])=>{
+      const response=await fetch(f.origin+`/v1/app/fulfillment/drafts/${current.id}/preview`,{method:'POST',
+        headers:{Authorization:`Bearer ${f.technical}`,'X-App-Access-Token':f.tokens.owner,'Content-Type':'application/json','X-Request-Id':secret},
+        body:JSON.stringify({expectedRevision:current.revision}),signal:AbortSignal.timeout(10000)});
+      assert.equal(response.headers.get('cache-control'),'private, no-store');
+      return {status:response.status,body:await response.json() as {code:string;requestId:string}};
+    };
+    const cases:Array<{name:string;stage:string;reason:string;field?:string;status?:number;run:(response:ServerResponse)=>Promise<void>}>=[
+      {name:'transport',stage:'receipt_transport',reason:'transport',run:async res=>{res.destroy();}},
+      {name:'http',stage:'receipt_transport',reason:'http_status',status:502,run:async res=>{res.statusCode=502;res.end(secret);}},
+      {name:'timeout',stage:'receipt_transport',reason:'timeout',run:async res=>{await once(res,'close');}},
+      {name:'oversize',stage:'receipt_transport',reason:'body_oversize',status:200,run:async res=>{res.end(JSON.stringify({private:secret.repeat(4000)}));}},
+      {name:'parse',stage:'receipt_transport',reason:'json_decode',status:200,run:async res=>{res.end('{'+secret);}},
+      {name:'root shape',stage:'receipt_transport',reason:'json_shape',status:200,run:async res=>{res.end('[]');}},
+      {name:'receipt identity',stage:'receipt_identity',reason:'invalid_value',field:'receipt_id',status:200,run:async res=>{res.end(JSON.stringify({...base,receipt_id:'1'}));}},
+      {name:'shop identity',stage:'receipt_identity',reason:'invalid_value',field:'shop_id',status:200,run:async res=>{res.end(JSON.stringify({...base,shop_id:'9'}));}},
+      {name:'receipt shape',stage:'receipt_shape',reason:'array_required',field:'transactions',status:200,run:async res=>{res.end(JSON.stringify({...base,transactions:null}));}},
+      {name:'address',stage:'receipt_address',reason:'invalid_value',field:'first_line',status:200,run:async res=>{res.end(JSON.stringify({...base,first_line:{private:secret}}));}},
+      {name:'transaction shape',stage:'transaction',reason:'object_required',field:'transactions',status:200,run:async res=>{res.end(JSON.stringify({...base,transactions:[null]}));}},
+      {name:'transaction field',stage:'transaction',reason:'array_required',field:'variations',status:200,run:async res=>{res.end(JSON.stringify({...base,transactions:[{...base.transactions[0],variations:null}]}));}},
+    ];
+    try {
+      for(const scenario of cases) {
+        logs.length=0;receiptOverride=async(_id,res)=>scenario.run(res);
+        const reads=providerReads,result=await invoke(draft);
+        assert.equal(result.status,503,scenario.name);assert.equal(result.body.code,'upstream_unavailable');
+        assert.equal(providerReads,reads+1);assert.equal(logs.length,1);
+        assert.deepEqual(JSON.parse(logs[0]!),{event:'fulfillment_preview_failure',requestId:result.body.requestId,
+          stage:scenario.stage,reason:scenario.reason,...(scenario.field?{field:scenario.field}:{}),
+          ...(scenario.status?{providerStatus:scenario.status}:{})},scenario.name);
+        assert.notEqual(result.body.requestId,secret);
+        for(const forbidden of [secret,base.receipt_id,base.transactions[0]!.transaction_id,f.workspace,draft.id,'Fixture Street','https://']) {
+          assert.equal(logs.join('').includes(forbidden),false);
+        }
+        assert.equal((await ok(`/drafts/${draft.id}`)).revision,draft.revision);
+      }
+      receiptOverride=undefined;logs.length=0;wrongImage=true;
+      const image=await invoke(draft);
+      assert.equal(image.status,503);
+      assert.deepEqual(JSON.parse(logs[0]!),{event:'fulfillment_preview_failure',requestId:image.body.requestId,
+        stage:'image_identity',reason:'invalid_value',field:'listing_image_id',providerStatus:200});
+      wrongImage=false;logs.length=0;
+      const ready=await preview(draft);assert.equal(ready.state,'ready');assert.deepEqual(logs,[]);
+      receiptOverride=async(_id,res)=>{res.statusCode=401;res.end(secret);};
+      assert.equal((await invoke(ready)).body.code,'reconnect_required');assert.deepEqual(logs,[]);
+      receiptOverride=async(_id,res)=>{res.statusCode=503;res.end(secret);};
+      assert.equal((await call(`/drafts/${ready.id}/export`,'POST',{expectedRevision:ready.revision,idempotencyKey:randomUUID()})).body.code,'upstream_unavailable');
+      assert.deepEqual(logs,[]);
+    } finally {receiptOverride=undefined;wrongImage=false;}
+  });
+  await t.test('parallel receipt failures keep the winning snapshot across sibling cancellation and concurrent Preview requests',async sub=>{
+    const logs:string[]=[];
+    sub.mock.method(console,'info',(line:string)=>logs.push(line));
+    const paired=await create([select(1),select(2)]);
+    const started=Promise.withResolvers<void>(),closed=Promise.withResolvers<void>();
+    try {
+      receiptOverride=async(id,res)=>{
+        if(id===select(1).receiptId){await started.promise;res.statusCode=503;res.end('{}');}
+        else {started.resolve();await once(res,'close');closed.resolve();}
+      };
+      const failed=await call(`/drafts/${paired.id}/preview`,'POST',{expectedRevision:paired.revision});
+      await closed.promise;
+      assert.equal(failed.body.code,'upstream_unavailable');
+      assert.deepEqual(logs.map(line=>JSON.parse(line)),[{event:'fulfillment_preview_failure',requestId:failed.body.requestId,
+        stage:'receipt_transport',reason:'http_status',providerStatus:503}]);
+      logs.length=0;
+      const one=await create([select(1)]),two=await create([select(2)]);
+      receiptOverride=async(id,res)=>{
+        const raw=receipts.find(row=>row.receipt_id===id)!;
+        res.end(JSON.stringify(id===select(1).receiptId?{...raw,city:17}:{...raw,transactions:[{...raw.transactions[0],quantity:'invalid'}]}));
+      };
+      const failures=await Promise.all([one,two].map(current=>call(`/drafts/${current.id}/preview`,'POST',{expectedRevision:current.revision})));
+      assert.ok(failures.every(result=>result.status===503&&result.body.code==='upstream_unavailable'));
+      const byRequest=new Map(logs.map(line=>{const value=JSON.parse(line);return [value.requestId,value];}));
+      assert.equal(byRequest.size,2);
+      assert.equal(byRequest.get(failures[0]!.body.requestId).stage,'receipt_address');
+      assert.equal(byRequest.get(failures[0]!.body.requestId).field,'city');
+      assert.equal(byRequest.get(failures[1]!.body.requestId).stage,'transaction');
+      assert.equal(byRequest.get(failures[1]!.body.requestId).field,'quantity');
+    } finally {receiptOverride=undefined;}
   });
   await t.test('selected-only file facts are scoped, atomic, privately persisted and revision-bound without changing legacy responses',async()=>{
     const selection=[select(0),select(0,1)], importedFacts=[{...select(0),shipping:{postalCode:'02108',secondLine:'Unit 4'},variants:bpVariants}];

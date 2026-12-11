@@ -323,7 +323,7 @@ export class EtsyProvider {
   async fulfillmentReceipt(tokens: EtsyTokens, shopId: string, receiptId: string, signal: AbortSignal) {
     if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
     return this.request(`/v3/application/shops/${etsyId(shopId)}/receipts/${etsyId(receiptId)}`,
-      { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal);
+      { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal,false,undefined,ordersDiagnostic.getStore());
   }
 
   async fulfillmentImage(tokens: EtsyTokens, listingId: string, imageId: string, signal: AbortSignal): Promise<string> {
@@ -331,14 +331,18 @@ export class EtsyProvider {
     let result: Record<string,unknown>;
     try {
       result = await this.request(`/v3/application/listings/${etsyId(listingId)}/images/${etsyId(imageId)}`,
-        { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal);
+        { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal,false,undefined,ordersDiagnostic.getStore());
     } catch (error) {
       // Optional transport failure leaves Q for review; identity validation below stays mandatory.
       if (!signal.aborted && error instanceof EtsyFailure && error.code === 'upstream_unavailable') return '';
       throw error;
     }
     try {
-      if (etsyId(result.listing_image_id) !== imageId || (result.listing_id !== undefined && etsyId(result.listing_id) !== listingId)) throw new Error();
+      const diagnostic = ordersDiagnostic.getStore();
+      diagnostic?.enter('image_identity','invalid_value','listing_image_id');
+      if (etsyId(result.listing_image_id) !== imageId) throw new Error();
+      diagnostic?.enter('image_identity','invalid_value','listing_id');
+      if (result.listing_id !== undefined && etsyId(result.listing_id) !== listingId) throw new Error();
     } catch { throw new EtsyFailure('upstream_unavailable'); }
     const value = result.url_fullxfull;
     if (typeof value !== 'string' || value.length > 2048) return '';

@@ -1,10 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-type Stage = 'input' | 'read_grant' | 'provider' | 'pagination' | 'receipt' | 'transaction' | 'final_authority' | 'cooldown';
+type Stage = 'input' | 'read_grant' | 'provider' | 'pagination' | 'receipt' | 'transaction' | 'final_authority' | 'cooldown'
+  | 'receipt_shape' | 'receipt_identity' | 'receipt_address' | 'image_identity';
 type Reason = 'unexpected' | 'transport' | 'timeout' | 'cancelled' | 'http_status' | 'body_missing' | 'body_read'
   | 'body_oversize' | 'json_decode' | 'json_shape' | 'invalid_value' | 'missing_field' | 'object_required'
   | 'array_required' | 'count_mismatch' | 'offset_exceeds_count' | 'not_ascending' | 'after_cutoff'
   | 'timestamp_conflict' | 'receipt_mismatch' | 'duplicate_transaction';
+export interface OrdersDiagnosticSnapshot {
+  stage: Stage; reason: Reason; field?: string; providerStatus?: number;
+}
 const fields = new Set([
   'count', 'results', 'receipt_id', 'create_timestamp', 'created_timestamp', 'transactions', 'status', 'is_paid', 'is_shipped',
   'transaction_id', 'title', 'description', 'seller_user_id', 'buyer_user_id', 'paid_timestamp', 'shipped_timestamp',
@@ -13,6 +17,7 @@ const fields = new Set([
   'shipping_method', 'shipping_upgrade', 'expected_ship_date', 'buyer_coupon', 'shop_coupon', 'amount', 'divisor',
   'currency_code', 'property_id', 'value_id', 'formatted_name', 'formatted_value', 'question_id', 'mime_type',
   'property_name', 'scale_id', 'scale_name', 'value_ids', 'values',
+  'shop_id', 'name', 'first_line', 'second_line', 'city', 'state', 'zip', 'country_iso',
 ]);
 
 export const ordersDiagnostic = new AsyncLocalStorage<OrdersDiagnostic>();
@@ -38,6 +43,10 @@ export class OrdersDiagnostic {
 
   status(status: number): void {
     this.providerStatus = Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+  }
+
+  snapshot(): OrdersDiagnosticSnapshot {
+    return { stage: this.stage, reason: this.reason, field: this.field, providerStatus: this.providerStatus };
   }
 
   finish(): void {
