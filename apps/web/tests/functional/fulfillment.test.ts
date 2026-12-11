@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.ts";
 import { configurationIssue, editKey, fields, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
 import type { components } from "../../src/lib/api/generated.ts";
+import { fileCellIssue, fileReviewRows, finalizedFileRows } from "../../src/features/fulfillment/file-review.ts";
+import { normalizeEtsyRows, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
+import { etsyHeaders, syntheticFileRows } from "../e2e/etsy-file-fixture.ts";
 
 test("catalog CSV preserves quoted commas, escaped quotes, Unicode and leading zeroes", () => {
   assert.deepEqual(parseCatalog('sku,product,facility,color,size\r\n001,"Tee, \"\"été\"\"",Test,Natural,M\r\n'), [{ sku: "001", product: 'Tee, "été"', facility: "Test", color: "Natural", size: "M" }]);
@@ -37,4 +40,69 @@ test("incomplete enrichment cannot be mistaken for a ready preview and preserves
   const view = draftView(draft);
   assert.equal(view.previewComplete, false); assert.equal(view.revision, 4); assert.equal(view.state, "reviewed");
   assert.deepEqual(view.remainingReceiptIds, ["9007199254741001"]);
+});
+
+function localConfiguration(): Configuration {
+  return { revision: 3, mappingRevision: 3, artworkRevision: 3, catalogRevision: 3, connectionRevision: 1, shops: [{ id: "8", name: "Synthetic" }],
+    enabled: true, shopId: "8", catalog: [], catalogNextOffset: null,
+    rules: [{ variants: [{ option: "Colors", value: "Pepper" }, { option: "Size", value: "CC- Tank S" }], sku: "BP-EXACT" }],
+    artwork: [{ code: "01", url: "https://assets.example.test/front-01.png" }, { code: "1", url: "https://assets.example.test/front-1.png" }] };
+}
+function localItem(): FileItem { return normalizeEtsyRows([etsyHeaders, syntheticFileRows[0]]).items[0]; }
+
+test("local file mapping requires one exact subset rule and preserves the artwork code", () => {
+  const item = localItem(), config = localConfiguration();
+  item.variants.reverse(); item.variants.push({ option: "Personalization", value: "Keep, this: text" });
+  let row = fileReviewRows([item], config, {})[0];
+  assert.equal(row.cells.E.value, "BP-EXACT"); assert.equal(row.cells.E.source, "Configuration");
+  assert.equal(row.cells.O.value, "https://assets.example.test/front-01.png");
+  assert.equal(row.cells.H.value, "12 Example Lane, Unit 02"); assert.equal(row.cells.K.value, "01234");
+  assert.equal(row.cells.Q.value, ""); assert.ok(row.cells.Q.issue); assert.ok(row.cells.AO.issue);
+  config.rules.push({ variants: [{ option: "Colors", value: "Pepper" }], sku: "BP-AMBIGUOUS" });
+  row = fileReviewRows([item], config, {})[0]; assert.equal(row.cells.E.value, ""); assert.match(row.cells.E.issue!, /Multiple/);
+  config.rules = [{ variants: [{ option: "Colors", value: "pepper" }], sku: "BP-WRONG-CASE" }];
+  row = fileReviewRows([item], config, {})[0]; assert.equal(row.cells.E.value, ""); assert.match(row.cells.E.issue!, /No exact/);
+  item.variantsUnavailable = true; config.rules = localConfiguration().rules;
+  assert.ok(fileReviewRows([item], config, {})[0].cells.E.issue);
+  item.sku = "Shirt-Unknown_02-BP"; assert.ok(fileReviewRows([item], config, {})[0].cells.O.issue);
+  row = fileReviewRows([item], config, { "item:9100000001:O": "https://assets.example.test/manual-front.png" })[0];
+  assert.equal(row.cells.O.value, "https://assets.example.test/manual-front.png"); assert.equal(row.cells.O.source, "Manual"); assert.equal(row.cells.O.issue, undefined);
+});
+
+test("local manual edits share receipt fields, isolate item fields and restore automatic values immediately", () => {
+  const first = localItem(), second = { ...first, transactionId: "9100000002" }, config = localConfiguration();
+  const edits: Record<string, string | null> = { "receipt:8100000001:J": "Manual City", "item:9100000001:E": "Manual SKU" };
+  let rows = fileReviewRows([first, second], config, edits);
+  assert.deepEqual(rows.map(row => row.cells.J.value), ["Manual City", "Manual City"]);
+  assert.deepEqual(rows.map(row => row.cells.E.value), ["Manual SKU", "BP-EXACT"]);
+  assert.equal(rows[0].cells.E.source, "Manual");
+  edits["item:9100000001:E"] = null; edits["receipt:8100000001:J"] = null;
+  rows = fileReviewRows([first, second], config, edits);
+  assert.deepEqual(rows.map(row => row.cells.J.value), ["Example City", "Example City"]);
+  assert.equal(rows[0].cells.E.value, "BP-EXACT"); assert.equal(rows[0].cells.E.source, "Configuration");
+  first.shipping.firstLine = ""; rows = fileReviewRows([first], config, {});
+  assert.ok(rows[0].cells.H.issue); assert.equal(rows[0].additionalAddress, "Unit 02");
+});
+
+test("local finalization snapshots only selected valid rows with exact immutable IDs", () => {
+  const item = localItem(), config = localConfiguration();
+  item.receiptId = "9007199254740993"; item.transactionId = "9007199254741093";
+  const edits = { "receipt:9007199254740993:AO": "standard", "item:9007199254741093:Q": "https://assets.example.test/mockup.png" };
+  const rows = fileReviewRows([item], config, edits), output = finalizedFileRows(rows);
+  assert.equal(output[0].values.A, item.receiptId); assert.equal(output[0].values.AS, item.transactionId);
+  assert.equal(output[0].values.Q, edits["item:9007199254741093:Q"]);
+  rows[0].cells.J.value = "Changed after confirmation"; assert.equal(output[0].values.J, "Example City");
+  assert.throws(() => finalizedFileRows([])); assert.throws(() => finalizedFileRows([...rows, ...rows]));
+  assert.throws(() => finalizedFileRows(Array.from({ length: 21 }, (_, index) => ({ ...rows[0], transactionId: String(index + 1) }))));
+  rows[0].cells.A.value = "1"; assert.throws(() => finalizedFileRows(rows), /identity/);
+  assert.throws(() => finalizedFileRows(fileReviewRows([item], config, {})), /required/);
+});
+
+test("local output validity rejects unsafe cells without rewriting supplier values", () => {
+  for (const [field, value] of [["D", "=FORMULA()"], ["D", " \t+formula"], ["D", "\ntext"], ["D", "x".repeat(2049)], ["D", "\ud800"],
+    ["C", "1000000000"], ["M", "United States"], ["AS", "9223372036854775808"], ["Q", "http://example.test/a"],
+    ["Q", "https://user:secret@example.test/a"], ["Q", "https://example.test:444/a"], ["O", "https://example.test/a#fragment"],
+    ["Q", "https://127.0.0.1/a"], ["AO", "overnight"]] as const) assert.ok(fileCellIssue(field, value), `${field} must reject its invalid value`);
+  assert.equal(fileCellIssue("C", "999999999"), null); assert.equal(fileCellIssue("AS", "9223372036854775807"), null);
+  assert.equal(fileCellIssue("K", "00123"), null); assert.equal(fileCellIssue("M", "US"), null);
 });

@@ -23,6 +23,7 @@ const routes: Record<string, Partial<Record<string, Operation>>> = {
   "drafts/:id": { GET: { output: "FulfillmentDraft" }, PATCH: { input: "FulfillmentDraftUpdate", output: "FulfillmentDraft" } },
   "drafts/:id/preview": { POST: { input: "FulfillmentRevisionRequest", output: "FulfillmentDraft" } },
   "drafts/:id/export": { POST: { input: "FulfillmentExportRequest", output: "FulfillmentExportResult" } },
+  "file-exports": { POST: { input: "FulfillmentFileExportRequest", output: "FulfillmentBatch" } },
   batches: { GET: { output: "FulfillmentBatchList" } },
   "batches/:id": { GET: { output: "FulfillmentBatchDetail" } },
   "batches/:id/file": { GET: { output: "file" } },
@@ -146,6 +147,8 @@ export async function handleFulfillmentRequest(request: Request,
       if (operation.output === "FulfillmentDraft" && (!isFulfillment(result, "FulfillmentDraft") || (id && result.id !== id) || (body?.shopId && result.shopId !== body.shopId))) throw new SessionFailure(503, "upstream_unavailable");
       if (operation.output === "FulfillmentBatchDetail" && (!isFulfillment(result, "FulfillmentBatchDetail") || result.batch.id !== id)) throw new SessionFailure(503, "upstream_unavailable");
       if (operation.output === "FulfillmentExportResult" && (!isFulfillment(result, "FulfillmentExportResult") || (result.state === "exported" && result.batch.draftId !== id))) throw new SessionFailure(503, "upstream_unavailable");
+      if (operation.output === "FulfillmentBatch" && (!isFulfillment(result, "FulfillmentBatch") || !isFulfillment(body, "FulfillmentFileExportRequest")
+        || result.shopId !== body.shopId || result.itemCount !== body.rows.length || result.orderCount !== new Set(body.rows.map(row => row.receiptId)).size)) throw new SessionFailure(503, "upstream_unavailable");
       return Response.json(result, { headers });
     }
     if (isAppError(result, upstream.status)) throw new SessionFailure(upstream.status, result.code, result.requestId, result.retryAfterSeconds);
