@@ -16,6 +16,7 @@ import { selectedReceipt } from '../fulfillment/etsy-source.js';
 import type { SourceItem } from '../fulfillment/etsy-source.js';
 import type { Selection } from '../fulfillment/configuration.js';
 import type { components } from '../generated/api.js';
+import { capturePreviewSource } from '../fulfillment/preview-diagnostics.js';
 
 interface Connection {
   id: string; workspace_id: string; app_ref: string; intended_shop_id: string; etsy_user_id: string | null; shop_id: string | null;
@@ -676,8 +677,8 @@ export class EtsyService {
     try {
       const receiptIds = [...new Set(selection.map(row => row.receiptId))];
       // Four bounded receipt reads, then at most four distinct purchased-image reads.
-      const receipts = await Promise.all(receiptIds.map(async receiptId => [receiptId,
-        selectedReceipt(await this.provider.fulfillmentReceipt(tokens,shopId,receiptId,sourceSignal),receiptId,shopId)] as const));
+      const receipts = await Promise.all(receiptIds.map(receiptId => capturePreviewSource('receipt',async () => [receiptId,
+        selectedReceipt(await this.provider.fulfillmentReceipt(tokens,shopId,receiptId,sourceSignal),receiptId,shopId)] as const)));
       const images = new Map<string, Promise<string>>();
       const items: SourceItem[] = await Promise.all(selection.map(async selected => {
         const receipt = receipts.find(([id]) => id === selected.receiptId)![1];
@@ -688,7 +689,7 @@ export class EtsyService {
           const key = `${item.listing_id}/${item.listing_image_id}`;
           let pending = images.get(key);
           if (!pending) {
-            pending = this.provider.fulfillmentImage(tokens,item.listing_id,item.listing_image_id,sourceSignal);
+            pending = capturePreviewSource('image',() => this.provider.fulfillmentImage(tokens,item.listing_id!,item.listing_image_id!,sourceSignal));
             images.set(key,pending);
           }
           mockup = await pending;

@@ -4,6 +4,7 @@ import { etsyId } from '../etsy/provider.js';
 import { projectOrderItems } from '../etsy/order-items.js';
 import { decodeLabel } from './configuration.js';
 import type { Schema, Selection } from './configuration.js';
+import { ordersDiagnostic } from '../etsy/orders-diagnostics.js';
 
 export interface SourceItem {
   receiptId: string; transactionId: string;
@@ -12,12 +13,18 @@ export interface SourceItem {
   mockup: string;
 }
 export function selectedReceipt(raw: Record<string, unknown>, receiptId: string, shopId: string) {
+  const diagnostic = ordersDiagnostic.getStore();
   try {
-    if (etsyId(raw.receipt_id) !== receiptId || (raw.shop_id !== undefined && etsyId(raw.shop_id) !== shopId)) throw new Error();
+    diagnostic?.enter('receipt_identity','invalid_value','receipt_id');
+    if (etsyId(raw.receipt_id) !== receiptId) throw new Error();
+    diagnostic?.enter('receipt_identity','invalid_value','shop_id');
+    if (raw.shop_id !== undefined && etsyId(raw.shop_id) !== shopId) throw new Error();
   } catch { throw new AppError('upstream_unavailable'); }
+  diagnostic?.enter('receipt_shape','array_required','transactions');
   if (!Array.isArray(raw.transactions)) throw new AppError('upstream_unavailable');
   const items = projectOrderItems({ count: raw.transactions.length,results:raw.transactions },receiptId).results;
   const read = (key: string) => {
+    diagnostic?.enter('receipt_address','invalid_value',key);
     const value = raw[key];
     if (value === undefined || value === null) return '';
     if (typeof value !== 'string' || value.length > 2048 || !value.isWellFormed()) throw new AppError('upstream_unavailable');
