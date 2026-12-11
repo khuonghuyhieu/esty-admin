@@ -759,6 +759,151 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
       await f.admin.query('DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1',[config.clientId]);
     }
   });
+  const fileRow=(index=100,item=0):Schema['FulfillmentFileExportRow']=>{
+    const receipt=bpReceipt(index),transaction=receipt.transactions[item]!;
+    return {receiptId:receipt.receipt_id,transactionId:transaction.transaction_id,values:{
+      A:receipt.receipt_id,C:'1',D:'Synthetic, "Blue" Shirt\nTên riêng',E:'OPERATOR-CONFIRMED-SKU',F:transaction.sku,
+      G:'Synthetic Recipient',H:'123 Fixture Street, Unit 4',J:'Boston',K:'02108',L:'MA',M:'US',
+      O:'https://assets.example.invalid/local-front.png',Q:'https://assets.example.invalid/local-mockup.png',AO:'standard',AS:transaction.transaction_id,
+    }};
+  };
+  const fileRequest=(rows=[fileRow()]):Schema['FulfillmentFileExportRequest']=>({shopId:'8',expectedConfigurationRevision:revision,idempotencyKey:randomUUID(),rows});
+  const storedCounts=async()=> (await f.admin.query(`SELECT
+    (SELECT count(*)::int FROM app_private.bp_drafts) AS drafts,
+    (SELECT count(*)::int FROM app_private.bp_batches) AS batches,
+    (SELECT count(*)::int FROM app_private.bp_export_memberships) AS memberships`)).rows[0] as {drafts:number;batches:number;memberships:number};
+  let localRequest:Schema['FulfillmentFileExportRequest'],localBatch:Schema['FulfillmentBatch'];
+  await t.test('browser-finalized20-row export and History work with Etsy offline and unusable grant, without interim drafts',async()=>{
+    const handler=f.state.handler,beforeCalls=f.calls.length,before=await storedCounts();
+    f.state.handler=(_req,res)=>{res.statusCode=503;res.end('{}');return true;};
+    await f.admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '2 hours',refresh_expires_at=clock_timestamp()-interval '1 hour' WHERE connection_id=$1",[connection]);
+    try {
+      const assignment=await ok('/suppliers/bp/assignment');
+      assert.equal(assignment.revision,revision);
+      assert.equal((await ok('/suppliers/bp/mappings')).revision,revision);
+      assert.equal((await ok('/suppliers/bp/artwork')).revision,revision);
+      assert.deepEqual(await storedCounts(),before);
+      localRequest=fileRequest(Array.from({length:20},(_,i)=>fileRow(100+Math.floor(i/2),i%2)));
+      parseContract(localRequest,'FulfillmentFileExportRequest');
+      localBatch=await ok('/file-exports','POST',localRequest);
+      assert.equal(localBatch.itemCount,20);assert.equal(localBatch.orderCount,10);
+      assert.deepEqual(await storedCounts(),{drafts:before.drafts+1,batches:before.batches+1,memberships:before.memberships+20});
+      const detail=await ok(`/batches/${localBatch.id}`);
+      assert.deepEqual(detail.rows.map(row=>({receiptId:row.receiptId,transactionId:row.transactionId,
+        values:Object.fromEntries(fields.map(field=>[field,row.cells[field].value]))})),localRequest.rows);
+      for(const row of detail.rows){assert.deepEqual(row.issues,[]);assert.equal(row.additionalAddress,'');for(const field of fields)assert.equal(row.cells[field].source,'manual');}
+      assert.equal((await ok('/batches')).items[0]!.id,localBatch.id);
+      const download=await fetch(`${f.origin}/v1/app/fulfillment/batches/${localBatch.id}/file`,{headers:{Authorization:`Bearer ${f.technical}`,'X-App-Access-Token':f.tokens.owner}});
+      assert.equal(download.status,200);assert.equal(download.headers.get('cache-control'),'private, no-store');
+      const bytes=Buffer.from(await download.arrayBuffer()),csv=parseCsv(bytes.toString('utf8'));
+      assert.equal(createHash('sha256').update(bytes).digest('hex'),localBatch.csvSha256);
+      assert.equal(csv.length,21);assert.equal(csv[0]!.length,63);assert.ok(bytes.toString().endsWith('\r\n'));
+      const positions=[0,2,3,4,5,6,7,9,10,11,12,14,16,40,44];
+      for(const [index,row] of csv.slice(1).entries()){
+        assert.equal(row.length,63);assert.deepEqual(row.flatMap((value,i)=>value?[i]:[]),positions);
+        assert.deepEqual(positions.map(i=>row[i]),fields.map(field=>localRequest.rows[index]!.values[field]));
+      }
+      const stored=(await f.admin.query('SELECT actor_id FROM app_private.bp_batches WHERE workspace_id=$1 AND id=$2',[f.workspace,localBatch.id])).rows[0];
+      assert.equal(stored.actor_id,f.owner);
+      const finalDraft=await ok(`/drafts/${localBatch.draftId}`);
+      assert.equal(finalDraft.state,'exported');assert.equal(finalDraft.batchId,localBatch.id);
+      assert.equal((await call(`/drafts/${finalDraft.id}`,'PATCH',{expectedRevision:finalDraft.revision,selection:finalDraft.selection.slice(0,1)})).body.code,'revision_conflict');
+      assert.deepEqual(await ok('/file-exports','POST',localRequest),localBatch);
+      assert.equal(f.calls.length,beforeCalls,'File configuration, final export, replay, History and download must make zero Etsy calls.');
+      t.diagnostic(`Local-file actual HTTP smoke:20 items/10 receipts;63-column CSV hash matches History; Etsy calls delta=${f.calls.length-beforeCalls}; no interim draft.`);
+    } finally {
+      f.state.handler=handler;
+      await f.admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()+interval '1 hour',refresh_expires_at=clock_timestamp()+interval '1 day' WHERE connection_id=$1",[connection]);
+    }
+  });
+  await t.test('file export rejects untrusted shape, identities, invalid CSV and stale or unauthorized scope without persistence',async()=>{
+    const body=fileRequest([fileRow(200)]),row=body.rows[0]!,before=await storedCounts(),beforeCalls=f.calls.length;
+    for(const actor of ['member','foreign'] as const)assert.equal((await call('/file-exports','POST',body,actor)).status,403);
+    for(const value of [
+      {...body,shopId:'9'},{...body,expectedConfigurationRevision:revision-1},
+    ])assert.equal((await call('/file-exports','POST',value)).body.code,value.shopId==='9'?'forbidden':'stale_preview');
+    const malformed:unknown[]=[
+      {...body,actorId:f.owner},{...body,source:'etsy'},{...body,workspaceId:f.workspace},{...body,file:'unselected private rows'},
+      {...body,shopId:8},{...body,rows:[row,row]},{...body,rows:Array.from({length:21},(_,i)=>fileRow(200+i))},
+      {...body,rows:[{...row,receiptId:9007199254740993}]},{...body,rows:[{...row,transactionId:'9223372036854775808'}]},
+      {...body,rows:[{...row,source:'configuration'}]},{...body,rows:[{...row,values:{...row.values,B:'unexpected'}}]},
+      {...body,rows:[{...row,values:{...row.values,H:undefined}}]},
+    ];
+    for(const value of malformed)assert.equal((await call('/file-exports','POST',value)).body.code,'invalid_request');
+    for(const [field,value] of [['A','1'],['AS','2'],['C','0'],['M','us'],['AO','overnight'],['D','=SUM(A1)'],
+      ['H',''],['Q','http://assets.example.invalid/mock.png'],['O','https://127.0.0.1/front.png']] as const)
+      assert.equal((await call('/file-exports','POST',{...body,rows:[{...row,values:{...row.values,[field]:value}}]})).body.code,'invalid_export');
+    assert.equal((await call('/file-exports','POST',{...body,rows:[]})).body.code,'invalid_export');
+    const sibling=fileRow(200,1);sibling.values.H='Different address';
+    assert.equal((await call('/file-exports','POST',{...body,rows:[row,sibling]})).body.code,'invalid_export');
+    await f.admin.query("UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id=$1",[f.sessions.owner]);
+    try{assert.equal((await call('/file-exports','POST',body)).status,401);}
+    finally{await f.admin.query('UPDATE auth.sessions SET not_after=NULL WHERE id=$1',[f.sessions.owner]);}
+    assert.deepEqual(await storedCounts(),before);assert.equal(f.calls.length,beforeCalls);
+  });
+  await t.test('file replay binds exact values and ordering, survives configuration changes, and still checks current assignment',async()=>{
+    const before=await storedCounts(),beforeCalls=f.calls.length;
+    revision=(await ok('/suppliers/bp/artwork','PUT',{expectedRevision:revision,entries:bpArtwork})).revision;
+    const reordered={...localRequest,rows:localRequest.rows.map(row=>({...row,values:Object.fromEntries(Object.entries(row.values).reverse())}))};
+    assert.deepEqual(await ok('/file-exports','POST',reordered),localBatch);
+    for(const value of [
+      {...localRequest,expectedConfigurationRevision:revision},
+      {...localRequest,rows:[...localRequest.rows].reverse()},
+      {...localRequest,rows:localRequest.rows.map((row,i)=>i===0?{...row,values:{...row.values,D:'Changed title'}}:row)},
+    ])assert.equal((await call('/file-exports','POST',value)).body.code,'revision_conflict');
+    assert.equal((await call('/file-exports','POST',{...localRequest,idempotencyKey:randomUUID()})).body.code,'stale_preview');
+    revision=(await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:false,expectedRevision:revision})).revision;
+    assert.equal((await call('/file-exports','POST',localRequest)).body.code,'forbidden');
+    revision=(await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:true,expectedRevision:revision})).revision;
+    assert.deepEqual(await ok('/file-exports','POST',localRequest),localBatch);
+    assert.equal((await call('/file-exports','POST',{...localRequest,idempotencyKey:randomUUID(),expectedConfigurationRevision:revision})).body.code,'already_exported');
+    assert.deepEqual(await storedCounts(),before);assert.equal(f.calls.length,beforeCalls);
+  });
+  await t.test('two independent Nest instances serialize exact file replay and conflicting file exports',async()=>{
+    const body=fileRequest([fileRow(300)]),before=await storedCounts(),beforeCalls=f.calls.length;
+    const identical=await Promise.all([call('/file-exports','POST',body),call('/file-exports','POST',body,'owner',f.secondOrigin)]);
+    assert.deepEqual(identical.map(result=>result.status),[200,200]);assert.deepEqual(identical[0]!.body,identical[1]!.body);
+    const different=fileRequest([fileRow(301)]);
+    const race=await Promise.all([call('/file-exports','POST',different),call('/file-exports','POST',{...different,idempotencyKey:randomUUID()},'owner',f.secondOrigin)]);
+    assert.deepEqual(race.map(result=>result.status).sort(),[200,409]);
+    assert.equal(race.find(result=>result.status===409)!.body.code,'already_exported');
+    assert.deepEqual(await storedCounts(),{drafts:before.drafts+2,batches:before.batches+2,memberships:before.memberships+2});
+    assert.equal(f.calls.length,beforeCalls);
+  });
+  await t.test('file final transaction rolls back its FK draft, immutable CSV and every membership on failure; same-key retry succeeds',async()=>{
+    const body=fileRequest([fileRow(400),fileRow(401)]),before=await storedCounts(),beforeCalls=f.calls.length;
+    await f.admin.query(`CREATE FUNCTION app_private.bp_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic_fault'; END $$;
+      CREATE TRIGGER bp_test_fail BEFORE INSERT ON app_private.bp_export_memberships FOR EACH ROW
+      WHEN (NEW.transaction_id=${body.rows[1]!.transactionId}) EXECUTE FUNCTION app_private.bp_test_fail()`);
+    try{assert.equal((await call('/file-exports','POST',body)).status,503);assert.deepEqual(await storedCounts(),before);}
+    finally{await f.admin.query('DROP TRIGGER bp_test_fail ON app_private.bp_export_memberships; DROP FUNCTION app_private.bp_test_fail()');}
+    const result=await ok('/file-exports','POST',body);
+    assert.deepEqual(await ok('/file-exports','POST',body),result);
+    assert.deepEqual(await storedCounts(),{drafts:before.drafts+1,batches:before.batches+1,memberships:before.memberships+2});
+    assert.equal(f.calls.length,beforeCalls);
+  });
+  await t.test('API and local-file sources share duplicate prevention and idempotency namespace across concurrent exports',async()=>{
+    receipts.push(bpReceipt(10),bpReceipt(11),bpReceipt(12));
+    const draft=await preview(await create([select(10)])),entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+    const before=await storedCounts(),body=fileRequest([fileRow(10)]);
+    receiptOverride=async(id,res)=>{entered.resolve();await release.promise;res.end(JSON.stringify(receipts.find(row=>row.receipt_id===id)));};
+    const pending=call(`/drafts/${draft.id}/export`,'POST',{expectedRevision:draft.revision,idempotencyKey:randomUUID()});
+    try {
+      await entered.promise;
+      const file=await ok('/file-exports','POST',body);
+      release.resolve();
+      const result=await pending;assert.equal(result.status,409);assert.equal(result.body.code,'already_exported');
+      assert.equal((await ok(`/batches/${file.id}`)).rows[0]!.transactionId,select(10).transactionId);
+      assert.deepEqual(await storedCounts(),{drafts:before.drafts+1,batches:before.batches+1,memberships:before.memberships+1});
+    } finally {release.resolve();receiptOverride=undefined;await pending;}
+    const apiDraft=await preview(await create([select(11)])),key=randomUUID();
+    const apiExport=await ok(`/drafts/${apiDraft.id}/export`,'POST',{expectedRevision:apiDraft.revision,idempotencyKey:key});
+    assert.equal(apiExport.state,'exported');
+    assert.equal((await call('/file-exports','POST',fileRequest([fileRow(11)]))).body.code,'already_exported');
+    assert.equal((await call('/file-exports','POST',{...fileRequest([fileRow(500)]),idempotencyKey:key})).body.code,'revision_conflict');
+    const collision=await preview(await create([select(12)]));
+    assert.equal((await call(`/drafts/${collision.id}/export`,'POST',{expectedRevision:collision.revision,idempotencyKey:body.idempotencyKey})).body.code,'revision_conflict');
+  });
   await t.test('source rate limits and authority revoked during read prevent PII response and mutations',async()=>{
     const draft=await create([select(9)]);rateLimit=true;
     const limited=await call(`/drafts/${draft.id}/preview`,'POST',{expectedRevision:draft.revision});assert.equal(limited.status,429);rateLimit=false;

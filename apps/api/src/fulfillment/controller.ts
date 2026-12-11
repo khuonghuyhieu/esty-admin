@@ -4,6 +4,7 @@ import { AppAuthGuard, requestContext, type AppRequest } from '../app-foundation
 import { FulfillmentService } from './service.js';
 import { exportDraft } from './export.js';
 import { diagnosePreview } from './preview-diagnostics.js';
+import { exportFile } from './file-export.js';
 
 @Controller('v1/app/fulfillment')
 @UseGuards(AppAuthGuard)
@@ -44,6 +45,8 @@ export class FulfillmentController {
   }
   @Post('drafts/:id/export') @HttpCode(200)
   export(@Req() req: AppRequest,@Param('id') id: string,@Body() body: unknown) { const {identity,signal} = requestContext(req); return exportDraft(this.service.drafts,identity,id,body,signal); }
+  @Post('file-exports') @HttpCode(200)
+  exportFile(@Req() req: AppRequest,@Body() body: unknown) { const {identity,signal} = requestContext(req); return exportFile(this.service.repo,identity,body,signal); }
   @Get('batches')
   batches(@Req() req: AppRequest,@Query() query: unknown) { const {identity,signal} = requestContext(req); return this.service.history.list(identity,query,signal); }
   @Get('batches/:id')

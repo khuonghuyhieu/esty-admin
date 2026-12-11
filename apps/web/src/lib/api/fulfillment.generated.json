@@ -802,6 +802,154 @@
       }
     }
   },
+  "FulfillmentFileExportValues": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "A",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G",
+      "H",
+      "J",
+      "K",
+      "L",
+      "M",
+      "O",
+      "Q",
+      "AO",
+      "AS"
+    ],
+    "properties": {
+      "A": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "C": {
+        "type": "string",
+        "pattern": "^[1-9]\\d{0,8}$"
+      },
+      "D": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "E": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "F": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "G": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "H": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "J": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "K": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "L": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "M": {
+        "type": "string",
+        "pattern": "^[A-Z]{2}$"
+      },
+      "O": {
+        "type": "string",
+        "format": "uri",
+        "pattern": "^https://",
+        "maxLength": 2048
+      },
+      "Q": {
+        "type": "string",
+        "format": "uri",
+        "pattern": "^https://",
+        "maxLength": 2048
+      },
+      "AO": {
+        "type": "string",
+        "enum": [
+          "standard",
+          "express"
+        ]
+      },
+      "AS": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      }
+    }
+  },
+  "FulfillmentFileExportRow": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "receiptId",
+      "transactionId",
+      "values"
+    ],
+    "properties": {
+      "receiptId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "transactionId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "values": {
+        "$ref": "#/components/schemas/FulfillmentFileExportValues"
+      }
+    }
+  },
+  "FulfillmentFileExportRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "shopId",
+      "expectedConfigurationRevision",
+      "idempotencyKey",
+      "rows"
+    ],
+    "properties": {
+      "shopId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "expectedConfigurationRevision": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483646
+      },
+      "idempotencyKey": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "rows": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentFileExportRow"
+        }
+      }
+    }
+  },
   "FulfillmentExportRequest": {
     "type": "object",
     "additionalProperties": false,
