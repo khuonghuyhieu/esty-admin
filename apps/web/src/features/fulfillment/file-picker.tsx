@@ -57,7 +57,6 @@ export function FilePicker({ data, selected, disabled, uploadLocked, onLoaded, o
       <div className={styles.items}>{filtered.slice(0, limit).map(item => <label key={item.transactionId} className={styles.item}>
         <input type="checkbox" aria-label={`Select ${item.title} (${item.transactionId})`} checked={!!selected[item.transactionId]}
           disabled={disabled || item.blocked || (!selected[item.transactionId] && Object.keys(selected).length >= fileLimits.selected)} onChange={event => onToggle(item, event.target.checked)} />
-        <span className={styles.thumbnail}><span>Image unavailable</span></span>
         <span className={styles.itemContent}><strong>{item.title}</strong>
           <span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span>
           <span className={styles.itemMeta}>SKU {item.sku || "missing"} · Sale date {item.saleDate || "unavailable"}</span>

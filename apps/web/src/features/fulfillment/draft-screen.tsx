@@ -13,11 +13,10 @@ import styles from "./fulfillment.module.css";
 
 function PickerThumbnail({ thumbnail, title }: { thumbnail: { url: string } | null; title: string }) {
   const [failed, setFailed] = useState(false);
+  if (!thumbnail || failed) return null;
   return <span className={styles.thumbnail}>
-    {thumbnail && !failed
-      ? <Image src={thumbnail.url} alt={`Purchased item: ${title}`} width={80} height={80}
-        unoptimized loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-      : <span>Image unavailable</span>}
+    <Image src={thumbnail.url} alt={`Purchased item: ${title}`} width={80} height={80}
+      unoptimized loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
   </span>;
 }
 

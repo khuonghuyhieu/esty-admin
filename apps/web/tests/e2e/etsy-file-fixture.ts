@@ -9,9 +9,10 @@ export function syntheticCsv(rows = syntheticFileRows): string {
   return [etsyHeaders, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n");
 }
 function xml(value: string): string { return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"); }
-export function syntheticWorkbook(rows = syntheticFileRows): Uint8Array {
+export function syntheticWorkbook(rows: (string | number | { numeric: string })[][] = syntheticFileRows): Uint8Array {
   const sheet = [etsyHeaders, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((value, column) => {
     const r = `${String.fromCharCode(65 + column)}${index + 1}`;
+    if (typeof value === "object") return `<c r="${r}"><v>${xml(value.numeric)}</v></c>`;
     return typeof value === "number" ? `<c r="${r}"><v>${value}</v></c>` : `<c r="${r}" t="inlineStr"><is><t>${xml(value)}</t></is></c>`;
   }).join("")}</row>`).join("");
   return zipSync({

@@ -129,7 +129,8 @@ export function normalizeEtsyRows(rows: FileCell[][]): EtsyFile {
     if (parsed.ambiguous) warnings.push("Variation text is ambiguous. Original text retained; Etsy variants will be checked in Review.");
     if (!date) warnings.push("Sale date unavailable; this item is excluded when date filters are active.");
     if (shipping.secondLine) warnings.push("Additional delivery line: verify the combined Shipping Address1 in Review.");
-    const quantityText = text(get("quantity")), quantity = /^\d+$/.test(quantityText) && Number.isSafeInteger(Number(quantityText)) ? Number(quantityText) : 0;
+    const quantityText = text(get("quantity")), parsedQuantity = Number(quantityText);
+    const quantity = /^\d+(?:\.0+)?$/.test(quantityText) && Number.isSafeInteger(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 0;
     if (!quantity) warnings.push("Quantity unavailable; verify in Review.");
     const fact: ImportedFact = { receiptId, transactionId, shipping, ...(parsed.variants.length ? { variants: parsed.variants.map(pair => ({ name: pair.option, value: pair.value })) } : {}) };
     const item: FileItem = { receiptId, transactionId, title: text(get("item name")) || "Untitled Etsy item", sku: text(get("sku")), quantity, variants: parsed.variants, variantsUnavailable: parsed.ambiguous,

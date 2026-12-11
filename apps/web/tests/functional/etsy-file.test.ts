@@ -77,6 +77,23 @@ test("CSV header, quoting, row, cell and selection limits reject before review",
   assert.throws(() => selectedFileFacts(Array(21).fill(normalizeEtsyRows([etsyHeaders, syntheticFileRows[0]]).items[0])));
 });
 
+test("CSV and raw XLSX quantities accept exact positive integers without rounding fractional tails", async () => {
+  const cases: [string, number][] = [
+    ["1", 1], ["1.0", 1], ["2.00", 2], ["0003.000", 3], ["9007199254740991.00", Number.MAX_SAFE_INTEGER],
+    ["", 0], ["0", 0], ["0.00", 0], ["-1", 0], ["1.5", 0], ["1.0000000000000001", 0],
+    ["9007199254740991.1", 0], ["9007199254740992.00", 0], ["1e0", 0], ["1.", 0], ["1.0.0", 0], ["NaN", 0],
+  ];
+  const rows = cases.map(([quantity], index) => {
+    const row = [...syntheticFileRows[0]]; row[2] = quantity; row[4] = String(9100000001 + index); return row;
+  });
+  const csv = normalizeEtsyRows(parseEtsyCsv(syntheticCsv(rows)));
+  const workbook = syntheticWorkbook(rows.map(row => row.map((value, index) =>
+    index === 2 && /^-?\d+(?:\.\d+)?(?:e\d+)?$/.test(String(value)) ? { numeric: String(value) } : value)));
+  const xlsx = await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer);
+  assert.deepEqual(csv.items.map(item => item.quantity), cases.map(([, quantity]) => quantity));
+  assert.deepEqual(xlsx.items.map(item => item.quantity), cases.map(([, quantity]) => quantity));
+});
+
 test("real XLSX reader preserves numeric cell identity and postal types through archive bounds", async () => {
   const rows = structuredClone(syntheticFileRows); rows[0][4] = 9100000001; rows[0][5] = 8100000001;
   const workbook = syntheticWorkbook(rows);

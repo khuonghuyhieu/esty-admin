@@ -105,7 +105,7 @@ export function fulfillmentLiveTests() {
       test.setTimeout(45000);
       await control("reset", { configured: true }); await control("file-photo");
       const rows: (string | number)[][] = [
-        ["08/01/26", 'Synthetic, "Blue" Shirt', 1, "Shirt-Collection_01-BP", item(0), receipt(0), "Color:Blue,Size:M", "Synthetic Recipient", "123 Fixture Street", "Unit 02", "File City", "MA", extension === "xlsx" ? 1234 : "01234", "United States"],
+        ["08/01/26", 'Synthetic, "Blue" Shirt', "1.0", "Shirt-Collection_01-BP", item(0), receipt(0), "Color:Blue,Size:M", "Synthetic Recipient", "123 Fixture Street", "Unit 02", "File City", "MA", extension === "xlsx" ? 1234 : "01234", "United States"],
         ["2026-08-01", "Synthetic sibling", 1, "Shirt-Collection_01-BP", item(0, 1), receipt(0), "Color:Blue,Size:M", "Synthetic Recipient", "123 Fixture Street", "Unit 02", "File City", "MA", extension === "xlsx" ? 1234 : "01234", "United States"],
         ["2026-08-02", "Unselected synthetic item", 1, "Unselected-SKU", item(1), receipt(1), "Personalization:Keep, punctuation: intact", "Unselected synthetic recipient", "999 Unselected Road", "", "Other City", "", "SW1A 1AA", "United Kingdom"],
       ];
@@ -119,9 +119,12 @@ export function fulfillmentLiveTests() {
       await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: "invalid.csv", mimeType: "text/csv", buffer: Buffer.from("Order ID,Order ID\n1,1") });
       await expect(page.getByRole("alert")).toBeVisible();
       await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: `synthetic-orders.${extension}`, mimeType: extension === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv",
-        buffer: extension === "xlsx" ? Buffer.from(syntheticWorkbook(rows)) : Buffer.from(syntheticCsv(rows)) });
+        buffer: extension === "xlsx" ? Buffer.from(syntheticWorkbook(rows.map(row => row.map((value, index) => index === 2 ? { numeric: String(value) } : value)))) : Buffer.from(syntheticCsv(rows)) });
       await expect(page.getByRole("status").filter({ hasText: "3 items / 2 orders loaded" })).toBeVisible();
       await expect(page.getByRole("img", { name: /Purchased item/ })).toHaveCount(0);
+      await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true }).locator("..")).toContainText("Qty 1");
+      await expect(page.getByText("Quantity unavailable; verify in Review.", { exact: true })).toHaveCount(0);
       await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true }).check();
       await page.getByLabel("Find order, SKU or title").fill("Unselected-SKU");
       await expect(page.getByRole("checkbox")).toHaveCount(1);
@@ -281,15 +284,17 @@ export function fulfillmentLiveTests() {
       await page.goto("/fulfillment/new"); await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       const first = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true });
       const second = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true });
-      await expect(first.locator("..").getByText("Image unavailable", { exact: true })).toBeVisible();
-      await expect(second.locator("..").getByText("Image unavailable", { exact: true })).toBeVisible();
+      await expect(first.locator("..").getByRole("img")).toHaveCount(0);
+      await expect(second.locator("..").getByRole("img")).toHaveCount(0);
+      await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
       await first.check(); await second.check();
       await control("picker-images", { mode: "failed" });
       const loaded = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       expect((await loaded).status()).toBe(200);
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
-      await expect(page.getByRole("region", { name: "Connected shop", exact: true }).getByText("Image unavailable", { exact: true })).toHaveCount(10);
+      await expect(page.getByRole("region", { name: "Connected shop", exact: true }).getByRole("img")).toHaveCount(0);
+      await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
       await expect(first).toBeChecked(); await expect(second).toBeChecked();
       await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
       expect(await control("counts")).toMatchObject({ receiptPages: 2, imageBatches: 2, receiptDetails: 0, batches: 0, memberships: 0 });
