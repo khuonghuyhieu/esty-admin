@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parseEtsyConfig } from '../src/config/config.js';
 import { EtsyCredentials } from '../src/etsy/credentials.js';
+import { EtsyProvider, ETSY_READ_SCOPE, type EtsyTokens } from '../src/etsy/provider.js';
 import { etsyFixture } from './etsy-fixture.js';
 import { bpReceipt, bpRules, bpArtwork, bpVariants } from './fulfillment-fixture.js';
 import { rulesInput, artworkInput, resolveMapping, fields, receiptFields, type Schema } from '../src/fulfillment/configuration.js';
@@ -126,6 +129,34 @@ test('unrelated imported facts retain Etsy address2 until a missing first line i
   }
 });
 
+test('optional purchased image transport failure remains editable without swallowing abort, auth, cooldown or identity errors',async()=>{
+  const tokens:EtsyTokens={accessToken:'7.synthetic',refreshToken:'synthetic',tokenType:'Bearer',scope:ETSY_READ_SCOPE,expiresAt:Date.now()+60000};
+  for(const status of [404,500,502,503]) {
+    const provider=new EtsyProvider(config,async()=>new Response('{}',{status}));
+    assert.equal(await provider.fulfillmentImage(tokens,'123','456',new AbortController().signal),'');
+  }
+  for(const status of [401,403,429]) {
+    const provider=new EtsyProvider(config,async()=>new Response('{}',{status,headers:{'Retry-After':'17'}}));
+    await assert.rejects(provider.fulfillmentImage(tokens,'123','456',new AbortController().signal),
+      status===429?{code:'upstream_rate_limited',retryAfterSeconds:17}:{code:'reconnect_required'});
+  }
+  let cancelled=false;
+  const delayed=new EtsyProvider(config,async(_url,init)=>{
+    try {await delay(3000,undefined,{signal:init.signal!});return new Response('{}');}
+    finally {cancelled=init.signal!.aborted;}
+  });
+  assert.equal(await delayed.fulfillmentImage(tokens,'123','456',new AbortController().signal),'');assert.equal(cancelled,true);
+  const controller=new AbortController();
+  const aborted=new EtsyProvider(config,async()=>{controller.abort();return new Response('{}',{status:503});});
+  await assert.rejects(aborted.fulfillmentImage(tokens,'123','456',controller.signal),{code:'upstream_unavailable'});
+  for(const image of [{listing_id:'999',listing_image_id:'456'},{listing_id:'123',listing_image_id:'999'}]) {
+    const provider=new EtsyProvider(config,async()=>new Response(JSON.stringify({...image,url_fullxfull:'https://assets.example.invalid/wrong.png'})));
+    await assert.rejects(provider.fulfillmentImage(tokens,'123','456',new AbortController().signal),{code:'upstream_unavailable'});
+  }
+  const receiptFailure=new EtsyProvider(config,async()=>new Response('{}',{status:503}));
+  await assert.rejects(receiptFailure.fulfillmentReceipt(tokens,'8','123',new AbortController().signal),{code:'upstream_unavailable'});
+});
+
 function parseCsv(text: string): string[][] {
   const rows:string[][]=[], row:string[]=[], chars:string[]=[]; let quoted=false;
   for (let i=0;i<text.length;i++) {
@@ -151,6 +182,8 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
   const receipts = Array.from({length:10},(_,index) => bpReceipt(index));
   let providerReads=0, changedTitle=false, wrongImage=false, missingImage=false, revoke=false, rateLimit=false;
   let pickerPage: unknown, batchStatus = 200, batchReads = 0, duringImages: (() => Promise<void>) | undefined;
+  let selectedImageStatus=200, selectedImageTimeout=false, selectedImageReads=0;
+  let duringSelectedImage: (() => Promise<void>) | undefined;
   const receiptQueries: URLSearchParams[] = [];
   let batchImages: unknown = { results: [{ listing_id: '9007199254742001', images: [
     { listing_image_id: '1', url_170x135: 'https://assets.example.invalid/primary.png' },
@@ -188,6 +221,10 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
       res.end(JSON.stringify(value));return true;
     }
     if (url.pathname === '/v3/application/listings/9007199254742001/images/9007199254742002') {
+      selectedImageReads++;
+      if(duringSelectedImage)await duringSelectedImage();
+      if(selectedImageTimeout){await once(res,'close');return true;}
+      if(selectedImageStatus!==200){res.statusCode=selectedImageStatus;if(selectedImageStatus===429)res.setHeader('Retry-After','60');res.end('{}');return true;}
       if(missingImage){res.statusCode=404;res.end('{}');return true;}
       providerReads++;res.end(JSON.stringify({listing_id:'9007199254742001',listing_image_id:wrongImage ? '12' : '9007199254742002',url_fullxfull:'https://assets.example.invalid/purchased.png'}));return true;
     }
@@ -555,6 +592,62 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     assert.deepEqual(Buffer.from(await (await fetch(url,{headers})).arrayBuffer()),bytes);
     const duplicate=await preview(await create([select(9)]));
     assert.equal((await call(`/drafts/${duplicate.id}/export`,'POST',{expectedRevision:duplicate.revision,idempotencyKey:randomUUID()})).body.code,'already_exported');
+  });
+  await t.test('optional image outage reaches Review, requires manual Q, and cannot bypass grant, auth, cooldown or immutable export',async()=>{
+    let draft=await create([select(5,1)]);
+    try {
+      for(const mode of ['503','timeout'] as const) {
+        selectedImageStatus=mode==='503'?503:200;selectedImageTimeout=mode==='timeout';
+        const before=selectedImageReads;
+        draft=await preview(draft);
+        assert.equal(selectedImageReads,before+1);
+        assert.equal(draft.state,'reviewed');assert.equal(draft.rows[0]!.cells.Q.value,'');
+        assert.ok(draft.rows[0]!.issues.some(issue=>issue.field==='Q'&&issue.code==='unavailable_mockup'));
+        assert.equal((await call(`/drafts/${draft.id}/export`,'POST',{expectedRevision:draft.revision,idempotencyKey:randomUUID()})).body.code,'invalid_export');
+      }
+      selectedImageTimeout=false;
+      for(const status of [401,403,429]) {
+        selectedImageStatus=status;
+        const denied=await call(`/drafts/${draft.id}/preview`,'POST',{expectedRevision:draft.revision});
+        assert.equal(denied.body.code,status===429?'upstream_rate_limited':'reconnect_required');
+        assert.equal((await ok(`/drafts/${draft.id}`)).revision,draft.revision);
+        if(status===429) {
+          const reads=providerReads;
+          assert.equal((await call(`/drafts/${draft.id}/preview`,'POST',{expectedRevision:draft.revision})).body.code,'upstream_rate_limited');
+          assert.equal(providerReads,reads);
+          await f.admin.query('DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1',[config.clientId]);
+        }
+      }
+      selectedImageStatus=503;
+      // Preserve the database's last-active-Owner invariant while revoking this caller.
+      await f.admin.query("UPDATE app_private.memberships SET role_code='owner' WHERE workspace_id=$1 AND user_id=$2",[f.workspace,f.member]);
+      duringSelectedImage=async()=>{await f.admin.query("UPDATE app_private.memberships SET role_code='member' WHERE workspace_id=$1 AND user_id=$2",[f.workspace,f.owner]);};
+      const forbidden=await call(`/drafts/${draft.id}/preview`,'POST',{expectedRevision:draft.revision});
+      assert.equal(forbidden.status,403);assert.equal(Object.hasOwn(forbidden.body,'rows'),false);
+      await f.admin.query("UPDATE app_private.memberships SET role_code='owner' WHERE workspace_id=$1 AND user_id=$2",[f.workspace,f.owner]);
+      await f.admin.query("UPDATE app_private.memberships SET role_code='member' WHERE workspace_id=$1 AND user_id=$2",[f.workspace,f.member]);
+      duringSelectedImage=async()=>{await f.admin.query('UPDATE app_private.etsy_connections SET revision=revision+1 WHERE workspace_id=$1',[f.workspace]);};
+      assert.equal((await call(`/drafts/${draft.id}/preview`,'POST',{expectedRevision:draft.revision})).body.code,'connection_changed');
+      await f.admin.query('UPDATE app_private.etsy_connections SET revision=1 WHERE workspace_id=$1',[f.workspace]);
+      duringSelectedImage=undefined;
+      assert.equal((await ok(`/drafts/${draft.id}`)).revision,draft.revision);
+      draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,edits:[{...select(5,1),field:'Q',value:'https://assets.example.invalid/manual-outage.png'}]});
+      draft=await preview(draft);assert.equal(draft.state,'ready');assert.equal(draft.rows[0]!.cells.Q.source,'manual');
+      const body={expectedRevision:draft.revision,idempotencyKey:randomUUID()},before=selectedImageReads;
+      const exported=await ok(`/drafts/${draft.id}/export`,'POST',body);assert.ok(exported.state==='exported');
+      assert.equal(selectedImageReads,before+1);
+      assert.deepEqual(await ok(`/drafts/${draft.id}/export`,'POST',body),exported);
+      const detail=await ok(`/batches/${exported.batch.id}`);
+      assert.equal(detail.rows[0]!.cells.Q.value,'https://assets.example.invalid/manual-outage.png');
+      selectedImageStatus=200;
+      assert.deepEqual(await ok(`/batches/${exported.batch.id}`),detail);
+    } finally {
+      selectedImageStatus=200;selectedImageTimeout=false;duringSelectedImage=undefined;
+      await f.admin.query("UPDATE app_private.memberships SET role_code='owner' WHERE workspace_id=$1 AND user_id=$2",[f.workspace,f.owner]);
+      await f.admin.query("UPDATE app_private.memberships SET role_code='member' WHERE workspace_id=$1 AND user_id=$2",[f.workspace,f.member]);
+      await f.admin.query('UPDATE app_private.etsy_connections SET revision=1 WHERE workspace_id=$1',[f.workspace]);
+      await f.admin.query('DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1',[config.clientId]);
+    }
   });
   await t.test('source rate limits and authority revoked during read prevent PII response and mutations',async()=>{
     const draft=await create([select(9)]);rateLimit=true;
