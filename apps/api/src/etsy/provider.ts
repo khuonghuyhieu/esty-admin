@@ -328,12 +328,13 @@ export class EtsyProvider {
 
   async fulfillmentImage(tokens: EtsyTokens, listingId: string, imageId: string, signal: AbortSignal): Promise<string> {
     if (tokens.scope !== ETSY_READ_SCOPE) throw new EtsyFailure('reconnect_required');
-    let status: number | undefined, result: Record<string,unknown>;
+    let result: Record<string,unknown>;
     try {
       result = await this.request(`/v3/application/listings/${etsyId(listingId)}/images/${etsyId(imageId)}`,
-        { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal,false,value => { status=value; });
+        { method:'GET', headers:{ Authorization:`Bearer ${tokens.accessToken}` } },1500,signal);
     } catch (error) {
-      if (status === 404) return '';
+      // Optional transport failure leaves Q for review; identity validation below stays mandatory.
+      if (!signal.aborted && error instanceof EtsyFailure && error.code === 'upstream_unavailable') return '';
       throw error;
     }
     try {
