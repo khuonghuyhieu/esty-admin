@@ -14,6 +14,7 @@ export interface StoredDraft {
   facts: Record<string, string>;
   validation: { key: string; revision: number; startedAt: number; checked: string[] } | null;
   importedFacts?: ImportedFact[];
+  fileExportRequestSha256?: string;
 }
 export class FulfillmentRepository {
   constructor(readonly workspaceId: string, readonly database: AppDatabase) {}

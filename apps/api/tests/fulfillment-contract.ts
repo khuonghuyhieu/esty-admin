@@ -34,6 +34,7 @@ export type RouteSchema<P extends string> = P extends '/suppliers/bp/assignment'
   : P extends '/suppliers/bp/catalog-imports' ? 'FulfillmentCatalogImport'
   : P extends `/suppliers/bp/catalog${string}` ? 'FulfillmentCatalog'
   : P extends `/etsy/orders${string}` ? 'FulfillmentOrders' : P extends `/drafts/${string}/export` ? 'FulfillmentExportResult'
+  : P extends '/file-exports' ? 'FulfillmentBatch'
   : P extends `/drafts${string}` ? 'FulfillmentDraft' : P extends '/batches' ? 'FulfillmentBatchList' : 'FulfillmentBatchDetail';
 export function responseSchema<P extends string>(path:P):RouteSchema<P> {
   const name = path==='/suppliers/bp/assignment' ? 'FulfillmentAssignment'
@@ -41,6 +42,7 @@ export function responseSchema<P extends string>(path:P):RouteSchema<P> {
     : path==='/suppliers/bp/mappings' ? 'FulfillmentMappings' : path==='/suppliers/bp/artwork' ? 'FulfillmentArtwork'
     : path==='/suppliers/bp/catalog-imports' ? 'FulfillmentCatalogImport' : path.startsWith('/suppliers/bp/catalog') ? 'FulfillmentCatalog'
     : path.startsWith('/etsy/orders') ? 'FulfillmentOrders' : path.startsWith('/drafts/') && path.endsWith('/export') ? 'FulfillmentExportResult'
+    : path==='/file-exports' ? 'FulfillmentBatch'
     : path.startsWith('/drafts') ? 'FulfillmentDraft' : path==='/batches' ? 'FulfillmentBatchList' : 'FulfillmentBatchDetail';
   // Mirrors the conditional path mapping; the returned schema validates the HTTP body.
   return name as RouteSchema<P>;
