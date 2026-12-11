@@ -208,6 +208,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/fulfillment/file-exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only finalized browser-file export; no Etsy or supplier requests, no file upload or interim draft. Requires current session, workspace, enabled assigned shop and locally active configured connection, without token or provider validation. Accepts1–20 finalized rows; all15 values are required strings, A must equal receiptId and AS must equal transactionId. Applies existing CSV field/formula/asset and receipt-consistency validation. One workspace-locked transaction creates the final FK draft, immutable batch/CSV and unique item memberships shared with API exports. expectedConfigurationRevision must match for new exports; stale_preview409 otherwise. Exact payload-bound idempotent replay returns the original batch even after unrelated configuration revision changes if current shop authorization remains valid. Reusing a key with different payload or an API export returns revision_conflict409; prior item membership returns already_exported409. Request property order is immaterial; row order and exact string values are bound. Server sets actor and manual provenance for operator-confirmed values. History, draft API and importedFacts contracts are unchanged. */
+        post: operations["exportFulfillmentFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/fulfillment/batches": {
         parameters: {
             query?: never;
@@ -851,6 +868,38 @@ export interface components {
             edits?: components["schemas"]["FulfillmentEdit"][];
             /** @description When present, replaces all stored imported facts; [] clears them. Omission retains facts for the remaining selection. Changes invalidate preview and export preflight. Duplicate/unselected items or inconsistent nonempty sibling shipping facts reject atomically. */
             importedFacts?: components["schemas"]["FulfillmentImportedFact"][];
+        };
+        FulfillmentFileExportValues: {
+            A: components["schemas"]["EtsyPositiveInt64"];
+            C: string;
+            D: string;
+            E: string;
+            F: string;
+            G: string;
+            H: string;
+            J: string;
+            K: string;
+            L: string;
+            M: string;
+            /** Format: uri */
+            O: string;
+            /** Format: uri */
+            Q: string;
+            /** @enum {string} */
+            AO: "standard" | "express";
+            AS: components["schemas"]["EtsyPositiveInt64"];
+        };
+        FulfillmentFileExportRow: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            values: components["schemas"]["FulfillmentFileExportValues"];
+        };
+        FulfillmentFileExportRequest: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            expectedConfigurationRevision: number;
+            /** Format: uuid */
+            idempotencyKey: string;
+            rows: components["schemas"]["FulfillmentFileExportRow"][];
         };
         FulfillmentExportRequest: {
             expectedRevision: number;
@@ -1970,6 +2019,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FulfillmentExportResult"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    exportFulfillmentFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentFileExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Original or newly created immutable batch */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentBatch"];
                 };
             };
             default: components["responses"]["AppBadRequest"];

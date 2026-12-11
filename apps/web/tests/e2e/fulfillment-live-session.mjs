@@ -80,10 +80,10 @@ try {
   const initialReceipts = () => Array.from({ length: 10 }, (_, i) => ({ ...bpReceipt(i), create_timestamp: 1700000100 - i }));
   let receipts = initialReceipts();
   let mode = "normal", reads = 0, receiptPages = 0, receiptDetails = 0, imageBatches = 0, imageMode = "normal";
-  let filePhoto = false;
   let batchListingIds = [], receiptQueries = [];
   f.state.handler = async (request, response) => {
     const url = new URL(request.url, "https://api.etsy.com");
+    if (mode === "offline") { reads++; response.statusCode = 503; response.end("{}"); return true; }
     if (url.pathname === "/v3/application/shops/8/receipts") {
       reads++; receiptPages++; receiptQueries.push(Object.fromEntries(url.searchParams));
       const offset = Number(url.searchParams.get("offset")), limit = Number(url.searchParams.get("limit"));
@@ -116,7 +116,7 @@ try {
       response.end(JSON.stringify(value)); return true;
     }
     if (url.pathname === "/v3/application/listings/9007199254742001/images/9007199254742002") {
-      reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742002", url_fullxfull: filePhoto ? "https://i.etsystatic.com/fixture-picker/purchased-a.png" : "https://assets.example.invalid/purchased.png" })); return true;
+      reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742002", url_fullxfull: "https://assets.example.invalid/purchased.png" })); return true;
     }
     if (url.pathname === "/v3/application/listings/9007199254742001/images/9007199254742003") {
       reads++; response.end(JSON.stringify({ listing_id: "9007199254742001", listing_image_id: "9007199254742003", url_fullxfull: "https://assets.example.invalid/purchased-b.png" })); return true;
@@ -141,15 +141,16 @@ try {
         await f.admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [f.workspace, f.owner]);
         await f.admin.query("DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1", [config.clientId]);
         receipts = initialReceipts(); mode = "normal"; reads = 0;
-        receiptPages = 0; receiptDetails = 0; imageBatches = 0; imageMode = "normal"; batchListingIds = []; receiptQueries = []; filePhoto = false;
+        receiptPages = 0; receiptDetails = 0; imageBatches = 0; imageMode = "normal"; batchListingIds = []; receiptQueries = [];
         if (input.configured === true) {
           let revision = (await api("suppliers/bp/assignment", "PUT", { shopId: "8", enabled: true, expectedRevision: 0 })).revision;
           revision = (await api("suppliers/bp/mappings", "PUT", { expectedRevision: revision, rules: bpRules })).revision;
           await api("suppliers/bp/artwork", "PUT", { expectedRevision: revision, entries: bpArtwork });
         }
         result = { reset: true };
-      } else if (input.operation === "file-photo") {
-        filePhoto = true; result = { changed: true };
+      } else if (input.operation === "configuration-change") {
+        const assignment = await api("suppliers/bp/assignment", "GET");
+        result = await api("suppliers/bp/artwork", "PUT", { expectedRevision: assignment.revision, entries: bpArtwork.map(entry => ({ ...entry, url: "https://assets.example.invalid/updated-front.png" })) });
       } else if (input.operation === "newest-receipts") {
         receipts[8].create_timestamp = receipts[9].create_timestamp = Math.floor(Date.now() / 1000) - 1;
         result = { todayCreatedAt: String(receipts[8].create_timestamp) };
@@ -182,7 +183,7 @@ try {
         await f.admin.query("UPDATE app_private.etsy_credentials SET expires_at=clock_timestamp()-interval '1 second' WHERE workspace_id=$1 AND state='active'", [f.workspace]);
         result = { expired: true };
       } else if (input.operation === "source") {
-        assert.ok(["normal", "changed", "unavailable"].includes(input.mode)); mode = input.mode; result = { mode };
+        assert.ok(["normal", "changed", "unavailable", "offline"].includes(input.mode)); mode = input.mode; result = { mode };
       } else if (input.operation === "authority") {
         assert.equal(typeof input.owner, "boolean");
         await f.admin.query("UPDATE app_private.memberships SET role_code=$3,revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [f.workspace, f.owner, input.owner ? "owner" : "member"]);
@@ -191,7 +192,8 @@ try {
         const batches = await f.admin.query("SELECT count(*) AS count FROM app_private.bp_batches WHERE workspace_id=$1", [f.workspace]);
         const memberships = await f.admin.query("SELECT count(*) AS count FROM app_private.bp_export_memberships WHERE workspace_id=$1", [f.workspace]);
         const current = await f.admin.query("SELECT revision FROM app_private.etsy_connections WHERE workspace_id=$1", [f.workspace]);
-        result = { batches: Number(batches.rows[0].count), memberships: Number(memberships.rows[0].count), providerReads: reads,
+        const drafts = await f.admin.query("SELECT count(*) AS total,count(*) FILTER (WHERE b.id IS NULL) AS interim FROM app_private.bp_drafts d LEFT JOIN app_private.bp_batches b ON b.workspace_id=d.workspace_id AND b.draft_id=d.id WHERE d.workspace_id=$1", [f.workspace]);
+        result = { batches: Number(batches.rows[0].count), memberships: Number(memberships.rows[0].count), drafts: Number(drafts.rows[0].total), interimDrafts: Number(drafts.rows[0].interim), providerReads: reads,
           receiptPages, receiptDetails, imageBatches, batchListingIds, receiptQueries,
           originalZip: receipts[0].zip, connectionRevision: current.rows[0].revision, refreshCalls: f.state.refreshCalls };
       } else throw new Error("Unknown fixture operation");
