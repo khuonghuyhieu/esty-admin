@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { fileLimits, type EtsyFile, type FileItem } from "./etsy-file";
 import styles from "./fulfillment.module.css";
 
-type Props = { data: EtsyFile | null; selected: Record<string, FileItem>; disabled: boolean; uploadLocked: boolean;
+type Props = { data: EtsyFile | null; selected: Record<string, FileItem>; disabled: boolean;
   onLoaded: (data: EtsyFile | null) => void; onToggle: (item: FileItem, checked: boolean) => void; onParsing: (value: boolean) => void };
-export function FilePicker({ data, selected, disabled, uploadLocked, onLoaded, onToggle, onParsing }: Props) {
+export function FilePicker({ data, selected, disabled, onLoaded, onToggle, onParsing }: Props) {
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -40,8 +40,8 @@ export function FilePicker({ data, selected, disabled, uploadLocked, onLoaded, o
     && (!from || (!!item.saleDate && item.saleDate >= from)) && (!to || (!!item.saleDate && item.saleDate <= to)));
   return <section aria-labelledby="file-heading">
     <h3 id="file-heading">Import Etsy file</h3>
-    <p>The file stays in this tab. Only selected item identities, shipping fields and parsed variations are sent when you review. The file does not choose your shop.</p>
-    <label className={styles.field}>Etsy monthly CSV or XLSX<input type="file" accept=".csv,.xlsx" disabled={disabled || uploadLocked} onChange={event => { load(event.target.files?.[0]); event.target.value = ""; }} /></label>
+    <p>The file, selection and corrections stay in this tab until Export. Only finalized selected rows are sent to Lovora. No Etsy requests are made for this file.</p>
+    <label className={styles.field}>Etsy monthly CSV or XLSX<input type="file" accept=".csv,.xlsx" disabled={disabled} onChange={event => { load(event.target.files?.[0]); event.target.value = ""; }} /></label>
     <p className={styles.hint}>Up to 5 MB and 5,000 rows; first worksheet only. Dates use Etsy month/day/year or ISO year-month-day. Select up to 20 items per export.</p>
     {loading && <p role="status">Reading locally… <button onClick={() => load()}>Cancel file read</button></p>}
     {error && <p className={styles.warning} role="alert">{error}</p>}

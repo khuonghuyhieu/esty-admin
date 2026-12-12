@@ -1,12 +1,10 @@
-import type { components } from "../../lib/api/generated.ts";
 import type { Item, Variant } from "./model.ts";
 
 export const fileLimits = { bytes: 5 * 1024 * 1024, expanded: 20 * 1024 * 1024, entries: 200, rows: 5000, columns: 100, cell: 2048, selected: 20 } as const;
-export type ImportedFact = components["schemas"]["FulfillmentImportedFact"];
-type Shipping = NonNullable<ImportedFact["shipping"]>;
+type Shipping = Partial<Record<"name" | "firstLine" | "secondLine" | "city" | "postalCode" | "state" | "countryCode", string>>;
 export type FileCell = string | number | boolean | Date | { numeric: string } | null;
 export interface FileItem extends Item {
-  saleDate: string | null; rawVariations: string; warnings: string[]; blocked: boolean; fact: ImportedFact;
+  saleDate: string | null; rawVariations: string; warnings: string[]; blocked: boolean; shipping: Shipping;
 }
 export interface EtsyFile { items: FileItem[]; orderCount: number; duplicateCount: number; conflictOrders: number }
 export class EtsyFileError extends Error {}
@@ -126,16 +124,15 @@ export function normalizeEtsyRows(rows: FileCell[][]): EtsyFile {
     }
     receiptShipping.set(receiptId, previousShipping);
     const rawVariations = text(get("variations")), parsed = parseVariations(rawVariations), date = saleDate(get("sale date"));
-    if (parsed.ambiguous) warnings.push("Variation text is ambiguous. Original text retained; Etsy variants will be checked in Review.");
+    if (parsed.ambiguous) warnings.push("Variation text is ambiguous. Original text retained; choose the BP SKU manually in Review.");
     if (!date) warnings.push("Sale date unavailable; this item is excluded when date filters are active.");
     if (shipping.secondLine) warnings.push("Additional delivery line: verify the combined Shipping Address1 in Review.");
     const quantityText = text(get("quantity")), parsedQuantity = Number(quantityText);
     const quantity = /^\d+(?:\.0+)?$/.test(quantityText) && Number.isSafeInteger(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 0;
     if (!quantity) warnings.push("Quantity unavailable; verify in Review.");
-    const fact: ImportedFact = { receiptId, transactionId, shipping, ...(parsed.variants.length ? { variants: parsed.variants.map(pair => ({ name: pair.option, value: pair.value })) } : {}) };
-    const item: FileItem = { receiptId, transactionId, title: text(get("item name")) || "Untitled Etsy item", sku: text(get("sku")), quantity, variants: parsed.variants, variantsUnavailable: parsed.ambiguous,
-      thumbnail: null, deliveryLocality: [shipping.city, shipping.state, country].filter(Boolean).join(", ") || null, shippingMethod: null, shippingUpgrade: null, status: "Etsy file · identity checked at Review", priorExport: null,
-      saleDate: date, rawVariations, warnings, blocked: false, fact };
+    const item: FileItem = { receiptId, transactionId, title: text(get("item name")), sku: text(get("sku")), quantity, variants: parsed.variants, variantsUnavailable: parsed.ambiguous,
+      thumbnail: null, deliveryLocality: [shipping.city, shipping.state, country].filter(Boolean).join(", ") || null, shippingMethod: null, shippingUpgrade: null, status: "Etsy file · local review", priorExport: null,
+      saleDate: date, rawVariations, warnings, blocked: false, shipping };
     const previous = items.get(transactionId);
     if (previous) {
       duplicateCount++;
@@ -147,13 +144,8 @@ export function normalizeEtsyRows(rows: FileCell[][]): EtsyFile {
   }
   if (!items.size) fail("The file has no item rows.");
   for (const item of items.values()) {
-    item.fact.shipping = receiptShipping.get(item.receiptId);
+    item.shipping = receiptShipping.get(item.receiptId)!;
     if (conflictReceipts.has(item.receiptId)) { item.blocked = true; item.warnings.push("Conflicting receipt facts. Correct the file before selecting this order."); }
   }
   return { items: [...items.values()], orderCount: receiptShipping.size, duplicateCount, conflictOrders: conflictReceipts.size };
-}
-
-export function selectedFileFacts(items: FileItem[]): ImportedFact[] {
-  if (!items.length || items.length > fileLimits.selected || items.some(item => item.blocked)) fail("Select 1–20 non-conflicting items for this export.");
-  return items.map(item => ({ receiptId: item.receiptId, transactionId: item.transactionId, shipping: item.fact.shipping, ...(item.fact.variants ? { variants: item.fact.variants } : {}) }));
 }
