@@ -21,7 +21,7 @@ export function projectItem(source: SourceItem, config: Configuration, edits: Ed
   const { item } = source;
   const { shipping, conflicts } = importedShipping(source.shipping,imported?.shipping);
   const apiVariants = itemVariants(item);
-  const mapping = resolveMapping(apiVariants,item.sku ?? '',config.rules,config.artwork);
+  const mapping = resolveMapping(apiVariants,item.sku ?? '',config.rules,config.artwork,item.variations?.length);
   if (imported?.variants) {
     const fileMapping = resolveMapping(imported.variants,item.sku ?? '',config.rules,config.artwork);
     if (!apiVariants.length) {

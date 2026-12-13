@@ -34,6 +34,22 @@ test('variant keys are order-independent, decode labels, preserve artwork code a
   assert.equal(resolveMapping(bpVariants,'Shirt-Collection_01-BP',bpRules,bpArtwork).artworkUrl,bpArtwork[0]!.url);
   assert.equal(resolveMapping(bpVariants,'not-BP',[...bpRules,{variants:[bpVariants[0]!],sku:'ambiguous'}],bpArtwork).issues[0]!.code,'ambiguous_variant_rule');
 });
+test('exact rules reject invalid ignores and preserve case, punctuation and legacy subset semantics',()=>{
+  const exact={...bpRules[0]!,matchMode:'exact'};
+  for (const ignoredLabels of [[' Color '],['Café','Cafe\u0301'],['&nbsp;'],Array(11).fill('Note')]) {
+    assert.throws(()=>rulesInput([{...exact,ignoredLabels}]),{code:'invalid_request'});
+  }
+  assert.throws(()=>rulesInput([{...bpRules[0],ignoredLabels:['Note']}]),{code:'invalid_request'});
+  assert.throws(()=>rulesInput([...bpRules,{...bpRules[0],matchMode:'subset'}]),{code:'duplicate_mapping'});
+  const extra=[...bpVariants,{name:'Note',value:'A: B, C=D'}];
+  assert.equal(resolveMapping(extra,'',bpRules,[]).sku,exact.sku);
+  const rules=rulesInput([exact]);
+  for (const pairs of [extra,bpVariants.slice(1),[...bpVariants,bpVariants[0]!],[bpVariants[0]!,{name:'Size',value:'m'}]]) {
+    assert.equal(resolveMapping(pairs,'',rules,[]).sku,'');
+  }
+  const normalized=rulesInput([{...exact,variants:[{name:' Cafe\u0301 ',value:'A: B, C&amp;D'}]}]);
+  assert.equal(resolveMapping([{name:'Café',value:'A: B, C&D'}],'',normalized,[]).sku,exact.sku);
+});
 test('CSV validation blocks formulas without rewriting supplier values and validates typed fields',() => {
   for (const value of ['=HYPERLINK("x")',' +1','@SUM(A1)','-2','\ttext']) assert.equal(fieldIssue('D',value),'unsafe_formula');
   assert.equal(fieldIssue('K','02108'),null); assert.equal(fieldIssue('C','0'),'invalid_value');
@@ -71,6 +87,8 @@ test('import projection checks routing impact, joins addresses, preserves manual
   const configuration = {assignment:{supplier:'bp' as const,shopId:'8',enabled:true,revision:1},rules:bpRules,artwork:bpArtwork,catalog:[]};
   const imported = {receiptId:source.receiptId,transactionId:source.transactionId,
     shipping:{postalCode:'02108',secondLine:'Unit 4'},variants:[...bpVariants,{name:'Personalization',value:'A: B, C=D'}]};
+  const partial={...source,item:{...source.item,variations:[...source.item.variations!,{formatted_name:'Style'}]}};
+  assert.equal(projectItem(partial,{...configuration,rules:rulesInput([{...bpRules[0],matchMode:'exact'}])},[]).row.cells.E.value,'');
   const projected = projectItem(source,configuration,[],imported);
   assert.equal(projected.row.cells.H.value,'123 Fixture Street, Unit 4');
   assert.equal(projected.row.additionalAddress,'');
@@ -303,6 +321,43 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const page=await ok('/suppliers/bp/catalog?offset=900&limit=100');assert.equal(page.items.length,82);assert.equal(page.nextOffset,null);
     assert.equal((await call('/suppliers/bp/catalog?offset=0&offset=1')).status,400);
     assert.equal((await call('/suppliers/bp/artwork?unexpected=1')).status,400);
+  });
+  await t.test('exact mapping persists, matches structured Etsy facts and revalidates E at export',async()=>{
+    const exact={...bpRules[0]!,matchMode:'exact',ignoredLabels:['Personalization','Note']};
+    const save=async(rules:unknown[])=>{
+      revision=(await ok('/suppliers/bp/mappings','PUT',{expectedRevision:revision,rules})).revision;
+    };
+    const transaction=receipts[7]!.transactions[0]!, original=transaction.variations;
+    const extra={...original[0]!,formatted_name:'Personalization',formatted_value:'A: B, C=D'};
+    const sample=(variants:typeof bpVariants)=>ok('/suppliers/bp/mappings/preview','POST',{variants,etsySku:transaction.sku});
+    try {
+      await save([exact]);
+      const duplicate={...exact,ignoredLabels:[' Note ','Personalizatio&#110;'],variants:[...bpVariants].reverse()};
+      assert.equal((await call('/suppliers/bp/mappings','PUT',{expectedRevision:revision,rules:[exact,duplicate]})).body.code,'duplicate_mapping');
+      assert.deepEqual((await ok('/suppliers/bp/mappings')).rules,[exact]);
+      assert.equal((await sample(bpVariants)).sku,exact.sku);
+      transaction.variations=[extra,...original.toReversed()];
+      const pairs=transaction.variations.map(pair=>({name:pair.formatted_name,value:pair.formatted_value}));
+      const matched=await sample(pairs);
+      const draft=await preview(await create([select(7)]));
+      assert.equal(matched.sku,exact.sku);
+      assert.equal(draft.rows[0]!.cells.E.value,matched.sku);
+      assert.equal(draft.rows[0]!.cells.O.value,bpArtwork[0]!.url);
+      transaction.variations.push({...extra,formatted_name:'Style'});
+      assert.equal((await call(`/drafts/${draft.id}/export`,'POST',{expectedRevision:draft.revision,idempotencyKey:randomUUID()})).body.code,'stale_preview');
+      const missing=await sample([...pairs,{name:'Style',value:extra.formatted_value}]);
+      assert.deepEqual(missing.issues,[{field:'E',code:'missing_variant_rule'}]);
+      assert.deepEqual((await preview(draft)).rows[0]!.issues,missing.issues);
+      transaction.variations=original;
+      await save([exact,...bpRules]);
+      const ambiguous=await sample(bpVariants);
+      assert.equal(ambiguous.sku,'');
+      assert.deepEqual(ambiguous.issues,[{field:'E',code:'ambiguous_variant_rule'}]);
+      assert.deepEqual((await preview(await create([select(7)]))).rows[0]!.issues,ambiguous.issues);
+    } finally {
+      transaction.variations=original;
+      await save(bpRules);
+    }
   });
   await t.test('Preview503 diagnostics identify exact mandatory source failures without disclosing data or trusting caller IDs',async sub=>{
     const logs:string[]=[],secret='SECRET_CUSTOMER_PAYLOAD';
