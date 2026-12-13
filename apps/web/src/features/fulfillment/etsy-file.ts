@@ -1,4 +1,4 @@
-import type { Item, Variant } from "./model.ts";
+import { decodeLabel, type Item, type Variant } from "./model.ts";
 
 export const fileLimits = { bytes: 5 * 1024 * 1024, expanded: 20 * 1024 * 1024, entries: 200, rows: 5000, columns: 100, cell: 2048, selected: 20 } as const;
 type Shipping = Partial<Record<"name" | "firstLine" | "secondLine" | "city" | "postalCode" | "state" | "countryCode", string>>;
@@ -60,8 +60,8 @@ export function saleDate(value: FileCell): string | null {
   if (us) return calendarDate(us[3].length === 2 ? 2000 + Number(us[3]) : Number(us[3]), Number(us[1]), Number(us[2]));
   return null;
 }
-const optionName = /^(?:colou?rs?|sizes?|materials?|styles?|personalization|personalisation|custom(?:ization|isation)?|custom text|enter name here\s*!?)$/i;
-export function parseVariations(raw: string): { variants: Variant[]; ambiguous: boolean } {
+const optionName = /^(?:pack|colou?rs?|sizes?|materials?|styles?|personalization|personalisation|custom(?:ization|isation)?|custom text|enter your name|enter name here\s*!?)$/i;
+export function parseVariations(raw: string, labels?: ReadonlySet<string>): { variants: Variant[]; ambiguous: boolean } {
   if (!raw.trim()) return { variants: [], ambiguous: false };
   // A comma is a boundary only before a known option label. Unknown label-like segments
   // make the whole value ambiguous; never discard text or turn it into a guessed SKU.
@@ -69,8 +69,9 @@ export function parseVariations(raw: string): { variants: Variant[]; ambiguous: 
   const variants: Variant[] = [];
   for (const segment of segments) {
     const colon = segment.indexOf(":");
-    const option = segment.slice(0, colon).trim(), value = segment.slice(colon + 1).trim();
-    if (colon <= 0 || !optionName.test(option) || !value || option.length > 128 || value.length > 256 || variants.some(pair => pair.option.toLowerCase() === option.toLowerCase())) return { variants: [], ambiguous: true };
+    const name = segment.slice(0, colon).trim(), content = segment.slice(colon + 1).trim();
+    const option = decodeLabel(name), value = decodeLabel(content);
+    if (colon <= 0 || !(optionName.test(option) || labels?.has(option)) || !value || name.length > 128 || content.length > 256 || variants.some(pair => pair.option === option)) return { variants: [], ambiguous: true };
     variants.push({ option, value });
   }
   return variants.length <= 10 ? { variants, ambiguous: false } : { variants: [], ambiguous: true };
@@ -97,7 +98,7 @@ export function parseEtsyCsv(csv: string): FileCell[][] {
   return rows;
 }
 
-export function normalizeEtsyRows(rows: FileCell[][]): EtsyFile {
+export function normalizeEtsyRows(rows: FileCell[][], labels?: ReadonlySet<string>): EtsyFile {
   if (rows.length < 2 || rows.length > fileLimits.rows + 1) fail("Import between 1 and 5,000 item rows.");
   const headers = rows[0].map(value => text(value).replace(/^\uFEFF/u, "").toLowerCase());
   const required = ["order id", "transaction id", "item name", "quantity", "sale date"];
@@ -123,7 +124,9 @@ export function normalizeEtsyRows(rows: FileCell[][]): EtsyFile {
       else if (shipping[key]) previousShipping[key] = shipping[key];
     }
     receiptShipping.set(receiptId, previousShipping);
-    const rawVariations = text(get("variations")), parsed = parseVariations(rawVariations), date = saleDate(get("sale date"));
+    const original = get("variations");
+    const rawVariations = typeof original === "string" ? original : text(original);
+    const parsed = parseVariations(rawVariations, labels), date = saleDate(get("sale date"));
     if (parsed.ambiguous) warnings.push("Variation text is ambiguous. Original text retained; choose the BP SKU manually in Review.");
     if (!date) warnings.push("Sale date unavailable; this item is excluded when date filters are active.");
     if (shipping.secondLine) warnings.push("Additional delivery line: verify the combined Shipping Address1 in Review.");

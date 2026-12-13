@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { components } from '../generated/api.js';
 import { AppError } from '../app-foundation/application/errors.js';
 import { record } from '../app-foundation/application/validation.js';
@@ -52,16 +53,34 @@ export function variants(value: unknown): Schema['FulfillmentVariant'][] {
     seen.add(pair.name); return pair;
   });
 }
-export function ruleKey(pairs: Schema['FulfillmentVariant'][]): string {
-  return JSON.stringify(pairs.map(pair => [pair.name, pair.value]).sort((a,b) => a[0]! < b[0]! ? -1 : a[0]! > b[0]! ? 1 : 0));
+export function ruleKey(rule: Rule): string {
+  const pairs = rule.variants.map(({name,value}) => [name,value]).sort((a,b) => a[0]! < b[0]! ? -1 : a[0]! > b[0]! ? 1 : 0);
+  // Keep the PostgreSQL index entry bounded even for ten multibyte pairs.
+  return createHash('sha256').update(JSON.stringify([rule.matchMode ?? 'subset',pairs,rule.ignoredLabels?.toSorted() ?? []])).digest('hex');
 }
 export function rulesInput(value: unknown): Rule[] {
   const seen = new Set<string>();
   return list(value, 1000).map(raw => {
-    const input = record(raw, ['variants','sku']), pairs = variants(input.variants), key = ruleKey(pairs);
-    if (!pairs.length) throw new AppError('invalid_request');
+    const input = record(raw, ['variants','sku','matchMode','ignoredLabels'], ['variants','sku']);
+    const rule: Rule = { variants: variants(input.variants), sku: text(input.sku,256) };
+    if (!rule.variants.length) throw new AppError('invalid_request');
+    if (input.matchMode !== undefined) {
+      if (input.matchMode !== 'exact' && input.matchMode !== 'subset') throw new AppError('invalid_request');
+      rule.matchMode = input.matchMode;
+    }
+    if (input.ignoredLabels !== undefined) {
+      if (rule.matchMode !== 'exact') throw new AppError('invalid_request');
+      const labels = new Set(rule.variants.map(pair => pair.name));
+      rule.ignoredLabels = list(input.ignoredLabels,10).map(rawLabel => {
+        const label = text(decodeLabel(text(rawLabel,128)),128);
+        if (labels.has(label)) throw new AppError('invalid_request');
+        labels.add(label);
+        return label;
+      });
+    }
+    const key = ruleKey(rule);
     if (seen.has(key)) throw new AppError('duplicate_mapping');
-    seen.add(key); return { variants: pairs, sku: text(input.sku,256) };
+    seen.add(key); return rule;
   });
 }
 export function artworkInput(value: unknown): Artwork[] {
@@ -80,8 +99,17 @@ export function catalogInput(value: unknown): CatalogRow[] {
       color: text(input.color,256,true), size: text(input.size,256,true) };
   });
 }
-export function resolveMapping(pairs: Schema['FulfillmentVariant'][], etsySku: string, rules: Rule[], artwork: Artwork[]) {
-  const matches = rules.filter(rule => rule.variants.every(pair => pairs.some(value => value.name === pair.name && value.value === pair.value)));
+export function resolveMapping(pairs: Schema['FulfillmentVariant'][], etsySku: string, rules: Rule[], artwork: Artwork[], sourceCount = pairs.length) {
+  const matches = rules.filter(rule => {
+    if (rule.matchMode === 'exact') {
+      // Etsy may omit a formatted field. A partial projection cannot prove equality.
+      if (pairs.length !== sourceCount) return false;
+      let count = 0;
+      for (const pair of pairs) if (!rule.ignoredLabels?.includes(pair.name)) count++;
+      if (count !== rule.variants.length) return false;
+    }
+    return rule.variants.every(pair => pairs.some(value => value.name === pair.name && value.value === pair.value));
+  });
   const code = /^[^-]+-[^-]+_([A-Za-z0-9_]+)-BP$/.exec(etsySku)?.[1] ?? null;
   const asset = artwork.find(row => row.code === code);
   const issues: Schema['FulfillmentIssue'][] = [];

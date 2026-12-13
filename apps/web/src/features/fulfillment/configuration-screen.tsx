@@ -24,8 +24,8 @@ function ConfigurationEditor({ generation }: { generation: string }) {
   const load = useEffectEvent(() => { void run(client => client.configuration(), value => { setSaved(value); setDraft(structuredClone(value)); }); });
   useEffect(() => { load(); return () => { csvInputVersion.current += 1; }; }, []);
   function update(patch: Partial<Configuration>) { setDraft(value => value ? { ...value, ...patch } : value); setMatch(null); setCatalog(null); }
-  function variant(ruleIndex: number, pairIndex: number, key: keyof Variant, value: string) {
-    update({ rules: draft!.rules.map((rule, i) => i === ruleIndex ? { ...rule, variants: rule.variants.map((pair, j) => j === pairIndex ? { ...pair, [key]: value } : pair) } : rule) });
+  function updateRule(index: number, patch: Partial<Configuration["rules"][number]>) {
+    update({ rules: draft!.rules.map((rule, i) => i === index ? { ...rule, ...patch } : rule) });
   }
   if (denied) return <Notice message={message} />;
   return <>
@@ -62,15 +62,31 @@ function ConfigurationEditor({ generation }: { generation: string }) {
         </fieldset>
         <fieldset disabled={busy || !saved?.enabled || !saved?.shopId} className={styles.panel}>
           <legend>Variant rules <span className={styles.column}>Column E</span></legend>
-          <p>All option/value pairs in a rule must match. Pair order does not matter.</p>
+          <p>Enter one Option:Value per field. The first colon separates the option from its value. Case matters; order does not. Multiple matches require manual review.</p>
           {draft.rules.map((rule, ruleIndex) => <div key={ruleIndex} className={styles.rule}>
             <div className={styles.sectionHeading}><h3>Rule {ruleIndex + 1}</h3><button type="button" onClick={() => update({ rules: draft.rules.filter((_, i) => i !== ruleIndex) })}>Remove rule {ruleIndex + 1}</button></div>
-            {rule.variants.map((pair, pairIndex) => <div key={pairIndex} className={styles.variant}>
-              <label className={styles.field}>Option<input aria-label={`Rule ${ruleIndex + 1} option ${pairIndex + 1}`} name={`option-${ruleIndex}-${pairIndex}`} autoComplete="off" required value={pair.option} onChange={event => variant(ruleIndex, pairIndex, "option", event.target.value)} placeholder="Size…" /></label>
-              <label className={styles.field}>Value<input aria-label={`Rule ${ruleIndex + 1} value ${pairIndex + 1}`} name={`value-${ruleIndex}-${pairIndex}`} autoComplete="off" required value={pair.value} onChange={event => variant(ruleIndex, pairIndex, "value", event.target.value)} placeholder="Large…" /></label>
+            <label className={styles.field}>Match mode<select aria-label={`Rule ${ruleIndex + 1} match mode`} value={rule.matchMode ?? "subset"}
+              onChange={event => updateRule(ruleIndex, event.target.value === "exact" ? { matchMode: "exact" } : { matchMode: "subset", ignoredLabels: undefined })}>
+              <option value="subset">Subset — allow extra options</option><option value="exact">Exact — only these options except ignored labels</option>
+            </select></label>
+            {rule.matchMode === "exact" && <>
+              {(rule.ignoredLabels ?? []).map((label, index, labels) => <div className={styles.actions} key={index}>
+                <label className={styles.field}>Ignored label<input required maxLength={128} aria-label={`Rule ${ruleIndex + 1} ignored label ${index + 1}`} value={label} placeholder="Personalization"
+                  onChange={event => updateRule(ruleIndex, { ignoredLabels: labels.map((entry, i) => i === index ? event.target.value : entry) })} /></label>
+                <button type="button" onClick={() => updateRule(ruleIndex, { ignoredLabels: labels.filter((_, i) => i !== index) })}>Remove ignored label {index + 1}</button>
+              </div>)}
+              <button type="button" disabled={rule.ignoredLabels?.length === 10} onClick={() => updateRule(ruleIndex, { ignoredLabels: [...(rule.ignoredLabels ?? []), ""] })}>Add ignored label to rule {ruleIndex + 1}</button>
+            </>}
+            {rule.variants.map((pair, pairIndex) => <div key={pairIndex} className={styles.actions}>
+              <label className={styles.field}>Option:Value<input aria-label={`Rule ${ruleIndex + 1} Option:Value ${pairIndex + 1}`} name={`pair-${ruleIndex}-${pairIndex}`} autoComplete="off" required
+                value={pair.value ? `${pair.option}:${pair.value}` : pair.option} placeholder="Pack:Single" onChange={event => {
+                  const text = event.target.value, colon = text.indexOf(":");
+                  const next = colon < 0 || colon === text.length - 1 ? { option: text, value: "" } : { option: text.slice(0, colon), value: text.slice(colon + 1) };
+                  updateRule(ruleIndex, { variants: rule.variants.map((entry, i) => i === pairIndex ? next : entry) });
+                }} /></label>
               <button type="button" disabled={rule.variants.length === 1} aria-label={`Remove pair ${pairIndex + 1} from rule ${ruleIndex + 1}`} onClick={() => update({ rules: draft.rules.map((entry, i) => i === ruleIndex ? { ...entry, variants: entry.variants.filter((_, j) => j !== pairIndex) } : entry) })}>Remove pair</button>
             </div>)}
-            <div className={styles.actions}><button type="button" onClick={() => update({ rules: draft.rules.map((entry, i) => i === ruleIndex ? { ...entry, variants: [...entry.variants, { option: "", value: "" }] } : entry) })}>Add option to rule {ruleIndex + 1}</button>
+            <div className={styles.actions}><button type="button" disabled={rule.variants.length === 10} onClick={() => updateRule(ruleIndex, { variants: [...rule.variants, { option: "", value: "" }] })}>Add option to rule {ruleIndex + 1}</button>
               <label className={styles.field}>BP SKU<input aria-label={`Rule ${ruleIndex + 1} BP SKU`} name={`sku-${ruleIndex}`} list="bp-catalog" autoComplete="off" spellCheck={false} required value={rule.sku} onChange={event => update({ rules: draft.rules.map((entry, i) => i === ruleIndex ? { ...entry, sku: event.target.value } : entry) })} /></label></div>
           </div>)}
           <datalist id="bp-catalog">{draft.catalog.map(row => <option key={row.sku} value={row.sku}>{row.product} / {row.color} / {row.size}</option>)}</datalist>

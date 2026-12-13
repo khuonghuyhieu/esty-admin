@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { fileLimits, type EtsyFile, type FileItem } from "./etsy-file";
 import styles from "./fulfillment.module.css";
 
-type Props = { data: EtsyFile | null; selected: Record<string, FileItem>; disabled: boolean;
+import type { Rule } from "./model";
+
+type Props = { data: EtsyFile | null; selected: Record<string, FileItem>; disabled: boolean; rules: Rule[];
   onLoaded: (data: EtsyFile | null) => void; onToggle: (item: FileItem, checked: boolean) => void; onParsing: (value: boolean) => void };
-export function FilePicker({ data, selected, disabled, onLoaded, onToggle, onParsing }: Props) {
+export function FilePicker({ data, selected, disabled, rules, onLoaded, onToggle, onParsing }: Props) {
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -31,7 +33,12 @@ export function FilePicker({ data, selected, disabled, onLoaded, onToggle, onPar
     active.current = { worker, timer };
     worker.onmessage = (event: MessageEvent<{ result?: EtsyFile; error?: string }>) => finish(event.data.error, event.data.result);
     worker.onerror = event => { event.preventDefault(); finish("The file could not be read. Try a smaller, valid CSV or XLSX export."); };
-    worker.postMessage(file);
+    const labels = new Set<string>();
+    for (const rule of rules) {
+      for (const pair of rule.variants) labels.add(pair.option);
+      for (const label of rule.ignoredLabels ?? []) labels.add(label);
+    }
+    worker.postMessage({ file, labels });
   }
   const invalidRange = !!from && !!to && from > to;
   const search = query.trim().toLocaleLowerCase();

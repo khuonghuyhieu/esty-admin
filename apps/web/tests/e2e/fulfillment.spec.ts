@@ -4,6 +4,7 @@ import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { FulfillmentFixture, csvHeader } from "./fulfillment-fixture.ts";
 import { fulfillmentLiveTests } from "./fulfillment-live";
+import { syntheticCsv, syntheticFileRows, syntheticWorkbook } from "./etsy-file-fixture";
 
 async function session(context: BrowserContext) {
   const path = process.env.APP_SESSION_FIXTURE_PATH!;
@@ -45,6 +46,42 @@ test.describe("test-only UI fixtures", () => {
 test.skip(process.env.APP_SESSION_E2E_PROFILE !== "012", "Requires the synthetic UI-only profile");
 test.beforeEach(async ({ context }) => { await session(context); });
 
+for (const extension of ["csv", "xlsx"]) test(`Pack ${extension} uses saved exact settings locally and allows manual correction`, async ({ page }, info) => {
+  const fixture = await boundary(page);
+  fixture.catalog.items = [];
+  await page.goto("/fulfillment/settings");
+  await expect(page.getByLabel("Rule 1 match mode")).toHaveValue("subset");
+  await page.getByLabel("Rule 1 match mode").selectOption("exact");
+  await page.getByRole("button", { name: "Add ignored label to rule 1" }).click();
+  await page.getByLabel("Rule 1 ignored label 1").fill("Enter Your Name");
+  await page.getByLabel("Rule 1 Option:Value 1").fill("Pack:No Box - Pack 1");
+  await page.getByLabel("Rule 1 Option:Value 2").fill("Style:Heart shape & Blue");
+  await page.getByLabel("Rule 1 BP SKU").fill("USTG5000-AshGrey-S");
+  await page.getByRole("button", { name: "Save variant rules" }).click();
+  await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
+  expect(fixture.mappings.rules[0]).toEqual({ matchMode: "exact", ignoredLabels: ["Enter Your Name"], sku: "USTG5000-AshGrey-S",
+    variants: [{ name: "Pack", value: "No Box - Pack 1" }, { name: "Style", value: "Heart shape & Blue" }] });
+  await screenshot(page, info.outputPath("exact-settings.png"));
+  await page.goto("/fulfillment/new");
+  await page.getByLabel("Import Etsy file").check();
+  const rows = [syntheticFileRows[0].with(6, "Pack:No Box - Pack 1,Style:Heart shape &amp; Blue,Enter Your Name:Owen"), syntheticFileRows[1].with(6, "Pack:1,Unknown:keep")];
+  await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: `pack.${extension}`, mimeType: "application/octet-stream",
+    buffer: extension === "csv" ? Buffer.from(syntheticCsv(rows)) : Buffer.from(syntheticWorkbook(rows)) });
+  for (const row of rows) await page.getByLabel(`Select ${row[1]} (${row[4]})`).check();
+  await page.getByRole("button", { name: "Review selected items" }).click();
+  await expect(page.getByLabel("Lineitem sku for item 9100000001")).toHaveValue("USTG5000-AshGrey-S");
+  await expect(page.getByLabel("Design front url for item 9100000001")).toHaveValue(fixture.artwork.entries[0].url);
+  await expect(page.getByText("Original variations: Pack:1,Unknown:keep")).toBeVisible();
+  const manual = page.getByLabel("Lineitem sku for item 9100000002", { exact: true });
+  await expect(manual).toHaveAccessibleDescription(/Invalid or ambiguous/);
+  await manual.fill("MANUAL");
+  await expect(manual).toHaveAttribute("aria-invalid", "false");
+  await page.getByLabel("Use automatic Lineitem sku for item 9100000002").click();
+  await expect(manual).toHaveAccessibleDescription(/Invalid or ambiguous/);
+  expect(fixture.drafts.size).toBe(0);
+  await screenshot(page, info.outputPath("pack-review.png"));
+});
+
 test("Owner settings save independently, preserve code01, resolve variants, reject duplicate rules and preview catalog", async ({ page }, info) => {
   const fixture = await boundary(page);
   await page.goto("/fulfillment/settings");
@@ -72,9 +109,9 @@ test("Owner settings save independently, preserve code01, resolve variants, reje
   await page.getByRole("button", { name: "Preview sample match" }).click();
   await expect(page.getByRole("status").filter({ hasText: "BP SKU:" })).toContainText("SYNTH-UPDATED-M");
   await page.getByRole("button", { name: "Add variant rule", exact: true }).click();
-  await page.getByLabel("Rule 2 option 1", { exact: true }).fill("Size"); await page.getByLabel("Rule 2 value 1", { exact: true }).fill("M");
+  await page.getByLabel("Rule 2 Option:Value 1", { exact: true }).fill("Size:M");
   await page.getByRole("button", { name: "Add option to rule 2", exact: true }).click();
-  await page.getByLabel("Rule 2 option 2", { exact: true }).fill("Color"); await page.getByLabel("Rule 2 value 2", { exact: true }).fill("Natural");
+  await page.getByLabel("Rule 2 Option:Value 2", { exact: true }).fill("Color:Natural");
   await page.getByLabel("Rule 2 BP SKU", { exact: true }).fill("DUPLICATE");
   await page.getByRole("button", { name: "Save variant rules", exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText("Duplicate variant combination"); expect(fixture.mappings.rules).toHaveLength(1);

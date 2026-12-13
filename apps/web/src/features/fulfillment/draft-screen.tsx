@@ -135,7 +135,7 @@ function DraftEditor({ generation }: { generation: string }) {
           <label><input type="radio" name="item-source" value="api" checked={source === "api"} onChange={() => changeSource("api")} />Load from Etsy</label>
           <label><input type="radio" name="item-source" value="file" checked={source === "file"} onChange={() => changeSource("file")} />Import Etsy file</label>
         </fieldset>
-        {source === "file" ? <FilePicker data={file} selected={selected as Record<string, FileItem>} disabled={busy || !shopId || !config.enabled || shopId !== config.shopId}
+        {source === "file" ? <FilePicker data={file} rules={config.rules} selected={selected as Record<string, FileItem>} disabled={busy || !shopId || !config.enabled || shopId !== config.shopId}
           onLoaded={value => { setFile(value); setSelected({}); setEdits({}); }} onToggle={toggleItem} onParsing={setParsing} /> : <>
         <p className={styles.hint}>Payment, shipment, cancellation, SKU format and previous exports do not restrict selection. Export validation happens after review.</p>
         {page && <div className={styles.items}>{page.items.length ? page.items.map(item => <label key={item.transactionId} className={styles.item}>

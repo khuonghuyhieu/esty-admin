@@ -63,7 +63,7 @@ export class FulfillmentService {
         await client.query('DELETE FROM app_private.bp_rules WHERE workspace_id=$1',[this.repo.workspaceId]);
         await client.query(`INSERT INTO app_private.bp_rules(workspace_id,combination,rule)
           SELECT $1,value->>'key',value->'rule' FROM jsonb_array_elements($2::jsonb)`,
-          [this.repo.workspaceId,JSON.stringify(rules.map(rule => ({key:ruleKey(rule.variants),rule})))]);
+          [this.repo.workspaceId,JSON.stringify(rules.map(rule => ({key:ruleKey(rule),rule})))]);
       }
       if (artwork) {
         await client.query('DELETE FROM app_private.bp_artwork WHERE workspace_id=$1',[this.repo.workspaceId]);
