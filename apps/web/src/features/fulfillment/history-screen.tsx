@@ -6,16 +6,13 @@ import { useAppSession } from "../app-session/session-provider";
 import { Icon } from "../application-preview/icon";
 import { saveFile } from "./client";
 import { fields, type BatchDetail, type BatchPage } from "./model";
-import { FulfillmentFrame, Modal, Notice, useFulfillment } from "./shared";
+import { countLabel, Modal, Notice, useFulfillment } from "./shared";
+import { DraftScreen } from "./draft-screen";
 import styles from "./fulfillment.module.css";
 
 const exportDate = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 
-function countLabel(count: number, unit: "order" | "item") {
-  return `${count} ${unit}${count === 1 ? "" : "s"}`;
-}
-
-function History({ generation }: { generation: string }) {
+function History({ generation, onCreate }: { generation: string; onCreate: () => void }) {
   const { run, busy, message, denied } = useFulfillment(generation);
   const [batches, setBatches] = useState<BatchPage | null>(null);
   const [detail, setDetail] = useState<BatchDetail | null>(null);
@@ -24,10 +21,13 @@ function History({ generation }: { generation: string }) {
   useEffect(() => { load(); }, []);
   if (denied) return <Notice message={message} />;
   return <>
-    <Button type="button" className={styles.refreshHistory} aria-label="Refresh export history" title="Refresh export history"
-      disabled={busy} onClick={() => void run(client => client.batches(), setBatches)}>
-      <Icon name="cycle" size={17} />
-    </Button>
+    <div className={styles.historyActions}>
+      <Button type="button" className={styles.refreshHistory} aria-label="Refresh export history" title="Refresh export history"
+        disabled={busy} onClick={() => void run(client => client.batches(), setBatches)}>
+        <Icon name="cycle" size={17} />
+      </Button>
+      <Button type="button" className={styles.primary} onClick={onCreate}>Create export</Button>
+    </div>
     <Notice message={message} busy={busy} />
     {batches?.items.length === 0 && <section className={styles.empty}><h3>No exports yet</h3><p>Choose Create export to select Etsy items, correct the preview and save your first CSV.</p></section>}
     <div className={styles.batchGrid}>{batches?.items.map(batch => {
@@ -53,8 +53,15 @@ function History({ generation }: { generation: string }) {
     </>}</Modal>
   </>;
 }
+function Orders({ generation }: { generation: string }) {
+  const [creating, setCreating] = useState(false);
+  return creating ? <DraftScreen onBack={() => setCreating(false)} /> :
+    <div className={styles.root}><History generation={generation} onCreate={() => setCreating(true)} /></div>;
+}
+
 export function HistoryScreen() {
-  const { view } = useAppSession();
+  const { view, navigationId } = useAppSession();
   if (view.phase !== "ready" || !view.me || !view.generation) return null;
-  return <FulfillmentFrame>{view.me.membership.role !== "owner" ? <p>Fulfillment is currently available to workspace Owners only.</p> : <History key={`${view.generation}:${view.me.workspace.id}`} generation={view.generation} />}</FulfillmentFrame>;
+  if (view.me.membership.role !== "owner") return <p>Fulfillment is currently available to workspace Owners only.</p>;
+  return <Orders key={`${view.generation}:${view.me.workspace.id}:${navigationId}`} generation={view.generation} />;
 }

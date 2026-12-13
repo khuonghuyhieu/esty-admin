@@ -118,20 +118,23 @@ export function fulfillmentLiveTests() {
       await page.goto("/fulfillment/new");
       await expect(page.getByRole("radio", { name: "Load from Etsy", exact: true })).toBeChecked();
       await page.getByRole("radio", { name: "Import Etsy file", exact: true }).check();
-      await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: "invalid.csv", mimeType: "text/csv", buffer: Buffer.from("Order ID,Order ID\n1,1") });
+      await page.getByLabel("Choose a CSV or XLSX file").setInputFiles({ name: "invalid.csv", mimeType: "text/csv", buffer: Buffer.from("Order ID,Order ID\n1,1") });
       await expect(page.getByRole("alert")).toBeVisible();
-      await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: `synthetic-orders.${extension}`, mimeType: extension === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv",
+      await page.getByLabel("Choose a CSV or XLSX file").setInputFiles({ name: `synthetic-orders.${extension}`, mimeType: extension === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv",
         buffer: extension === "xlsx" ? Buffer.from(syntheticWorkbook(rows.map(row => row.map((value, index) => index === 2 ? { numeric: String(value) } : value)))) : Buffer.from(syntheticCsv(rows)) });
-      await expect(page.getByRole("status").filter({ hasText: "3 items / 2 orders loaded" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Etsy items" }).getByRole("checkbox")).toHaveCount(3);
+      await expect(page.getByLabel("Choose another CSV or XLSX file")).toBeEnabled();
       await expect(page.getByRole("img", { name: /Purchased item/ })).toHaveCount(0);
       await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
       const first = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true });
       await expect(first.locator("..")).toContainText("Qty 1"); await first.check();
       await page.getByLabel("Find order, SKU or title").fill("Unselected-SKU");
-      await expect(page.getByRole("checkbox")).toHaveCount(1); await expect(page.getByText("1 items selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("checkbox")).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
       await page.getByLabel("Sale date from").fill("2026-08-03");
       await expect(page.getByRole("checkbox")).toHaveCount(0);
-      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toContainText(item(0));
+      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
       await page.getByLabel("Find order, SKU or title").fill(""); await page.getByLabel("Sale date from").fill("");
       await expect(first).toBeChecked();
       await page.getByRole("checkbox", { name: `Select Synthetic sibling (${item(0, 1)})`, exact: true }).check();
@@ -156,12 +159,16 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("combobox", { name: `Shipping method for item ${item(0, 1)}`, exact: true })).toHaveValue("standard");
       await page.getByRole("button", { name: `Remove item ${item(0, 1)}`, exact: true }).click();
       await expect(cell("Mockup front url", item(0, 1))).toHaveCount(0);
-      await page.getByRole("button", { name: "Change selection" }).click();
+      await page.getByRole("button", { name: "Select items", exact: true }).click();
       await page.getByLabel("Find order, SKU or title").fill("does-not-match");
-      await expect(page.getByText("1 items selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
       await page.getByRole("button", { name: "Review selected items" }).click();
       await expect(cell("Shipping City")).toHaveValue("Manual City");
-      await expect(page.getByRole("region", { name: "Selected items for review" }).getByRole("img")).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Selected items for review" })).toHaveCount(0);
+      const reviewGrid = page.getByRole("table", { name: "Editable export preview" });
+      await expect(reviewGrid.getByRole("rowheader").filter({ hasText: item(0) })).toBeVisible();
+      await expect(reviewGrid.getByRole("img")).toHaveCount(0);
       expect(requests).toEqual([]); expect(draftRequests).toEqual([]);
       expect(await control("counts")).toMatchObject({ providerReads: 0, receiptPages: 0, receiptDetails: 0, imageBatches: 0, drafts: 0, batches: 0, memberships: 0 });
       await screenshot(page, info, `file-${extension}-review.png`);
@@ -181,7 +188,9 @@ export function fulfillmentLiveTests() {
         await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/app/fulfillment/file-exports", requestStage: "Response" }] });
       }
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-      await page.getByRole("button", { name: "Save this export" }).click();
+      await expect(page.getByRole("list", { name: "Final orders" })).toContainText("Manual City");
+      const download = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Save & download CSV" }).click();
       if (extension === "csv") {
         await expect(page.getByRole("status").filter({ hasText: "BP settings changed" })).toBeVisible();
         await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
@@ -190,11 +199,12 @@ export function fulfillmentLiveTests() {
         await expect(cell("Shipping City")).toHaveValue("Manual City");
         await expect(cell("Design front url")).toHaveValue("https://assets.example.invalid/updated-front.png");
         await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-        await page.getByRole("button", { name: "Save this export" }).click();
+        await page.getByRole("button", { name: "Save & download CSV" }).click();
       } else {
         expect(await droppedResponse).toBe(200);
         await expect(page.getByRole("button", { name: "Continue export confirmation" })).toBeEnabled();
-        await expect(cell("Shipping City")).toBeDisabled(); await expect(page.getByRole("button", { name: "Change selection" })).toBeDisabled();
+        await expect(cell("Shipping City")).toBeDisabled(); await expect(page.getByRole("button", { name: "Select items", exact: true })).toBeDisabled();
+        await expect(page.getByRole("link", { name: "View exports in a new tab" })).toHaveAttribute("target", "_blank");
         expect(await control("counts")).toMatchObject({ batches: 1, memberships: 1, providerReads: 0 });
         await control("configuration-change");
         await page.getByRole("button", { name: "Continue export confirmation" }).click();
@@ -207,7 +217,6 @@ export function fulfillmentLiveTests() {
       const finalRows = requests[1].body.rows as { receiptId: string; transactionId: string; values: Record<string, string> }[];
       expect(finalRows.map(row => [row.receiptId, row.transactionId])).toEqual([[receipt(0), item(0)]]);
       expect(JSON.stringify(requests)).not.toContain("Unselected synthetic recipient");
-      const download = page.waitForEvent("download"); await page.getByRole("button", { name: "Download CSV", exact: true }).click();
       const bytes = readFileSync((await (await download).path())!), output = parseCsv(bytes.toString());
       expect(output[0]).toEqual(csvHeader.split(",")); expect(output).toHaveLength(2);
       const expected = Array(63).fill("");
@@ -219,7 +228,7 @@ export function fulfillmentLiveTests() {
       expect(await control("counts")).toMatchObject({ providerReads: 0, receiptPages: 0, receiptDetails: 0, imageBatches: 0, batches: 1, memberships: 1, drafts: 1, interimDrafts: 0 });
       const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
       for (const value of ["Synthetic Recipient", "123 Fixture Street", "Unselected synthetic recipient"]) expect(storage).not.toContain(value);
-      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /^Open export details:/ }).click();
+      await page.getByRole("button", { name: "Back to exports" }).click(); await page.getByRole("button", { name: /^Open export details:/ }).click();
       const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click();
       expect(readFileSync((await (await original).path())!)).toEqual(bytes);
     });
@@ -263,7 +272,7 @@ export function fulfillmentLiveTests() {
       await screenshot(page, info, "picker-enriched.png");
       await page.getByRole("button", { name: "Next page of items" }).click(); await idle(page);
       await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(5)})`, exact: true }).check();
-      await expect(page.getByText("3 items selected", { exact: true })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
       const created = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/app/fulfillment/drafts");
       await page.getByRole("button", { name: "Review selected items" }).click(); await preview(page);
       expect((await created).postDataJSON().selection).toEqual([
@@ -301,6 +310,12 @@ export function fulfillmentLiveTests() {
       }
       const selected = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(8)})`, exact: true });
       await selected.check(); await screenshot(page, info, "newest-first-tied-orders.png");
+      const panel = page.getByRole("region", { name: "Etsy items", exact: true });
+      const from = panel.getByLabel("Sale date from (UTC)");
+      await from.fill(new Date(Number(source.todayCreatedAt) * 1000).toISOString().slice(0, 10));
+      await expect(panel.getByRole("checkbox")).toHaveCount(4);
+      await from.clear();
+      await expect(selected).toBeChecked();
       // Nest runs separately with real Auth/DB clocks; await the actual next creation second, not a guessed delay.
       await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(Number(first.body.maxCreated));
       const inserted = await control("insert-new-sale", { after: first.body.maxCreated });
@@ -316,7 +331,8 @@ export function fulfillmentLiveTests() {
       expect(BigInt(fresh.body.maxCreated)).toBeGreaterThan(BigInt(first.body.maxCreated));
       expect(fresh.body.orders.map((order: { receiptId: string }) => order.receiptId)).toEqual([10,8,9,0,1].map(receipt));
       expect(fresh.body.orders[0]).toMatchObject(inserted);
-      await expect(selected).toBeChecked(); await expect(page.getByText("2 items selected", { exact: true })).toBeVisible();
+      await expect(selected).toBeChecked();
+      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
       await expect(page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(10)})`, exact: true })).not.toBeChecked();
       const counts = await control("counts");
       expect(counts).toMatchObject({ receiptPages: 3, imageBatches: 3, receiptDetails: 0, providerReads: 6, batches: 0, memberships: 0 });
@@ -327,6 +343,8 @@ export function fulfillmentLiveTests() {
       ]);
       await info.attach("newest-cutoff-pages.json", { body: Buffer.from(JSON.stringify({ first: first.body, next: next.body, fresh: fresh.body })), contentType: "application/json" });
       await screenshot(page, info, "newest-first-fresh-load.png");
+      await load("Next page of items");
+      await expect(page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(5)})`, exact: true })).toBeChecked();
     });
 
     test("missing, failed and browser-unloadable picker images never remove or disable items", async ({ page }, info) => {
@@ -344,7 +362,7 @@ export function fulfillmentLiveTests() {
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       expect((await loaded).status()).toBe(200);
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
-      await expect(page.getByRole("region", { name: "Connected shop", exact: true }).getByRole("img")).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Etsy items", exact: true }).getByRole("img")).toHaveCount(0);
       await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
       await expect(first).toBeChecked(); await expect(second).toBeChecked();
       await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
@@ -379,8 +397,8 @@ export function fulfillmentLiveTests() {
       await page.getByRole("button", { name: "Next page of items" }).click();
       expect((await continuation).status()).toBe(409);
       await expect(page.getByRole("status").first()).toHaveText("The Etsy connection changed. Check the connected shop and load items again.");
-      await expect(page.getByText("0 items selected", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Review selected items" })).toBeDisabled();
+      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Review selected items" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Next page of items" })).toHaveCount(0);
       expect(requests).toHaveLength(3); expect(requests[2].searchParams.get("offset")).toBe("5");
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
@@ -408,8 +426,8 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(0);
       await page.unroute(assignment);
       await page.getByRole("button", { name: "Check availability" }).click(); await idle(page);
-      await expect(page.getByText("0 items selected", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Review selected items" })).toBeDisabled();
+      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Review selected items" })).toHaveCount(0);
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
       expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
@@ -487,18 +505,17 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${item(0,1)}`, exact: true })).toHaveValue("02108");
       expect((await control("counts")).originalZip).toBeNull();
       await screenshot(page, info, "live-preview.png");
-      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click(); await idle(page);
-      expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
-      await expect(page.getByRole("button", { name: "Download CSV", exact: true })).toHaveCount(0);
-      await screenshot(page, info, "live-export-progress.png");
-      for (let i = 0; i < 10 && await page.getByRole("button", { name: "Continue export confirmation" }).count(); i++) { await page.getByRole("button", { name: "Continue export confirmation" }).click(); await idle(page); }
+      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
+      await expect(page.getByRole("list", { name: "Final orders" }).getByRole("heading")).toHaveCount(7);
+      const download = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Save & download CSV" }).click();
+      const file = await download;
       await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
       expect(exportCalls.length).toBeGreaterThanOrEqual(2); expect(new Set(exportCalls.map(call => JSON.stringify(call))).size).toBe(1);
       const confirmation = exportCalls[0];
       const replay = await browserCall(page, confirmation.path, "POST", { expectedRevision: confirmation.expectedRevision, idempotencyKey: confirmation.idempotencyKey });
       expect(replay.status).toBe(200); expect(replay.body.state).toBe("exported"); expect(replay.body.batch).toMatchObject({ orderCount: 7, itemCount: 8 });
       expect(await control("counts")).toMatchObject({ batches: 1, memberships: 8 });
-      const download = page.waitForEvent("download"); await page.getByRole("button", { name: "Download CSV", exact: true }).click(); const file = await download;
       await file.saveAs(info.outputPath("synthetic-owner-review.csv"));
       const bytes = readFileSync((await file.path())!); const rows = parseCsv(bytes.toString());
       expect(rows[0]).toEqual(csvHeader.split(",")); expect(rows[0]).toHaveLength(63); expect(rows).toHaveLength(9);
@@ -508,12 +525,12 @@ export function fulfillmentLiveTests() {
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(replay.body.batch.csvSha256);
       const settings = await browserCall(page, "suppliers/bp/artwork");
       expect((await browserCall(page, "suppliers/bp/artwork", "PUT", { expectedRevision: settings.body.revision, entries: [{ code: "01", url: "https://assets.example.invalid/changed.png" }] })).status).toBe(200);
-      await page.getByRole("link", { name: "Export history", exact: true }).click(); const card = page.getByRole("button", { name: /^Open export details:.*8 items$/ });
+      await page.getByRole("button", { name: "Back to exports" }).click(); const card = page.getByRole("button", { name: /^Open export details:.*8 items$/ });
       await card.click(); await expect(page.getByRole("dialog", { name: "Export details" })).toBeVisible(); await screenshot(page, info, "live-history-drawer.png");
       const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click(); expect(readFileSync((await (await original).path())!)).toEqual(bytes);
       await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).not.toBeVisible(); await expect(card).toBeFocused();
       await screenshot(page, info, "live-history.png");
-      await pick(page, [1]); await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+      await pick(page, [1]); await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save & download CSV" }).click();
       await expect(page.getByRole("status").first()).toContainText("An item already belongs to another export"); expect(await control("counts")).toMatchObject({ batches: 1, memberships: 8 });
     });
 
@@ -537,7 +554,7 @@ export function fulfillmentLiveTests() {
       await page.getByRole("button", { name: "Save corrections and refresh" }).click(); await preview(page);
       await expect(page.getByRole("textbox", { name: `Lineitem name for item ${item(0)}`, exact: true })).toHaveValue('Synthetic, "Blue" Shirt');
       await control("source", { mode: "changed" });
-      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save & download CSV" }).click();
       await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
       await control("source", { mode: "unavailable" }); await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await idle(page);
       await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled(); expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
@@ -551,9 +568,9 @@ export function fulfillmentLiveTests() {
       await control("reset", { configured: true }); await pick(page, [1]);
       const denied = await browserCall(page, "drafts", "POST", { shopId: "8", expectedConnectionRevision: 1, selection: [{ receiptId: receipt(1), transactionId: item(1) }] }, false);
       expect(denied.status).toBe(403); expect(denied.body.code).toBe("csrf_denied");
-      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
+      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save & download CSV" }).click();
       await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
-      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /^Open export details:/ }).click();
+      await page.getByRole("button", { name: "Back to exports" }).click(); await page.getByRole("button", { name: /^Open export details:/ }).click();
       await expect(page.getByRole("dialog")).toBeVisible(); await control("authority", { owner: false });
       await page.getByRole("button", { name: "Download original CSV" }).click();
       await expect(page.getByText("Current access could not be confirmed. Private fulfillment details are hidden. Check your session.", { exact: true })).toBeVisible();

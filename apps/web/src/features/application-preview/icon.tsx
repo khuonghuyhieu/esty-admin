@@ -13,6 +13,7 @@ const paths = {
   close: "m5 5 14 14 M5 19 19 5",
   list: "M8 5h13 M8 12h13 M8 19h13 M3 5h.01 M3 12h.01 M3 19h.01",
   export: "M12 2v13 m-5-5 5 5 5-5 M3 15v6h18v-6",
+  upload: "M12 16V3 M7 8l5-5 5 5 M3 15v5h18v-5",
   filter: "M3 4h18l-7 8v7l-4 2v-9z",
   plus: "M12 4v16 M4 12h16",
   more: "M12 4h.01 M12 12h.01 M12 20h.01",

@@ -5,7 +5,7 @@ type Shipping = Partial<Record<"name" | "firstLine" | "secondLine" | "city" | "p
 export type FileCell = string | number | boolean | Date | { numeric: string } | null;
 export interface FileItem extends Item {
   format: "csv" | "xlsx";
-  saleDate: string | null; rawVariations: string; warnings: string[]; blocked: boolean; shipping: Shipping;
+  rawVariations: string; warnings: string[]; blocked: boolean; shipping: Shipping;
 }
 export interface EtsyFile { items: FileItem[]; orderCount: number; duplicateCount: number; conflictOrders: number }
 export class EtsyFileError extends Error {}

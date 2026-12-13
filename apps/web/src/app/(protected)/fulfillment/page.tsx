@@ -5,7 +5,7 @@ import { ProtectedRoute } from "@/features/app-session/protected-route";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const metadata: Metadata = { title: { absolute: "SketchPad — Export history" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: { absolute: "SketchPad — Orders" }, robots: { index: false, follow: false } };
 
 export default async function FulfillmentPage() {
   const initial = await guardApplication("/fulfillment");
