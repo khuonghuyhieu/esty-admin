@@ -177,7 +177,8 @@ test("Origin, Host, Fetch Metadata and constant-time CSRF checks all precede mut
 });
 
 test("return destinations cannot select external, encoded, query or fragment targets", () => {
-  for (const path of ["/application", "/settings", "/settings/team", "/connections/etsy"]) assert.equal(safeReturnPath(path), path);
+  for (const path of ["/application", "/settings", "/settings/team", "/connections/etsy", "/fulfillment", "/fulfillment/new", "/fulfillment/settings", "/suppliers", "/suppliers/bp"]) assert.equal(safeReturnPath(path), path);
+  for (const path of ["/suppliers/unknown", "/suppliers/bp?next=evil", "/suppliers/../login"]) assert.equal(safeReturnPath(path), "/application");
   for (const unsafe of ["//evil.example.test", "https://evil.example.test", "/settings?next=evil", "/settings#x", "/%73ettings", "/settings/../login", "/connections/etsy?token=sample", "/connections/etsy/callback", "/connections/etsy#sample", null]) {
     assert.equal(safeReturnPath(unsafe), "/application");
   }

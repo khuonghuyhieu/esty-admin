@@ -61,8 +61,10 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
     if (!navigator.locks) throw new FulfillmentFailure("unavailable");
     return navigator.locks.request("lovora-app-session", { mode: "exclusive", signal }, perform);
   }
+  const readAssignment = (supplier: Schemas["FulfillmentAssignment"]["supplier"]) =>
+    request<Schemas["FulfillmentAssignment"]>(`suppliers/${supplier}/assignment`);
   async function configuration(): Promise<Configuration> {
-    const assignment = await request<Schemas["FulfillmentAssignment"]>("suppliers/bp/assignment");
+    const assignment = await readAssignment("bp");
     const connection = await request<Schemas["EtsyConnection"]>("/api/app/integrations/etsy");
     const active = assignment.enabled && !!assignment.shopId && connection.state === "active" && connection.shopId === assignment.shopId;
     const [mappings, artwork, catalog] = active ? await Promise.all([
@@ -80,6 +82,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
   }
   return {
     configuration,
+    readAssignment,
     catalogPage: (offset: number) => request<Schemas["FulfillmentCatalog"]>(`suppliers/bp/catalog?offset=${offset}&limit=100`),
     saveConfiguration: async (config: Configuration, section: "assignment" | "rules" | "artwork") => {
       if (section === "assignment") {

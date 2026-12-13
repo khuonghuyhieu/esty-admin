@@ -28,8 +28,11 @@ const server = createServer((request, response) => {
   response.setHeader("cache-control", "private, no-store");
   response.setHeader("content-type", "application/json");
   if (request.url === "/v1/app/me" && request.method === "GET"
-    && request.headers.authorization === `Bearer ${fixture.webEnv.APP_API_TECHNICAL_KEY}` && request.headers["x-app-access-token"] === fixture.accessToken) {
-    response.end(JSON.stringify(me));
+    && request.headers.authorization === `Bearer ${fixture.webEnv.APP_API_TECHNICAL_KEY}`
+    && [fixture.accessToken, `${fixture.accessToken}-member`].includes(request.headers["x-app-access-token"])) {
+    response.end(JSON.stringify(request.headers["x-app-access-token"] === fixture.accessToken ? me : {
+      ...me, membership: { ...me.membership, role: "member" }, capabilities: ["profile.read.self", "workspace.read"],
+    }));
   } else { response.statusCode = 403; response.end(JSON.stringify({ code: "forbidden", requestId: "12121212-0000-4000-8000-000000000002" })); }
 });
 server.listen(4322, "127.0.0.1", () => console.log(JSON.stringify({ ready: true, fixture: join(directory, "fixture.json"), port: 4322, network: "loopback-only synthetic session" })));

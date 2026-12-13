@@ -10,10 +10,10 @@ import styles from "./fulfillment.module.css";
 
 export function FulfillmentFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { navigate, view } = useAppSession();
+  const { navigate } = useAppSession();
   return <div className={styles.root}>
-    <nav className={styles.tabs} aria-label="Fulfillment">
-      {([['/fulfillment', 'Export history'], ['/fulfillment/new', 'Create export'], ['/fulfillment/settings', 'BP settings']] as const).filter(([path]) => path !== '/fulfillment/settings' || view.me?.membership.role === 'owner').map(([path, label]) =>
+    <nav className={styles.tabs} aria-label="Orders">
+      {([['/fulfillment', 'Export history'], ['/fulfillment/new', 'Create export']] as const).map(([path, label]) =>
         <Link key={path} href={path} prefetch={false} aria-current={pathname === path ? "page" : undefined} onNavigate={event => { event.preventDefault(); navigate(path); }}>{label}</Link>)}
     </nav>
     {children}
