@@ -356,7 +356,8 @@ test("chart values and every table column are reachable without page overflow", 
   await expect(data.getByRole("row", { name: "Jun 22 1,842 47", exact: true })).toBeVisible();
   const scroll = page.getByRole("region", { name: "Whiteboard projects table, scroll for all columns" });
   await scroll.focus();
-  expect(await scroll.evaluate((element) => parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(3);
+  await expect(scroll).toBeFocused();
+  await expect(scroll).not.toHaveCSS("box-shadow", "none");
   const first = page.getByRole("table", { name: "Whiteboard projects", exact: true }).getByRole("columnheader", { name: "Project", exact: true });
   await expect(first).toBeInViewport();
   await scroll.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
@@ -666,7 +667,8 @@ test("foundation direct routes retain noindex, readable reflow and keyboard focu
     for (const field of await page.locator("main input").all()) {
       await field.focus();
       await expect(field).toBeInViewport();
-      expect(await field.evaluate(element => parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(3);
+      await expect(field).toBeFocused();
+      await expect(field).not.toHaveCSS("box-shadow", "none");
     }
     const moving = await page.locator("body *").evaluateAll(elements => elements.some(element => {
       const style = getComputedStyle(element);

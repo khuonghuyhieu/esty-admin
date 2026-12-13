@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -73,7 +74,7 @@ export function Modal({ open, title, children, onClose, drawer = false, returnFo
     return () => { element.close(); document.body.style.overflow = previous; trigger?.focus(); };
   }, [open, returnFocus]);
   return <dialog ref={dialog} className={`${styles.modal} ${drawer ? styles.drawer : ""}`} aria-label={title} onCancel={event => { event.preventDefault(); onClose(); }} onClose={onClose}>
-    <div className={styles.sectionHeading}><h2>{title}</h2><button type="button" onClick={onClose} aria-label={`Close ${title}`}>Close</button></div>
+    <div className={styles.sectionHeading}><h2>{title}</h2><Button type="button" onClick={onClose} aria-label={`Close ${title}`}>Close</Button></div>
     {open ? children : null}
   </dialog>;
 }

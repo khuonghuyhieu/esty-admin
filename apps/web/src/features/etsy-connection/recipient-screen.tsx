@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input, Panel, adminClass, adminSurface } from "@/components/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RecipientSecret } from "./recipient-secret";
 import styles from "./etsy-connection.module.css";
@@ -45,16 +46,16 @@ export function EtsyRecipientScreen() {
     }
   }
 
-  return <main id="main-content" className={`${styles.screen} ${styles.recipient}`}>
-    <section className={styles.card} aria-labelledby="etsy-recipient-title">
+  return <main id="main-content" {...adminSurface} className={`${adminClass} ${styles.screen} ${styles.recipient}`}>
+    <Panel className={styles.card} aria-labelledby="etsy-recipient-title">
       <h1 id="etsy-recipient-title">Connect your Etsy shop</h1>
       <p>Review access on Etsy only if you operate the intended shop and trust the person who shared this private invitation.</p>
       {working ? <p role="status">Preparing Etsy’s consent page… No request will retry automatically.</p> : phase === "checking" ? <p role="status">Checking this invitation link…</p> : phase === "ready" ? <form onSubmit={event => { event.preventDefault(); void start(); }}>
         <p>Lovora will request read access to shop information, listings and orders. Opening this page does not connect a shop. For reauthorization, use the same Etsy account and shop. You do not need to sign in to Lovora.</p>
-        <label className={styles.confirmation}><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />I operate this shop and want to review its access request on Etsy.</label>
-        <div className={styles.actions}><button type="submit" className={styles.primary} disabled={!confirmed}>Continue to Etsy</button></div>
+        <label className={styles.confirmation}><Input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />I operate this shop and want to review its access request on Etsy.</label>
+        <div className={styles.actions}><Button type="submit" className={styles.primary} disabled={!confirmed}>Continue to Etsy</Button></div>
       </form> : <p role="alert">{message || "This invitation is unavailable on this page. Ask the workspace Owner for a current private link. No connection has been established by opening this page."}</p>}
       {phase !== "checking" && <p className={styles.help}>The link was removed from the address bar. It is not saved in browser storage. Never share Etsy passwords or authorization codes in chat.</p>}
-    </section>
+    </Panel>
   </main>;
 }

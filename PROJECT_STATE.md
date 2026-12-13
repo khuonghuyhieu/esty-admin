@@ -1,5 +1,14 @@
 # Current handoff
 
+## Compact Admin UI — READY_FOR_REVIEW
+
+Base `ebaa625`, branch `feat/admin-compact-ui`. [Shared controls and usage](apps/web/AGENTS.md#compact-admin-ui) now cover the dashboard, session gates, login, settings, team, Etsy and fulfillment, including file Review and native dialogs. No page scaling. Owner visual approval and independent review pending.
+
+- Local locked install, lint, typecheck and production build including codegen check passed. Node 26.10.0 emitted engine warnings (target 24); pinned Next 16.4.3 stopped the first build attempt with a security advisory, then built on retry. No dependency upgrade.
+- 167 focused functional/site tests passed. Chromium against the production build with synthetic 012 session and fixture responses on loopback: 33 public and 30 fulfillment cases covered at 1440, 390 and 360px. The last combined run passed 62/63; one XLSX screenshot reset raced animated reverse scrolling. Moved the screenshot before keyboard scrolling and reran all six CSV/XLSX cases successfully, retaining the forward-scroll and stable-width assertions. Lint and typecheck passed again.
+- Additional synthetic Playwright checks passed at all three widths for login, dashboard, mobile drawer where applicable, settings and Etsy details, including keyboard focus, Escape return, dialog wheel scrolling and page overflow. Native horizontal thumb drag and touch swipe moved the projects table. OS/browser settings determine overlay availability; classic scrollbars keep a stable gutter, and touch/forced colors use native controls. No custom drag layer.
+- Local evidence in `/tmp/compact-ebaa625/`: `before-` and `after-` captures for `desktop` (1440×1000), `approx80` (1800×1250 at device scale 0.8, not actual Chrome zoom) and `mobile` (390×844); `before-*-reference.png` is the external application reference. See `pack-final/` for file Review and `results/` for picker and drawer screenshots. Landing and privacy were byte-identical at desktop and mobile; approximate-80 landing had a 1×15px difference bounding box. No live integrations, full backend-dependent session/Etsy suites, hosted checks or deployment.
+
 ## Etsy shipping presence diagnostic
 
 The Owner-only endpoint test page adds a receipt-ID shipping check. It compares the exact receipt with one bounded receipt-list request and displays field presence. See the [implementation and verification scope](specs/010-etsy-connectivity/plan.md#shipping-presence-diagnostic--bounded-owner-action). Local suites, builds and browser verification were omitted at the Owner's request. Live verification follows API and web deployment.

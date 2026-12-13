@@ -99,12 +99,30 @@ for (const extension of ["csv", "xlsx"]) test(`Pack ${extension} uses saved exac
   await expect(page.getByText("Original variations: Pack:1,Unknown:keep")).toBeVisible();
   const manual = page.getByLabel("Lineitem sku for item 9100000002", { exact: true });
   await expect(manual).toHaveAccessibleDescription(/Invalid or ambiguous/);
+  await manual.click();
+  await expect(manual).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(manual).toBeFocused();
+  await expect(manual).not.toHaveCSS("box-shadow", "none");
+  await expect(manual).toHaveAttribute("aria-invalid", "true");
   await manual.fill("MANUAL");
   await expect(manual).toHaveAttribute("aria-invalid", "false");
   await page.getByLabel("Use automatic Lineitem sku for item 9100000002").click();
   await expect(manual).toHaveAccessibleDescription(/Invalid or ambiguous/);
   expect(fixture.drafts.size).toBe(0);
+  const review = page.getByRole("region", { name: "Editable export preview" });
+  await review.focus();
+  await review.evaluate(element => { element.scrollLeft = 0; });
+  await expect.poll(() => review.evaluate(element => element.scrollLeft)).toBe(0);
   await screenshot(page, info.outputPath("pack-review.png"));
+  const width = await review.evaluate(element => element.clientWidth);
+  await review.press("ArrowRight");
+  await expect.poll(() => review.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  expect(await review.evaluate(element => element.clientWidth)).toBe(width);
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(review).toHaveCSS("outline-style", "solid");
+  await page.emulateMedia({ forcedColors: "none" });
 });
 
 test("Owner settings save independently, preserve code01, resolve variants, reject duplicate rules and preview catalog", async ({ page }, info) => {
@@ -192,6 +210,10 @@ test("per-item selection, shared edits, automatic restore, confirmation and byte
   const card = page.getByRole("button", { name: /BurgerPrints.*2 items.*View items/ });
   await card.click(); await expect(page.getByRole("dialog", { name: "Export details" })).toBeVisible();
   await screenshot(page, info.outputPath("history-drawer.png"));
+  const drawer = page.getByRole("dialog", { name: "Export details" });
+  await drawer.hover();
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => drawer.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
   const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click();
   expect(readFileSync((await (await original).path())!)).toEqual(bytes);
   await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).not.toBeVisible(); await expect(card).toBeFocused();

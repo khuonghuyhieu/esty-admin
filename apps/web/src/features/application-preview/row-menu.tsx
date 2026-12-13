@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui";
 import { useEffect, useId, useRef } from "react";
 import { Icon } from "./icon";
 import styles from "./application-preview.module.css";
@@ -56,9 +57,9 @@ export function RowMenu({ title, open, onOpenChange }: { title: string; open: bo
   }, [open, onOpenChange]);
 
   return <>
-    <button ref={trigger} type="button" className={styles.rowTrigger} aria-label={`Actions for ${title}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { initialItem.current = 0; onOpenChange(!open); }} onKeyDown={(event) => {
+    <Button ref={trigger} type="button" className={styles.rowTrigger} aria-label={`Actions for ${title}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { initialItem.current = 0; onOpenChange(!open); }} onKeyDown={(event) => {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); initialItem.current = event.key === "ArrowUp" ? actions.length - 1 : 0; onOpenChange(true); }
-    }}><Icon name="more" size={16} /></button>
+    }}><Icon name="more" size={16} /></Button>
     {open ? <div id={id} ref={menu} className={styles.rowMenu} role="menu" aria-label={`Actions for ${title}`} onKeyDown={(event) => {
       const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
       const index = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -75,7 +76,7 @@ export function RowMenu({ title, open, onOpenChange }: { title: string; open: bo
         next?.focus();
       }
     }}>
-      {actions.map((action) => <button key={action.label} type="button" role="menuitem" tabIndex={-1} onClick={(event) => event.preventDefault()}><Icon name={action.icon} size={16} />{action.label}</button>)}
+      {actions.map((action) => <Button key={action.label} type="button" role="menuitem" tabIndex={-1} onClick={(event) => event.preventDefault()}><Icon name={action.icon} size={16} />{action.label}</Button>)}
     </div> : null}
   </>;
 }

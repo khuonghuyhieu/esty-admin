@@ -1,5 +1,7 @@
 # Implementation instructions
 
+**Mandatory for Admin UI:** Read [the web UI rules](apps/web/AGENTS.md#compact-admin-ui) before editing. Inspect shared primitives and scoped tokens first; preserve the public website.
+
 1. The repository root is the `esty-admin/` directory; open it directly in Codex and run Git and development commands there. Do not create another nested checkout. Read `PROJECT_STATE.md`, then `specs/architecture.md`. Read only affected source/skills after that; do not rescan accounts or archived planning by default.
 2. ARCH-001 is the technical context. Keep changing progress in PROJECT_STATE and commands in README. Update existing Notion tasks with decisions/evidence; do not create duplicate trackers or specs.
 3. Current owner decisions: keep FE and BE hosting on existing Vercel projects; the owner superseded the Render plan on 2026-10-29 to avoid another management platform. Preserve NestJS, Supabase local/cloud direction, versioned migration work and final https://api.lovora.us testing target. Stop Render onboarding and do not execute Render-only release/configuration instructions. Vercel artifact/release/access/domain alignment and Hobby use eligibility remain unverified; personal account status does not settle commercial-use terms. No paid upgrade/payment method/trial, destructive cleanup, secret read/overwrite or deployment is implied. Feature001 owns the adaptation scope and actual evidence.
