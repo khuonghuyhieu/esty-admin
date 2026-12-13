@@ -130,7 +130,7 @@ test("local file mapping requires one exact subset rule and preserves the artwor
   assert.equal(row.cells.E.value, "BP-EXACT"); assert.equal(row.cells.E.source, "Configuration");
   assert.equal(row.cells.O.value, "https://assets.example.test/front-01.png");
   assert.equal(row.cells.H.value, "12 Example Lane, Unit 02"); assert.equal(row.cells.K.value, "01234");
-  assert.equal(row.cells.Q.value, ""); assert.ok(row.cells.Q.issue); assert.ok(row.cells.AO.issue);
+  assert.deepEqual(row.cells.Q, { value: config.artwork[0].url, source: "Configuration" }); assert.ok(row.cells.AO.issue);
   config.rules.push({ variants: [{ option: "Colors", value: "Pepper" }], sku: "BP-AMBIGUOUS" });
   row = fileReviewRows([item], config, {})[0]; assert.equal(row.cells.E.value, ""); assert.match(row.cells.E.issue!, /Multiple/);
   config.rules = [{ variants: [{ option: "Colors", value: "pepper" }], sku: "BP-WRONG-CASE" }];
@@ -140,6 +140,26 @@ test("local file mapping requires one exact subset rule and preserves the artwor
   item.sku = "Shirt-Unknown_02-BP"; assert.ok(fileReviewRows([item], config, {})[0].cells.O.issue);
   row = fileReviewRows([item], config, { "item:9100000001:O": "https://assets.example.test/manual-front.png" })[0];
   assert.equal(row.cells.O.value, "https://assets.example.test/manual-front.png"); assert.equal(row.cells.O.source, "Manual"); assert.equal(row.cells.O.issue, undefined);
+});
+
+test("file Q uses only the exact artwork rule, independently of manual O and Q corrections", () => {
+  const item = localItem(), config = localConfiguration();
+  const mockup = "https://assets.example.test/mockup-01.png", manual = "https://assets.example.test/manual.png";
+  config.artwork[1].mockupFrontUrl = "https://assets.example.test/mockup-1.png";
+  const edits = { "item:9100000001:O": manual, "receipt:8100000001:AO": "standard" };
+  assert.equal(fileReviewRows([item], config, edits)[0].cells.Q.value, config.artwork[0].url);
+  config.artwork[0].mockupFrontUrl = mockup;
+  const rows = fileReviewRows([item], config, { "receipt:8100000001:AO": "standard" });
+  assert.deepEqual(rows[0].cells.Q, { value: mockup, source: "Configuration" });
+  assert.equal(rows[0].cells.O.value, config.artwork[0].url);
+  assert.equal(finalizedFileRows(rows)[0].values.Q, mockup);
+  config.artwork[0].mockupFrontUrl = "https://localhost/mockup.png";
+  assert.ok(configurationIssue(config));
+  assert.ok(fileReviewRows([item], config, {})[0].cells.Q.issue);
+  item.sku = "Tank-Studio_02-BP";
+  const missing = fileReviewRows([item], config, edits)[0].cells.Q;
+  assert.equal(missing.value, ""); assert.ok(missing.issue);
+  assert.deepEqual(fileReviewRows([item], config, { ...edits, "item:9100000001:Q": manual })[0].cells.Q, { value: manual, source: "Manual" });
 });
 
 test("local manual edits share receipt fields, isolate item fields and restore automatic values immediately", () => {

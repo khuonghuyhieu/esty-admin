@@ -72,6 +72,19 @@ test("mapping JSON retains exact and legacy rules, ignored labels and purchased 
   assert.deepEqual((await preview.json()).issues, [{ field: "E", code: "ambiguous_variant_rule" }]);
 });
 
+test("artwork replacement forwards a file mockup and clears it by omission", async () => {
+  const design = { code: "01", url: "https://assets.example.test/design.png" };
+  for (const entry of [{ ...design, mockupFrontUrl: "https://assets.example.test/mockup.png" }, design]) {
+    const update = { expectedRevision: 1, entries: [entry] };
+    const saved = await handleFulfillmentRequest(request("suppliers/bp/artwork", "PUT", update), environment, async (_, init) => {
+      assert.deepEqual(JSON.parse(String(init!.body)), update);
+      return Response.json({ revision: 2, entries: [entry] });
+    });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), { revision: 2, entries: [entry] });
+  }
+});
+
 test("canonical responses reject extra private data, malformed bodies, redirects and wrong identities", async () => {
   for (const response of [Response.json({ ...assignment, secret: "do-not-disclose" }), Response.json({ ...assignment, revision: "1" }), new Response("do-not-disclose", { status: 502 }), Response.json({}, { status: 307, headers: { location: "https://evil.test" } }), Response.json({ code: "forbidden", requestId: id }, { status: 409 })]) {
     const result = await handleFulfillmentRequest(request("suppliers/bp/assignment"), environment, async () => response);

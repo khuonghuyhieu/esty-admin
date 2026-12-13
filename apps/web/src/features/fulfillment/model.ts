@@ -32,7 +32,7 @@ export function decodeLabel(value: string): string {
     return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : all;
   }).normalize("NFC").trim();
 }
-export interface Artwork { code: string; url: string }
+export type Artwork = components["schemas"]["FulfillmentArtworkEntry"];
 export interface CatalogItem { sku: string; product: string; facility: string; color: string; size: string }
 export interface Configuration {
   revision: number; mappingRevision: number; artworkRevision: number; catalogRevision: number; connectionRevision: number; shops: Shop[]; shopId: string | null; enabled: boolean;
@@ -74,6 +74,14 @@ export function validateCell(field: Field, value: string): string | null {
   }
   return null;
 }
+export function artworkUrlIssue(value: string): string | null {
+  const basic = validateCell("O", value);
+  if (basic) return basic;
+  if (value.length > 2048 || !value.isWellFormed()) return "Use valid text no longer than 2,048 characters.";
+  const url = new URL(value);
+  if (url.hash || url.port || url.hostname === "localhost" || !url.hostname.includes(".") || /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[")) return "Use a public HTTPS asset URL without a port or fragment.";
+  return null;
+}
 export function configurationIssue(config: Configuration): string | null {
   if (config.enabled && !config.shopId) return "Choose a connected shop for this assignment.";
   const rules = new Set<string>(), codes = new Set<string>();
@@ -97,8 +105,12 @@ export function configurationIssue(config: Configuration): string | null {
     if (!artwork.code.trim() || artwork.code !== artwork.code.trim()) return "Enter an artwork code without surrounding spaces.";
     if (codes.has(artwork.code)) return "Duplicate artwork code. Keep one front artwork URL per code.";
     codes.add(artwork.code);
-    const issue = validateCell("O", artwork.url);
-    if (issue) return issue;
+    const issue = artworkUrlIssue(artwork.url);
+    if (issue) return `Design Front URL: ${issue}`;
+    if (artwork.mockupFrontUrl !== undefined) {
+      const mockupIssue = artworkUrlIssue(artwork.mockupFrontUrl);
+      if (mockupIssue) return `Mockup Front URL: ${mockupIssue}`;
+    }
   }
   return null;
 }

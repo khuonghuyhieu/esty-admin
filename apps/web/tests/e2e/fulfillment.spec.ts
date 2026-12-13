@@ -61,16 +61,41 @@ for (const extension of ["csv", "xlsx"]) test(`Pack ${extension} uses saved exac
   await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
   expect(fixture.mappings.rules[0]).toEqual({ matchMode: "exact", ignoredLabels: ["Enter Your Name"], sku: "USTG5000-AshGrey-S",
     variants: [{ name: "Pack", value: "No Box - Pack 1" }, { name: "Style", value: "Heart shape & Blue" }] });
+  const mockup = "https://assets.example.test/file-mockup.png";
+  const optional = page.getByLabel("Artwork 1 Mockup Front URL");
+  await optional.fill(mockup);
+  await page.getByRole("button", { name: "Save artwork" }).click();
+  await expect(page.getByRole("status").first()).toContainText("Artwork saved");
+  await page.reload();
+  await expect(optional).toHaveValue(mockup);
+  if (extension === "csv") {
+    await optional.clear();
+    await page.getByRole("button", { name: "Save artwork" }).click();
+    await expect(page.getByRole("status").first()).toContainText("Artwork saved");
+    expect(fixture.artwork.entries[0]).not.toHaveProperty("mockupFrontUrl");
+  }
   await screenshot(page, info.outputPath("exact-settings.png"));
   await page.goto("/fulfillment/new");
   await page.getByLabel("Import Etsy file").check();
   const rows = [syntheticFileRows[0].with(6, "Pack:No Box - Pack 1,Style:Heart shape &amp; Blue,Enter Your Name:Owen"), syntheticFileRows[1].with(6, "Pack:1,Unknown:keep")];
+  rows[1][3] = "Patch-Studio_02-BP";
   await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({ name: `pack.${extension}`, mimeType: "application/octet-stream",
     buffer: extension === "csv" ? Buffer.from(syntheticCsv(rows)) : Buffer.from(syntheticWorkbook(rows)) });
   for (const row of rows) await page.getByLabel(`Select ${row[1]} (${row[4]})`).check();
   await page.getByRole("button", { name: "Review selected items" }).click();
   await expect(page.getByLabel("Lineitem sku for item 9100000001")).toHaveValue("USTG5000-AshGrey-S");
   await expect(page.getByLabel("Design front url for item 9100000001")).toHaveValue(fixture.artwork.entries[0].url);
+  const automatic = extension === "csv" ? fixture.artwork.entries[0].url : mockup;
+  const q = page.getByLabel("Mockup front url for item 9100000001", { exact: true });
+  await expect(q).toHaveValue(automatic);
+  await q.fill("https://assets.example.test/manual.png");
+  await page.getByLabel("Use automatic Mockup front url for item 9100000001").click();
+  await expect(q).toHaveValue(automatic);
+  const missing = page.getByLabel("Mockup front url for item 9100000002", { exact: true });
+  await expect(missing).toHaveValue("");
+  await expect(missing).toHaveAttribute("aria-invalid", "true");
+  await missing.fill("https://assets.example.test/manual.png");
+  await expect(missing).toHaveAttribute("aria-invalid", "false");
   await expect(page.getByText("Original variations: Pack:1,Unknown:keep")).toBeVisible();
   const manual = page.getByLabel("Lineitem sku for item 9100000002", { exact: true });
   await expect(manual).toHaveAccessibleDescription(/Invalid or ambiguous/);
@@ -96,7 +121,7 @@ test("Owner settings save independently, preserve code01, resolve variants, reje
   await page.getByLabel("Rule 1 BP SKU", { exact: true }).fill("SYNTH-UPDATED-M");
   await page.getByRole("button", { name: "Save variant rules", exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
-  await page.getByLabel("Artwork 1 URL", { exact: true }).fill("https://assets.example.test/new-artwork.png");
+  await page.getByLabel("Artwork 1 Design Front URL", { exact: true }).fill("https://assets.example.test/new-artwork.png");
   await page.getByRole("button", { name: "Save artwork", exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText("Artwork saved");
   expect(fixture.artwork.entries[0].code).toBe("01");
@@ -132,7 +157,10 @@ test("Owner settings save independently, preserve code01, resolve variants, reje
 });
 
 test("per-item selection, shared edits, automatic restore, confirmation and byte-identical history download", async ({ page }, info) => {
-  const fixture = await boundary(page); await choose(page, fixture);
+  const fixture = await boundary(page);
+  fixture.artwork.entries[0].mockupFrontUrl = "https://assets.example.test/file-only.png";
+  await choose(page, fixture);
+  await expect(page.getByLabel(`Mockup front url for item ${fixture.orders[0].items[0].transactionId}`, { exact: true })).toHaveValue("https://assets.example.test/purchased-mockup.jpg");
   await expect(page.locator("tbody tr")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
   await correct(page, fixture);

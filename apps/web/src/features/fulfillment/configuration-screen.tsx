@@ -29,7 +29,7 @@ function ConfigurationEditor({ generation }: { generation: string }) {
   }
   if (denied) return <Notice message={message} />;
   return <>
-    <div className={styles.intro}><div><h2>BurgerPrints settings</h2><p>Two reusable inputs: a BP SKU for each variant combination, and a front artwork URL for each design code.</p></div><span className={styles.badge}>Owner only</span></div>
+    <div className={styles.intro}><div><h2>BurgerPrints settings</h2><p>Map variant combinations to BP SKUs and design codes to artwork.</p></div><span className={styles.badge}>Owner only</span></div>
     <Notice message={message} busy={busy} />
     {!draft ? <button type="button" disabled={busy} onClick={() => void run(client => client.configuration(), value => { setSaved(value); setDraft(value); })}>Check availability</button> : <>
       <form ref={form} noValidate onSubmit={event => {
@@ -94,11 +94,13 @@ function ConfigurationEditor({ generation }: { generation: string }) {
           <button type="submit" value="rules" className={styles.primary}>Save variant rules</button>
         </fieldset>
         <fieldset disabled={busy || !saved?.enabled || !saved?.shopId} className={styles.panel}>
-          <legend>Front artwork <span className={styles.column}>Column O</span></legend>
-          <p>Use a team-produced print file, not the purchased-item mockup. Codes are text: 01 is not 1.</p>
-          {draft.artwork.map((entry, index) => <div key={index} className={styles.variant}>
+          <legend>Front artwork <span className={styles.column}>Columns O and Q</span></legend>
+          <p>Use a print file for Design Front URL. Codes are text: 01 is not 1.</p>
+          <p>CSV and XLSX imports use Mockup Front URL for column Q. Leave it blank to use Design Front URL. Direct Etsy orders still use the purchased-item mockup.</p>
+          {draft.artwork.map((entry, index) => <div key={index} className={styles.actions}>
             <label className={styles.field}>Design code<input aria-label={`Artwork ${index + 1} code`} name={`code-${index}`} autoComplete="off" spellCheck={false} required value={entry.code} onChange={event => update({ artwork: draft.artwork.map((row, i) => i === index ? { ...row, code: event.target.value } : row) })} placeholder="01…" /></label>
-            <label className={styles.field}>Front artwork HTTPS URL<input aria-label={`Artwork ${index + 1} URL`} name={`artwork-${index}`} type="url" autoComplete="off" spellCheck={false} required value={entry.url} onChange={event => update({ artwork: draft.artwork.map((row, i) => i === index ? { ...row, url: event.target.value } : row) })} /></label>
+            <label className={styles.field}>Design Front URL<input aria-label={`Artwork ${index + 1} Design Front URL`} name={`artwork-${index}`} type="url" autoComplete="off" spellCheck={false} required value={entry.url} onChange={event => update({ artwork: draft.artwork.map((row, i) => i === index ? { ...row, url: event.target.value } : row) })} /></label>
+            <label className={styles.field}>Mockup Front URL (optional)<input aria-label={`Artwork ${index + 1} Mockup Front URL`} name={`mockup-${index}`} type="url" autoComplete="off" spellCheck={false} value={entry.mockupFrontUrl ?? ""} onChange={event => update({ artwork: draft.artwork.map((row, i) => i === index ? { ...row, mockupFrontUrl: event.target.value || undefined } : row) })} /></label>
             <button type="button" onClick={() => update({ artwork: draft.artwork.filter((_, i) => i !== index) })}>Remove artwork {index + 1}</button>
           </div>)}
           <button type="button" onClick={() => update({ artwork: [...draft.artwork, { code: "", url: "" }] })}>Add artwork</button>

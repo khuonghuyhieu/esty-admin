@@ -143,6 +143,7 @@ export function fulfillmentLiveTests() {
       await expect(cell("Shipping Zip")).toHaveValue("01234"); await expect(cell("Shipping Address1")).toHaveValue("123 Fixture Street, Unit 02");
       await expect(cell("Lineitem sku")).toHaveValue("SYNTHETIC-BP-M-BLUE");
       await expect(cell("Design front url")).toHaveValue("https://assets.example.invalid/front-01.png");
+      await expect(cell("Mockup front url")).toHaveValue("https://assets.example.invalid/front-01.png");
       await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
       await cell("Shipping City").fill("Manual City");
       await expect(cell("Shipping City", item(0, 1))).toHaveValue("Manual City");
@@ -464,7 +465,7 @@ export function fulfillmentLiveTests() {
       await page.getByLabel("Rule 1 BP SKU", { exact: true }).fill("SYNTHETIC-BP-M-BLUE");
       await page.getByRole("button", { name: "Save variant rules", exact: true }).click(); await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
       await page.getByRole("button", { name: "Add artwork", exact: true }).click();
-      await page.getByLabel("Artwork 1 code", { exact: true }).fill("01"); await page.getByLabel("Artwork 1 URL", { exact: true }).fill("https://assets.example.invalid/front-01.png");
+      await page.getByLabel("Artwork 1 code", { exact: true }).fill("01"); await page.getByLabel("Artwork 1 Design Front URL", { exact: true }).fill("https://assets.example.invalid/front-01.png");
       await page.getByRole("button", { name: "Save artwork", exact: true }).click(); await expect(page.getByRole("status").first()).toContainText("Artwork saved");
       await page.getByLabel("Sample option 1", { exact: true }).fill("Size"); await page.getByLabel("Sample value 1", { exact: true }).fill("M");
       await page.getByRole("button", { name: "Add sample option" }).click(); await page.getByLabel("Sample option 2", { exact: true }).fill("Color"); await page.getByLabel("Sample value 2", { exact: true }).fill("Blue");
