@@ -102,6 +102,7 @@
       "variants",
       "sku"
     ],
+    "description": "Omitted matchMode preserves subset matching. Exact requires all and only the configured pairs after removing explicitly ignored source labels. Labels and values are entity-decoded once, NFC-normalized, trimmed and case-sensitive. Ignored labels must be unique and disjoint from required labels. Multiple matching rules are ambiguous.",
     "properties": {
       "variants": {
         "type": "array",
@@ -115,6 +116,23 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 256
+      },
+      "matchMode": {
+        "type": "string",
+        "enum": [
+          "subset",
+          "exact"
+        ]
+      },
+      "ignoredLabels": {
+        "type": "array",
+        "description": "Exact mode only.",
+        "maxItems": 10,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
       }
     }
   },

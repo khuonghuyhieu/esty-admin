@@ -52,6 +52,26 @@ test("upstream credential isolation and exact confirmation survive outcome-unkno
   assert.equal(calls, 1); assert.equal(result.status, 503); assert.equal((await result.json()).code, "outcome_unknown");
 });
 
+test("mapping JSON retains exact and legacy rules, ignored labels and purchased punctuation", async () => {
+  const pack = { name: "Pack", value: "No Box - Pack 1" };
+  const rules = [{ sku: "USTG5000-AshGrey-S", variants: [pack] },
+    { sku: "HEART", matchMode: "exact", ignoredLabels: ["Enter Your Name"], variants: [pack, { name: "Style", value: "Heart shape & Blue" }] }];
+  const update = { expectedRevision: 1, rules };
+  const saved = await handleFulfillmentRequest(request("suppliers/bp/mappings", "PUT", update), environment, async (_, init) => {
+    assert.deepEqual(JSON.parse(String(init!.body)), update);
+    return Response.json({ revision: 2, rules });
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { revision: 2, rules });
+  const input = { etsySku: "Shirt-Collection_01-BP", variants: [{ name: "Enter Your Name", value: "Owen: Jr., III" }, ...rules[1].variants] };
+  const preview = await handleFulfillmentRequest(request("suppliers/bp/mappings/preview", "POST", input), environment, async (_, init) => {
+    assert.deepEqual(JSON.parse(String(init!.body)), input);
+    return Response.json({ revision: 2, sku: "", designCode: "01", artworkUrl: "https://assets.example.test/front.png", issues: [{ field: "E", code: "ambiguous_variant_rule" }] });
+  });
+  assert.equal(preview.status, 200);
+  assert.deepEqual((await preview.json()).issues, [{ field: "E", code: "ambiguous_variant_rule" }]);
+});
+
 test("canonical responses reject extra private data, malformed bodies, redirects and wrong identities", async () => {
   for (const response of [Response.json({ ...assignment, secret: "do-not-disclose" }), Response.json({ ...assignment, revision: "1" }), new Response("do-not-disclose", { status: 502 }), Response.json({}, { status: 307, headers: { location: "https://evil.test" } }), Response.json({ code: "forbidden", requestId: id }, { status: 409 })]) {
     const result = await handleFulfillmentRequest(request("suppliers/bp/assignment"), environment, async () => response);

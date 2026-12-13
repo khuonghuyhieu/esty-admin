@@ -4,8 +4,9 @@ import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.
 import { configurationIssue, editKey, fields, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
 import type { components } from "../../src/lib/api/generated.ts";
 import { fileCellIssue, fileReviewRows, finalizedFileRows } from "../../src/features/fulfillment/file-review.ts";
-import { normalizeEtsyRows, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
-import { etsyHeaders, syntheticFileRows } from "../e2e/etsy-file-fixture.ts";
+import { normalizeEtsyRows, parseEtsyCsv, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
+import { parseEtsyWorkbook } from "../../src/features/fulfillment/etsy-workbook.ts";
+import { etsyHeaders, syntheticCsv, syntheticFileRows, syntheticWorkbook } from "../e2e/etsy-file-fixture.ts";
 
 test("catalog CSV preserves quoted commas, escaped quotes, Unicode and leading zeroes", () => {
   assert.deepEqual(parseCatalog('sku,product,facility,color,size\r\n001,"Tee, \"\"été\"\"",Test,Natural,M\r\n'), [{ sku: "001", product: 'Tee, "été"', facility: "Test", color: "Natural", size: "M" }]);
@@ -49,6 +50,78 @@ function localConfiguration(): Configuration {
     artwork: [{ code: "01", url: "https://assets.example.test/front-01.png" }, { code: "1", url: "https://assets.example.test/front-1.png" }] };
 }
 function localItem(): FileItem { return normalizeEtsyRows([etsyHeaders, syntheticFileRows[0]]).items[0]; }
+
+test("Pack JSON and file vectors preserve a literal ampersand and vary only explicitly ignored personalization", async () => {
+  const config = localConfiguration();
+  const pack = { option: "Pack", value: "No Box - Pack 1" }, style = { option: "Style", value: "Heart shape & Blue" };
+  const sku = "USTG5000-AshGrey-S";
+  const examples = [
+    ["Pack:No Box - Pack 1", [pack]],
+    ["Pack:No Box - Pack 1,Style:Heart shape &amp; Blue,Enter Your Name:Owen", [pack, style, { option: "Enter Your Name", value: "Owen" }]],
+    ["Enter Your Name:June: Jr.,Style:Heart shape & Blue,Pack:No Box - Pack 1", [{ option: "Enter Your Name", value: "June: Jr." }, style, pack]],
+  ] as const;
+  for (const [raw, pairs] of examples) {
+    const rows = [syntheticFileRows[0].with(6, raw)];
+    const workbook = syntheticWorkbook(rows);
+    for (const file of [normalizeEtsyRows(parseEtsyCsv(syntheticCsv(rows))),
+      await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer)]) {
+      const item = file.items[0];
+      assert.deepEqual(item.variants, pairs);
+      config.rules = [{ sku, variants: [pack] }];
+      assert.equal(fileReviewRows([item], config, {})[0].cells.E.value, sku);
+      config.rules[0].matchMode = "exact";
+      assert.equal(fileReviewRows([item], config, {})[0].cells.E.value, pairs.length === 1 ? sku : "");
+      config.rules = [{ sku, variants: [style, pack], matchMode: "exact", ignoredLabels: ["Enter Your Name"] }];
+      assert.equal(fileReviewRows([item], config, {})[0].cells.E.value, pairs.length === 1 ? "" : sku);
+    }
+  }
+});
+
+test("CSV and XLSX map Pack, configured labels and ignored personalization without changing artwork", async () => {
+  const config = localConfiguration();
+  config.rules = [{ matchMode: "exact", ignoredLabels: ["Personalization"], sku: "USTG5000-AshGrey-S",
+    variants: [{ option: "Pack", value: "1" }, { option: "Size", value: "S" }, { option: "Color", value: "Ash Grey" }] },
+    { sku: "CUSTOM", variants: [{ option: "Café & Co", value: "A: B, C&D  / &amp;" }] }];
+  const inputs = [" Size:S,Personalization:42: Ann, Jo &amp; Lee,Pack:1,Color:Ash Grey ", "Cafe\u0301 &amp; Co:A: B, C&amp;D  / &amp;amp;"];
+  const rows = syntheticFileRows.map((row, i) => row.with(6, inputs[i]));
+  const workbook = syntheticWorkbook(rows);
+  const labels = new Set(["Café & Co"]);
+  for (const file of [normalizeEtsyRows(parseEtsyCsv(syntheticCsv(rows)), labels),
+    await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer, labels)]) {
+    const review = fileReviewRows(file.items, config, {});
+    assert.deepEqual(review.map(row => row.cells.E.value), ["USTG5000-AshGrey-S", "CUSTOM"]);
+    assert.equal(review[0].cells.O.value, config.artwork[0].url);
+    assert.equal(file.items[0].rawVariations, inputs[0]);
+    assert.equal(file.items[0].variants[1].value, "42: Ann, Jo & Lee");
+  }
+});
+
+test("exact and legacy rules follow JSON mapping vectors, without precedence or silent fallback", () => {
+  const config = localConfiguration();
+  const exact = { matchMode: "exact" as const, ignoredLabels: ["Personalization", "Note"], sku: "SYNTHETIC-BP-M-BLUE",
+    variants: [{ option: "Color", value: "Blue" }, { option: "Size", value: "M" }] };
+  config.rules = [exact];
+  const item = (raw: string) => normalizeEtsyRows([etsyHeaders, syntheticFileRows[0].with(6, raw)], new Set(["Note"])).items[0];
+  const cell = (raw: string) => fileReviewRows([item(raw)], config, {})[0].cells.E;
+  for (const text of ["Size:M,Color:Blue", "Color:Blue,Size:M,Personalization:A: B, C=D", "Note:Hi,Size:M,Color:Blue"]) assert.equal(cell(text).value, exact.sku);
+  for (const text of ["Color:Blue,Size:M,Style:Other", "Color:Blue", "Size:m,Color:Blue"]) assert.match(cell(text).issue!, /No exact/);
+  assert.match(cell("Color:Blue,Size:M,Personalization:Ann, Jo &amp; Lee: 42").issue!, /Invalid or ambiguous/);
+  const bad = item("Color:Blue,Size:M,Unknown:keep");
+  assert.match(fileReviewRows([bad], config, {})[0].cells.E.issue!, /Invalid or ambiguous/);
+  assert.deepEqual(fileReviewRows([bad], config, { "item:9100000001:E": "MANUAL" })[0].cells.E, { value: "MANUAL", source: "Manual" });
+  config.rules.push({ variants: [exact.variants[0]], sku: "LEGACY" });
+  assert.match(cell("Color:Blue,Size:M").issue!, /Multiple/);
+  assert.equal(cell("Color:Blue,Size:M,Style:Other").value, "LEGACY");
+  for (const ignoredLabels of [[" Color "], ["Café", "Cafe\u0301"], ["&nbsp;"], Array(11).fill("Note"), ["x".repeat(129)]]) {
+    config.rules = [{ ...exact, ignoredLabels }]; assert.ok(configurationIssue(config));
+  }
+  config.rules = [exact, { ...exact, sku: "OTHER", variants: exact.variants.toReversed(), ignoredLabels: [" Note ", "Personalizatio&#110;"] }];
+  assert.match(configurationIssue(config)!, /Duplicate/);
+  config.rules[1] = { ...exact, ignoredLabels: ["Note"] }; assert.equal(configurationIssue(config), null);
+  config.rules[1] = { ...exact, matchMode: "subset" }; assert.ok(configurationIssue(config));
+  config.rules[1] = { variants: exact.variants, sku: "LEGACY" }; assert.equal(configurationIssue(config), null);
+  config.rules[0] = { ...config.rules[1], matchMode: "subset" }; assert.match(configurationIssue(config)!, /Duplicate/);
+});
 
 test("local file mapping requires one exact subset rule and preserves the artwork code", () => {
   const item = localItem(), config = localConfiguration();

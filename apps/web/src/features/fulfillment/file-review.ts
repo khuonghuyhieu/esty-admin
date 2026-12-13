@@ -1,17 +1,9 @@
 import type { components } from "../../lib/api/generated.ts";
-import { editKey, fields, validateCell, type Configuration, type Field, type PreviewRow, type Variant } from "./model.ts";
+import { editKey, fields, validateCell, type Configuration, type Field, type PreviewRow } from "./model.ts";
 import { fileLimits, type FileItem } from "./etsy-file.ts";
 
 export type FileExportRequest = components["schemas"]["FulfillmentFileExportRequest"];
 
-function label(value: string): string {
-  return value.replace(/&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (all, entity: string) => {
-    const named: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
-    if (entity[0] !== "#") return named[entity.toLowerCase()] ?? all;
-    const hex = entity[1]?.toLowerCase() === "x", code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
-    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : all;
-  }).normalize("NFC").trim();
-}
 
 export function fileCellIssue(field: Field, value: string): string | null {
   const basic = validateCell(field, value);
@@ -30,8 +22,15 @@ export function fileCellIssue(field: Field, value: string): string | null {
 
 export function fileReviewRows(items: FileItem[], config: Configuration, edits: Record<string, string | null>): PreviewRow[] {
   return items.map(item => {
-    const variants: Variant[] = item.variants.map(pair => ({ option: label(pair.option), value: label(pair.value) }));
-    const matches = item.variantsUnavailable ? [] : config.rules.filter(rule => rule.variants.every(pair => variants.some(value => value.option === pair.option && value.value === pair.value)));
+    // File parsing and the settings API each normalize once, before comparison.
+    const variants = new Map(item.variants.map(pair => [pair.option, pair.value]));
+    const matches = item.variantsUnavailable ? [] : config.rules.filter(rule => {
+      if (!rule.variants.every(pair => variants.get(pair.option) === pair.value)) return false;
+      if (rule.matchMode !== "exact") return true;
+      let required = variants.size;
+      for (const label of rule.ignoredLabels ?? []) if (variants.has(label)) required--;
+      return required === rule.variants.length;
+    });
     const code = /^[^-]+-[^-]+_([A-Za-z0-9_]+)-BP$/.exec(item.sku)?.[1];
     const shipping = item.shipping, first = shipping.firstLine ?? "", second = shipping.secondLine ?? "";
     const normalizedFirst = first.normalize("NFC").toLowerCase(), normalizedSecond = second.normalize("NFC").toLowerCase();
@@ -45,7 +44,9 @@ export function fileReviewRows(items: FileItem[], config: Configuration, edits: 
     for (const field of fields) {
       const override = edits[editKey(item, field)], manual = typeof override === "string", value = manual ? override : values[field.key];
       let issue = fileCellIssue(field.key, value);
-      if (!manual && field.key === "E" && matches.length !== 1) issue = matches.length ? "Multiple BP rules match. Enter the intended BP SKU." : "No exact BP rule matches. Enter a BP SKU or update settings.";
+      if (!manual && field.key === "E" && matches.length !== 1) issue = item.variantsUnavailable
+        ? "Invalid or ambiguous variations. Check the original text and enter a BP SKU."
+        : matches.length ? "Multiple BP rules match. Enter the intended BP SKU." : "No exact BP rule matches. Enter a BP SKU or update settings.";
       if (!manual && field.key === "O" && !value) issue = "No artwork matches this SKU design code. Enter the front artwork URL.";
       if ((field.key === "A" && value !== item.receiptId) || (field.key === "AS" && value !== item.transactionId)) issue = "The file identity cannot be changed.";
       row.cells[field.key] = { value, source: manual ? "Manual" : field.key === "E" || field.key === "O" ? "Configuration" : "File", ...(issue ? { issue } : {}) };

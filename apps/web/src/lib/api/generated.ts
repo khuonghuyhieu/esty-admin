@@ -726,9 +726,14 @@ export interface components {
             name: string;
             value: string;
         };
+        /** @description Omitted matchMode preserves subset matching. Exact requires all and only the configured pairs after removing explicitly ignored source labels. Labels and values are entity-decoded once, NFC-normalized, trimmed and case-sensitive. Ignored labels must be unique and disjoint from required labels. Multiple matching rules are ambiguous. */
         FulfillmentRule: {
             variants: components["schemas"]["FulfillmentVariant"][];
             sku: string;
+            /** @enum {string} */
+            matchMode?: "subset" | "exact";
+            /** @description Exact mode only. */
+            ignoredLabels?: string[];
         };
         FulfillmentMappings: {
             revision: number;

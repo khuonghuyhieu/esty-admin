@@ -5,7 +5,7 @@ import { EtsyFileError, fileLimits, normalizeEtsyRows, type EtsyFile } from "./e
 // Both central-directory claims and actual streamed output are bounded. Repack the
 // checked entries without compression so the spreadsheet parser never re-inflates
 // the untrusted original archive. All buffers remain inside the disposable worker.
-export async function parseEtsyWorkbook(buffer: ArrayBuffer): Promise<EtsyFile> {
+export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySet<string>): Promise<EtsyFile> {
   if (buffer.byteLength > fileLimits.bytes) throw new EtsyFileError("Choose a file no larger than 5 MB.");
   const bytes = new Uint8Array(buffer), declared = new Map<string, number>(); let claimed = 0;
   const reject = () => { throw new EtsyFileError("The workbook is malformed or exceeds the safe archive limits (20 MB expanded, 200 entries)."); };
@@ -57,5 +57,5 @@ export async function parseEtsyWorkbook(buffer: ArrayBuffer): Promise<EtsyFile> 
   }
   const safe = zipSync(checked, { level: 0 });
   const rows = await readSheet<{ numeric: string }>(safe.buffer.slice(safe.byteOffset, safe.byteOffset + safe.byteLength) as ArrayBuffer, { trim: false, parseNumber: numeric => ({ numeric }) });
-  return normalizeEtsyRows(rows);
+  return normalizeEtsyRows(rows, labels);
 }

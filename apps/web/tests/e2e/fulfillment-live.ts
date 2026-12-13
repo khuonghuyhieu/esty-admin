@@ -458,9 +458,9 @@ export function fulfillmentLiveTests() {
       await page.getByRole("button", { name: "Save assignment", exact: true }).click();
       await expect(page.getByRole("status").first()).toContainText("Shop assignment saved");
       await page.getByRole("button", { name: "Add variant rule", exact: true }).click();
-      await page.getByLabel("Rule 1 option 1", { exact: true }).fill("Color"); await page.getByLabel("Rule 1 value 1", { exact: true }).fill("Blue");
+      await page.getByLabel("Rule 1 Option:Value 1", { exact: true }).fill("Color:Blue");
       await page.getByRole("button", { name: "Add option to rule 1", exact: true }).click();
-      await page.getByLabel("Rule 1 option 2", { exact: true }).fill("Size"); await page.getByLabel("Rule 1 value 2", { exact: true }).fill("M");
+      await page.getByLabel("Rule 1 Option:Value 2", { exact: true }).fill("Size:M");
       await page.getByLabel("Rule 1 BP SKU", { exact: true }).fill("SYNTHETIC-BP-M-BLUE");
       await page.getByRole("button", { name: "Save variant rules", exact: true }).click(); await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
       await page.getByRole("button", { name: "Add artwork", exact: true }).click();

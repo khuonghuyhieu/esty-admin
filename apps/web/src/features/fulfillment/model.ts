@@ -22,7 +22,16 @@ export type Source = "Etsy" | "File" | "Configuration" | "Manual";
 export interface Cell { value: string; source: Source; issue?: string }
 export interface Shop { id: string; name: string }
 export interface Variant { option: string; value: string }
-export interface Rule { variants: Variant[]; sku: string }
+export type Rule = Omit<components["schemas"]["FulfillmentRule"], "variants"> & { variants: Variant[] };
+
+export function decodeLabel(value: string): string {
+  return value.replace(/&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (all, entity: string) => {
+    const named: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
+    if (entity[0] !== "#") return named[entity.toLowerCase()] ?? all;
+    const hex = entity[1]?.toLowerCase() === "x", code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : all;
+  }).normalize("NFC").trim();
+}
 export interface Artwork { code: string; url: string }
 export interface CatalogItem { sku: string; product: string; facility: string; color: string; size: string }
 export interface Configuration {
@@ -69,10 +78,18 @@ export function configurationIssue(config: Configuration): string | null {
   if (config.enabled && !config.shopId) return "Choose a connected shop for this assignment.";
   const rules = new Set<string>(), codes = new Set<string>();
   for (const rule of config.rules) {
-    if (!rule.sku.trim() || !rule.variants.length || rule.variants.some(pair => !pair.option.trim() || !pair.value.trim())) return "Each variant rule needs at least one option/value pair and a BP SKU.";
-    const pairs = rule.variants.map(pair => [pair.option.trim().toLowerCase(), pair.value.trim().toLowerCase()] as const);
-    if (new Set(pairs.map(pair => pair[0])).size !== pairs.length) return "Use each option only once in a rule.";
-    const key = JSON.stringify(pairs.sort(([a], [b]) => a.localeCompare(b)));
+    const pairs = rule.variants.map(pair => [decodeLabel(pair.option), decodeLabel(pair.value)] as const);
+    if (!rule.sku.trim() || !pairs.length || pairs.some(([option, value]) => !option || !value)) return "Each variant rule needs complete Option:Value entries and a BP SKU.";
+    if (pairs.length > 10 || rule.variants.some(pair => pair.option.length > 128 || pair.value.length > 256)) return "Use up to 10 options with labels up to 128 characters and values up to 256.";
+    const labels = new Set(pairs.map(pair => pair[0]));
+    if (labels.size !== pairs.length) return "Use each option only once in a rule.";
+    const ignored = rule.ignoredLabels?.map(decodeLabel) ?? [];
+    if (rule.ignoredLabels && (rule.matchMode !== "exact" || ignored.length > 10 || rule.ignoredLabels.some(label => label.length > 128))) return "Only exact rules can ignore up to 10 labels of up to 128 characters.";
+    for (const label of ignored) {
+      if (!label || labels.has(label)) return "Ignored labels must be nonempty, unique and different from required options.";
+      labels.add(label);
+    }
+    const key = JSON.stringify([rule.matchMode ?? "subset", pairs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), ignored.sort()]);
     if (rules.has(key)) return "Duplicate variant combination. Keep one BP SKU per combination.";
     rules.add(key);
   }

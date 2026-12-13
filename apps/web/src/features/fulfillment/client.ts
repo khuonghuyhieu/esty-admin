@@ -75,7 +75,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
       catalogRevision: catalog.revision, connectionRevision: connection.revision,
       shopId: assignment.shopId, enabled: assignment.enabled,
       shops: connection.state === "active" && connection.shopId ? [{ id: connection.shopId, name: `Etsy shop ${connection.shopId}` }] : [],
-      rules: mappings.rules.map(rule => ({ sku: rule.sku, variants: rule.variants.map(pair => ({ option: pair.name, value: pair.value })) })),
+      rules: mappings.rules.map(rule => ({ ...rule, variants: rule.variants.map(pair => ({ option: pair.name, value: pair.value })) })),
       artwork: artwork.entries, catalog: catalog.items, catalogNextOffset: catalog.nextOffset };
   }
   return {
@@ -87,7 +87,7 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
         await request<Schemas["FulfillmentAssignment"]>("suppliers/bp/assignment", "PUT", { shopId: config.shopId, enabled: config.enabled, expectedRevision: config.revision } satisfies Schemas["FulfillmentAssignmentUpdate"]);
       } else if (section === "rules") {
         await request<Schemas["FulfillmentMappings"]>("suppliers/bp/mappings", "PUT", {
-          expectedRevision: config.mappingRevision, rules: config.rules.map(rule => ({ sku: rule.sku, variants: rule.variants.map(pair => ({ name: pair.option, value: pair.value })) })),
+          expectedRevision: config.mappingRevision, rules: config.rules.map(rule => ({ ...rule, variants: rule.variants.map(pair => ({ name: pair.option, value: pair.value })) })),
         } satisfies Schemas["FulfillmentMappingsUpdate"]);
       } else await request<Schemas["FulfillmentArtwork"]>("suppliers/bp/artwork", "PUT", { expectedRevision: config.artworkRevision, entries: config.artwork } satisfies Schemas["FulfillmentArtworkUpdate"]);
       return configuration();
