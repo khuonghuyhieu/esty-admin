@@ -4,6 +4,7 @@ export const fileLimits = { bytes: 5 * 1024 * 1024, expanded: 20 * 1024 * 1024, 
 type Shipping = Partial<Record<"name" | "firstLine" | "secondLine" | "city" | "postalCode" | "state" | "countryCode", string>>;
 export type FileCell = string | number | boolean | Date | { numeric: string } | null;
 export interface FileItem extends Item {
+  format: "csv" | "xlsx";
   saleDate: string | null; rawVariations: string; warnings: string[]; blocked: boolean; shipping: Shipping;
 }
 export interface EtsyFile { items: FileItem[]; orderCount: number; duplicateCount: number; conflictOrders: number }
@@ -98,7 +99,7 @@ export function parseEtsyCsv(csv: string): FileCell[][] {
   return rows;
 }
 
-export function normalizeEtsyRows(rows: FileCell[][], labels?: ReadonlySet<string>): EtsyFile {
+export function normalizeEtsyRows(format: FileItem["format"], rows: FileCell[][], labels?: ReadonlySet<string>): EtsyFile {
   if (rows.length < 2 || rows.length > fileLimits.rows + 1) fail("Import between 1 and 5,000 item rows.");
   const headers = rows[0].map(value => text(value).replace(/^\uFEFF/u, "").toLowerCase());
   const required = ["order id", "transaction id", "item name", "quantity", "sale date"];
@@ -135,7 +136,7 @@ export function normalizeEtsyRows(rows: FileCell[][], labels?: ReadonlySet<strin
     if (!quantity) warnings.push("Quantity unavailable; verify in Review.");
     const item: FileItem = { receiptId, transactionId, title: text(get("item name")), sku: text(get("sku")), quantity, variants: parsed.variants, variantsUnavailable: parsed.ambiguous,
       thumbnail: null, deliveryLocality: [shipping.city, shipping.state, country].filter(Boolean).join(", ") || null, shippingMethod: null, shippingUpgrade: null, status: "Etsy file · local review", priorExport: null,
-      saleDate: date, rawVariations, warnings, blocked: false, shipping };
+      format, saleDate: date, rawVariations, warnings, blocked: false, shipping };
     const previous = items.get(transactionId);
     if (previous) {
       duplicateCount++;

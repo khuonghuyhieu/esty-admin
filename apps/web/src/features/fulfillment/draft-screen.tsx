@@ -1,11 +1,11 @@
 "use client";
 
-import { Button, Input, Panel, ScrollArea, Select, Table } from "@/components/ui";
+import { Button, Input, Panel, Select, Table } from "@/components/ui";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { useAppSession } from "../app-session/session-provider";
 import { FulfillmentFailure, saveFile } from "./client";
-import { editKey, fields, pendingEdits, validateCell, type Batch, type Configuration, type Draft, type Item, type ItemPage, type Selection } from "./model";
+import { apiReviewRows, completeReview, editKey, exportCellIssue, fields, matchesReview, pendingEdits, type Batch, type Configuration, type Draft, type Item, type ItemPage, type Selection } from "./model";
 import { FulfillmentFrame, Modal, Notice, useFulfillment, useUnsavedWarning } from "./shared";
 import { FilePicker } from "./file-picker";
 import { fileLimits, type EtsyFile, type FileItem } from "./etsy-file";
@@ -46,13 +46,25 @@ function DraftEditor({ generation }: { generation: string }) {
   const selection: Selection[] = Object.values(selected).map(({ receiptId, transactionId }) => ({ receiptId, transactionId }));
   const orderCount = new Set(selection.map(row => row.receiptId)).size;
   const localRows = useMemo(() => source === "file" && config ? fileReviewRows(Object.values(selected) as FileItem[], config, edits) : [], [source, config, selected, edits]);
-  const rows = source === "file" ? localRows : draft?.rows ?? [];
+  const apiRows = useMemo(() => draft ? apiReviewRows(draft.rows, edits) : [], [draft, edits]);
+  const rows = source === "file" ? localRows : apiRows;
   const reviewSelection = source === "file" ? selection : draft?.selection ?? [];
   const issueCount = rows.reduce((count, row) => count + fields.filter(field => row.cells[field.key].issue).length, 0);
   const locked = !!intent || !!fileIntent;
   const ready = source === "file"
     ? !!config?.enabled && config.shopId === shopId && !fileSettingsStale && rows.length > 0 && rows.length <= fileLimits.selected && issueCount === 0 && !Object.values(selected).some(item => (item as FileItem).blocked)
-    : draft?.state === "ready" && draft.previewComplete && !dirty;
+    : draft?.state === "ready" && completeReview(draft) && !dirty && !issueCount;
+  const canConfirm = ready || (source === "api" && draft && completeReview(draft) && dirty && !issueCount);
+  const firstIssue = source === "api" && issueCount ? rows.find(row => fields.some(({ key }) => row.cells[key].issue)) : undefined;
+  const firstField = firstIssue && fields.find(({ key }) => firstIssue.cells[key].issue);
+  const reason = source === "file" ? "Resolve all field issues and review current BP settings before export."
+    : firstIssue && firstField ? `${firstField.label} for item ${firstIssue.transactionId}: ${firstIssue.cells[firstField.key].issue}`
+    : draft && !draft.previewComplete ? "Continue preview to check all selected items before export."
+    : "Refresh the preview to obtain a complete, validated review.";
+  function correctionsFor(next: Selection[]) {
+    return pendingEdits(edits).filter(edit => next.some(item =>
+      edit.scope === "receipt" ? item.receiptId === edit.id : item.transactionId === edit.id));
+  }
   function toggleItem(item: Item, checked: boolean) {
     setSelected(values => { const next = { ...values }; if (checked) next[item.transactionId] = item; else delete next[item.transactionId]; return next; });
   }
@@ -75,20 +87,37 @@ function DraftEditor({ generation }: { generation: string }) {
       }
     }, setPage);
   }
-  async function refreshPreview() {
-    if (!draft || intent) return;
-    for (const edit of pendingEdits(edits)) {
+  async function refreshPreview(forConfirmation = false) {
+    if (!draft || intent || busy) return;
+    const pending = pendingEdits(edits);
+    for (const edit of pending) {
       if (edit.value !== null) {
-        const issue = validateCell(edit.field, edit.value);
+        const issue = exportCellIssue(edit.field, edit.value);
         if (issue) { setMessage(`${fields.find(field => field.key === edit.field)!.label}: ${issue}`); grid.current?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus(); return; }
       }
     }
-    await run(async client => { let current = draft;
-    if (dirty) {
-      current = await client.patchDraft(current, pendingEdits(edits));
-      setDraft(current); setEdits({});
-    }
-    return client.preview(current); }, setDraft, "Preview updated. Review sources and delivery details before export.");
+    await run(async client => {
+      let current = draft;
+      if (dirty) {
+        current = await client.patchDraft(current, pending);
+        // Checkpoint each acknowledged revision. A failed preview must never replay PATCH.
+        setDraft(current); setEdits({});
+      } else if (current.previewComplete) {
+        // Never offer the old ready revision if a requested refresh fails.
+        setDraft({ ...current, state: "editing", previewComplete: false });
+      }
+      const limit = forConfirmation ? Math.ceil(current.selection.length / 4) : 1;
+      for (let step = 0; step < limit; step++) {
+        const next = await client.preview(current);
+        if (next.id !== current.id || next.revision <= current.revision) throw new FulfillmentFailure("revision_conflict");
+        setDraft(next);
+        if (next.previewComplete || next.rows.length <= current.rows.length) return next;
+        current = next;
+      }
+      return current;
+    }, current => {
+      if (forConfirmation && matchesReview(rows, current)) setConfirm(true);
+    }, forConfirmation ? "Corrections saved. If values changed, review them and choose Confirm CSV export again." : "Preview updated. Review sources and delivery details before export.");
   }
   async function exportConfirmed() {
     if (source === "file") {
@@ -153,7 +182,7 @@ function DraftEditor({ generation }: { generation: string }) {
       <div className={styles.summary}><div><strong>{selection.length} items selected</strong><p>{orderCount} distinct orders. Selection is kept across pages and filters.</p></div><Button className={styles.primary} disabled={busy || parsing || !selection.length || selection.length > fileLimits.selected} onClick={() => {
         if (source === "file") { setReview(true); setMessage(""); return; }
         void run(async client => {
-          const current = draft ? await client.patchDraft(draft, pendingEdits(edits), selection) : await client.createDraft(shopId, config.connectionRevision, selection);
+          const current = draft ? await client.patchDraft(draft, correctionsFor(selection), selection) : await client.createDraft(shopId, config.connectionRevision, selection);
           setDraft(current); setEdits({}); setReview(true);
           return client.preview(current);
         }, setDraft);
@@ -166,7 +195,9 @@ function DraftEditor({ generation }: { generation: string }) {
         </div><Button disabled={busy} onClick={() => toggleItem(item, false)}>Deselect {item.transactionId}</Button></div>)}</Panel>}
     </>}
     {(source === "file" || draft) && review && !batch && <>
-      <div className={styles.summary}><div><strong>{reviewSelection.length} items / {new Set(reviewSelection.map(row => row.receiptId)).size} orders</strong><p>{source === "file" ? `${issueCount} fields need attention · Local review; not saved` : `${dirty ? "Unsaved corrections — save and refresh before export" : `${issueCount} fields need attention`} · Draft revision ${draft!.revision}`}</p></div><div className={styles.actions}><Button disabled={busy || locked} onClick={() => setReview(false)}>Change selection</Button>{source === "file" ? <Button disabled={busy || locked} onClick={() => void run(client => client.configuration(), value => { setConfig(value); setFileSettingsStale(false); }, "BP settings reloaded. Review the local values before export.")}>Reload BP settings</Button> : <Button disabled={busy || locked} onClick={() => void refreshPreview()}>{dirty ? "Save corrections and refresh" : draft!.previewComplete ? "Refresh preview" : "Continue preview"}</Button>}</div></div>
+      <div className={styles.summary}><div><strong>{reviewSelection.length} items / {new Set(reviewSelection.map(row => row.receiptId)).size} orders</strong>
+        <p aria-live="polite">{issueCount} fields need attention · {source === "file" ? "Local review; not saved" : `Draft revision ${draft!.revision}${dirty ? " · Confirm CSV export saves and checks corrections first." : ""}`}</p>
+      </div><div className={styles.actions}><Button disabled={busy || locked} onClick={() => setReview(false)}>Change selection</Button>{source === "file" ? <Button disabled={busy || locked} onClick={() => void run(client => client.configuration(), value => { setConfig(value); setFileSettingsStale(false); }, "BP settings reloaded. Review the local values before export.")}>Reload BP settings</Button> : <Button disabled={busy || locked} onClick={() => void refreshPreview()}>{dirty ? "Save corrections and refresh" : draft!.previewComplete ? "Refresh preview" : "Continue preview"}</Button>}</div></div>
       {source === "file" && config && (!config.enabled || config.shopId !== shopId) && <p role="alert">The BP shop assignment changed. Change selection and choose the currently assigned shop before export.</p>}
       <Panel className={styles.panel} aria-label="Selected items for review"><h3>Selected items</h3>{reviewSelection.map(identity => {
         const item = selected[identity.transactionId], thumbnail = source === "file" ? null : item?.thumbnail ?? null;
@@ -176,24 +207,23 @@ function DraftEditor({ generation }: { generation: string }) {
           {item && "rawVariations" in item && item.variantsUnavailable && <span className={styles.itemMeta}>Original variations: {(item as FileItem).rawVariations}</span>}
         </div></div>;
       })}</Panel>
-      {source === "file" && <p className={styles.hint}>Review and corrections stay in this tab. No Etsy request or server draft is created. Complete missing artwork, mockup and shipping service manually. Only the finalized selected rows are sent to Lovora when you confirm Export.</p>}
-      {source === "api" && draft && !draft.previewComplete && <p className={styles.progress} role="status">Preparing preview: {draft.remainingReceiptIds.length} receipts remaining. Continue to load the next group; saved corrections are preserved.</p>}
-      <p className={styles.hint}>{source === "file" ? "Order and item IDs (A and AS) are fixed to the file. The other 13 fields are editable; corrections apply immediately in this tab." : "All 15 fields are editable."} Order fields update every selected sibling. “Use automatic” restores the {source === "file" ? "file or configured" : "automatic"} value; reusable settings are unchanged. The other 48 CSV columns stay empty.</p>
+      {source === "api" && draft && !draft.previewComplete && <p className={styles.progress} role="status">
+        {draft.remainingReceiptIds.length ? `Preparing preview: ${draft.remainingReceiptIds.length} receipts remaining. ` : "Preview needs refreshing. "}
+        {busy ? `Checking items (${draft.rows.length}/${draft.selection.length}).` : "Continue preview to load current values. Saved corrections are preserved."}
+      </p>}
       {rows.map(row => row.additionalAddress ? <p className={styles.warning} key={row.transactionId}>Order {row.receiptId} additional delivery details: <strong>{row.additionalAddress}</strong>. Include these in Shipping Address1 before export.</p> : null)}
-      <ScrollArea ref={grid} className={styles.tableScroll} aria-label="Editable export preview">
-        <Table className={styles.previewTable}><caption>Confirmed export values and their sources. Scroll horizontally to review all columns.</caption><thead><tr><th scope="col">Etsy item</th>{fields.map(field => <th scope="col" key={field.key}><span className={styles.column}>{field.key}</span> {field.label}{field.shared && <span className={styles.itemMeta}>Shared order field</span>}</th>)}</tr></thead>
+      <Table regionLabel="Editable export preview" scrollRef={grid} className={styles.previewTable}><thead><tr><th scope="col">Etsy item</th>{fields.map(field => <th scope="col" key={field.key}><span className={styles.column}>{field.key}</span> {field.label}{field.shared && <span className={styles.itemMeta}>Shared order field</span>}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.transactionId}><th scope="row"><strong>{row.title || "Untitled item"}</strong><span className={styles.itemMeta}>Order {row.receiptId}</span><span className={styles.itemMeta}>Item {row.transactionId}</span><Button disabled={busy || locked || reviewSelection.length === 1} onClick={() => {
             if (source === "file") { toggleItem(selected[row.transactionId], false); return; }
             void run(async client => {
               const next = draft!.selection.filter(item => item.transactionId !== row.transactionId);
-              const current = await client.patchDraft(draft!, pendingEdits(edits), next);
+              const current = await client.patchDraft(draft!, correctionsFor(next), next);
               setDraft(current); setEdits({}); setSelected(values => { const result = { ...values }; delete result[row.transactionId]; return result; });
               return client.preview(current);
             }, setDraft);
           }}>Remove item {row.transactionId}</Button></th>{fields.map(field => {
             const key = editKey(row, field), cell = row.cells[field.key], changed = source === "api" && Object.hasOwn(edits, key), pending = edits[key];
-            const value = changed && pending !== null ? pending : cell.value;
-            const issue = changed && pending !== null ? validateCell(field.key, value) : cell.issue;
+            const { value, issue } = cell;
             const label = `${field.label} for item ${row.transactionId}`;
             const issueId = `issue-${row.transactionId}-${field.key}`;
             const control = { name: `${field.key}-${row.transactionId}`, 'aria-label': label, 'aria-invalid': !!issue, 'aria-describedby': issue ? issueId : undefined,
@@ -205,8 +235,11 @@ function DraftEditor({ generation }: { generation: string }) {
             </td>;
           })}</tr>)}</tbody>
         </Table>
-      </ScrollArea>
-      {fileIntent ? <Panel className={styles.panel}><h3>Confirming this export</h3><p role="status">The result is unconfirmed. Retry the same confirmation or check history.</p><p>The finalized rows and confirmation key stay locked in this tab. Retrying cannot create a second batch.</p><Button disabled={busy} onClick={() => void exportConfirmed()}>Continue export confirmation</Button></Panel> : intent ? <Panel className={styles.panel}><h3>Confirming this export</h3><p role="status">{intent.remaining === null ? "The result is unconfirmed. Retry the same confirmation or check history." : `Validating export: ${intent.remaining.length} receipts remaining.`}</p><p>The reviewed revision and confirmation key are preserved. No file is available until all receipts are validated and the batch is saved.</p><Button disabled={busy} onClick={() => void exportConfirmed()}>Continue export confirmation</Button></Panel> : <div className={styles.actions}><Button className={styles.primary} disabled={busy || !ready} onClick={() => setConfirm(true)}>Confirm CSV export</Button>{!ready && <p>{source === "file" ? "Resolve all field issues and review current BP settings before export." : "Complete the preview, save corrections and resolve all field issues first."}</p>}</div>}
+      {fileIntent ? <Panel className={styles.panel}><h3>Confirming this export</h3><p role="status">The result is unconfirmed. Retry the same confirmation or check history.</p><p>The finalized rows and confirmation key stay locked in this tab. Retrying cannot create a second batch.</p><Button disabled={busy} onClick={() => void exportConfirmed()}>Continue export confirmation</Button></Panel> : intent ? <Panel className={styles.panel}><h3>Confirming this export</h3><p role="status">{intent.remaining === null ? "The result is unconfirmed. Retry the same confirmation or check history." : `Validating export: ${intent.remaining.length} receipts remaining.`}</p><p>The reviewed revision and confirmation key are preserved. No file is available until all receipts are validated and the batch is saved.</p><Button disabled={busy} onClick={() => void exportConfirmed()}>Continue export confirmation</Button></Panel> : <div className={styles.actions}>
+        <Button className={styles.primary} disabled={busy || !canConfirm} onClick={() => ready ? setConfirm(true) : void refreshPreview(true)}>Confirm CSV export</Button>
+        {!canConfirm && <p>{reason}</p>}
+        {firstIssue && <Button disabled={busy} onClick={() => grid.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()}>Go to first issue</Button>}
+      </div>}
     </>}
     {batch && <Panel className={styles.panel}><h3>Export saved, not submitted</h3><p>{batch.orderCount} orders / {batch.itemCount} items. BurgerPrints has not received this file.</p><div className={styles.actions}><Button className={styles.primary} disabled={busy} onClick={() => void run(client => client.file(batch.id), file => saveFile(file, batch.id), "Original CSV downloaded. Upload it manually to BurgerPrints.")}>Download CSV</Button></div><p>The original file is also available in Export history.</p></Panel>}
     <Modal open={confirm} title="Confirm CSV export" onClose={() => setConfirm(false)}><p>Save {reviewSelection.length} item rows as an immutable BurgerPrints CSV. This records a Lovora export, not a supplier upload or acceptance.</p><p>Check all order references, delivery details, print artwork and shipping methods before confirming.</p><div className={styles.actions}><Button onClick={() => setConfirm(false)}>Back to review</Button><Button className={styles.primary} disabled={busy || !ready} onClick={() => void exportConfirmed()}>Save this export</Button></div></Modal>

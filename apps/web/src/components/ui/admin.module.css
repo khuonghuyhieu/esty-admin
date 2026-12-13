@@ -1,18 +1,24 @@
 .admin {
-  --ui-sidebar: 224px;
-  --ui-page: 24px;
-  --ui-card: 16px;
-  --ui-gap: 16px;
-  --ui-row: 8px 10px;
-  --ui-control: 36px;
-  --ui-control-padding: 5px 10px;
-  --ui-body: .875rem;
+  --ui-sidebar: 184px;
+  --ui-page: 18px;
+  --ui-section: 20px;
+  --ui-card: 12px;
+  --ui-gap: 12px;
+  --ui-space: 8px;
+  --ui-tight: 4px;
+  --ui-row: 8px 8px;
+  --ui-control: 30px;
+  --ui-control-padding: 3px 8px;
+  --ui-body: .8125rem;
+  --ui-title: 1.25rem;
+  --ui-heading: 1rem;
+  --ui-icon: 32px;
   --ui-data: .8125rem;
   --ui-edge: 2px solid var(--ink);
-  --ui-shadow: 2px 3px var(--ink);
+  --ui-shadow: 2px 2px var(--ink);
   --ui-focus: #bce6f7;
   font-size: var(--ui-body);
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--ink);
 }
 
@@ -38,8 +44,42 @@
   background: var(--paper);
   box-shadow: var(--ui-shadow);
 }
+.tableGroup { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-space); min-width: 0; }
+.tableGroup:not(:first-child) { margin-top: var(--ui-section); }
+.tableGroup:not(:last-child) { margin-bottom: var(--ui-space); }
+.panel:has(.tableGroup), .tableGroup:not(.panel *) { padding: 16px; }
+.tableGroup:not(.panel *) {
+  border: var(--ui-edge);
+  border-radius: var(--app-radius, var(--sketch-radius));
+  background: var(--paper);
+  box-shadow: 1px 2px var(--ink);
+}
+.toolbar, .pagination, .tableActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space);
+}
+.toolbar > label { flex: 1 1 240px; }
+.toolbar > .button, .tableActions > .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 2% 1% 3% 1% / 3% 2% 1% 2%;
+  box-shadow: var(--ui-shadow);
+  font-weight: 600;
+}
 .table { width: 100%; border-collapse: collapse; font-size: var(--ui-data); }
-.table :where(th, td) { padding: var(--ui-row); border-bottom: 1px solid var(--line); text-align: left; }
+.table :where(th, td) { padding: var(--ui-row); border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.table thead th { font-weight: 500; color: var(--muted); background: var(--wash); }
+.table thead button { display: flex; align-items: center; gap: 6px; background: transparent; border: 0; padding: 0; min-height: 24px; }
+.table th[aria-sort] { color: var(--ink); }
+.table tbody tr:last-child > * { border-bottom: 0; }
+.table tbody th { font-weight: 600; overflow-wrap: anywhere; }
+.table td { color: var(--muted); }
+.table :is(input, select, button) { color: var(--ink); }
+.table tbody tr:hover { background-color: #efebe166; }
 .scroll { max-width: 100%; overflow: auto; overscroll-behavior-x: contain; }
 
 /* Keep native thumbs and hit testing. Classic scrollbar platforms reserve the same thin gutter at rest. */
@@ -78,7 +118,22 @@
   text-decoration: underline 2px;
 }
 @media (max-width: 767px), (pointer: coarse) {
-  .admin { --ui-control: 44px; --ui-page: 16px; }
+  .admin {
+    --ui-control: 44px;
+    --ui-control-padding: 6px 10px;
+    --ui-body: .875rem;
+    --ui-page: 16px;
+    --ui-section: 16px;
+    --ui-card: 16px;
+    --ui-gap: 16px;
+    --ui-space: 12px;
+    --ui-tight: 6px;
+    --ui-row: 8px 10px;
+    --ui-icon: 40px;
+  }
+  .toolbar { align-items: flex-start; }
+  .toolbar > label { flex-basis: 100%; }
+  .table thead .button { min-height: var(--ui-control); }
   .admin .button { min-height: var(--ui-control); }
   .admin .field:not([type=checkbox], [type=radio]) { font-size: 1rem; }
 }

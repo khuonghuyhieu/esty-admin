@@ -57,5 +57,5 @@ export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySe
   }
   const safe = zipSync(checked, { level: 0 });
   const rows = await readSheet<{ numeric: string }>(safe.buffer.slice(safe.byteOffset, safe.byteOffset + safe.byteLength) as ArrayBuffer, { trim: false, parseNumber: numeric => ({ numeric }) });
-  return normalizeEtsyRows(rows, labels);
+  return normalizeEtsyRows("xlsx", rows, labels);
 }

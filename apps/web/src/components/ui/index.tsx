@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef } from "react";
+import type { ComponentPropsWithRef, ReactNode, Ref } from "react";
 import styles from "./admin.module.css";
 
 function classes(base: string, extra?: string) {
@@ -26,8 +26,29 @@ export function Panel({ className, ...props }: ComponentPropsWithRef<"section">)
   return <section className={classes(styles.panel, className)} {...props} />;
 }
 
-export function Table({ className, ...props }: ComponentPropsWithRef<"table">) {
-  return <table className={classes(styles.table, className)} {...props} />;
+type TableProps = ComponentPropsWithRef<"table"> & {
+  regionLabel: string;
+  scrollRef?: Ref<HTMLDivElement>;
+  toolbar?: ReactNode;
+  filters?: ReactNode;
+  pagination?: ReactNode;
+  footer?: ReactNode;
+};
+
+export function Table({ regionLabel, scrollRef, toolbar, filters, pagination, footer, className, children, ...props }: TableProps) {
+  return <div className={styles.tableGroup}>
+    {toolbar && <div className={styles.toolbar}>{toolbar}</div>}
+    {filters}
+    {children && <ScrollArea ref={scrollRef} aria-label={regionLabel}>
+      <table aria-label={regionLabel} className={classes(styles.table, className)} {...props}>{children}</table>
+    </ScrollArea>}
+    {footer}
+    {pagination && <div className={styles.pagination}>{pagination}</div>}
+  </div>;
+}
+
+export function TableActions({ children }: { children: ReactNode }) {
+  return <div className={styles.tableActions}>{children}</div>;
 }
 
 type ScrollAreaProps = Omit<ComponentPropsWithRef<"div">, "role" | "tabIndex"> & { "aria-label": string };

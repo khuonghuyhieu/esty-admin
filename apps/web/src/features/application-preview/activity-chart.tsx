@@ -24,7 +24,7 @@ export function ActivityChart() {
     </svg>
     <details className={styles.chartData}>
       <summary>View chart data</summary>
-      <Table><caption>Sample canvas activity</caption><thead><tr><th scope="col">Date</th><th scope="col">Strokes</th><th scope="col">Sessions</th></tr></thead><tbody>{chartPoints.map((point) => <tr key={point.label}><th scope="row">{point.label}</th><td>{numberFormat.format(point.strokes)}</td><td>{point.sessions}</td></tr>)}</tbody></Table>
+      <Table regionLabel="Canvas activity data" aria-label="Sample canvas activity"><thead><tr><th scope="col">Date</th><th scope="col">Strokes</th><th scope="col">Sessions</th></tr></thead><tbody>{chartPoints.map((point) => <tr key={point.label}><th scope="row">{point.label}</th><td>{numberFormat.format(point.strokes)}</td><td>{point.sessions}</td></tr>)}</tbody></Table>
     </details>
   </Panel>;
 }

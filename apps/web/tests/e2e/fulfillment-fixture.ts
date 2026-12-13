@@ -27,10 +27,24 @@ export class FulfillmentFixture {
   confirmations = new Map<string, S["FulfillmentBatch"]>();
   deny = false;
   staleOnce = false;
+  failPreviewOnce = false;
   constructor() {
     const row = this.row(this.orders[3].items[0], []);
     const batch: S["FulfillmentBatch"] = { id: id(400), draftId: id(300), shopId: "12001", supplier: "bp", exportedAt: "2026-12-08T10:00:00.000Z", orderCount: 1, itemCount: 1, csvSha256: "a".repeat(64) };
     this.batches.set(batch.id, { detail: { batch, rows: [row] }, csv: this.csv([row]) });
+  }
+  seedHistory() {
+    const template = this.orders[3].items[0];
+    for (const [index, itemCount] of [2, 5, 1, 4, 2, 1, 3, 1].entries()) {
+      const rows = Array.from({ length: itemCount }, (_, i) => this.row({ ...template,
+        receiptId: String(80000 + index * 10 + Math.floor(i / 2)), transactionId: String(81000 + index * 10 + i) }, []));
+      const batch: S["FulfillmentBatch"] = {
+        id: id(410 + index), draftId: id(310 + index), shopId: index === 6 ? "9223372036854775807" : "12001",
+        supplier: "bp", exportedAt: `2026-12-09T${10 + index}:30:00.000Z`, orderCount: new Set(rows.map(row => row.receiptId)).size,
+        itemCount, csvSha256: "a".repeat(64),
+      };
+      this.batches.set(batch.id, { detail: { batch, rows }, csv: this.csv(rows) });
+    }
   }
   csv(rows: S["FulfillmentPreviewRow"][]): string {
     const quote = (value: string) => /[",\r\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
@@ -51,7 +65,7 @@ export class FulfillmentFixture {
       const value = edit?.value ?? values[field.key];
       row.cells[field.key] = { value, source: edit?.value !== undefined && edit.value !== null ? "manual" : field.key === "E" || field.key === "O" ? "configuration" : "etsy" };
       if (!value) row.issues.push({ field: field.key, code: field.key === "E" ? "missing_variant_rule" : field.key === "O" ? "missing_artwork" : "missing_etsy_shipping" });
-      if (field.key === "H" && row.additionalAddress && !edit?.value?.includes("Unit 02")) row.issues.push({ field: "H", code: "additional_address" });
+      if (field.key === "H" && row.additionalAddress && !edit) row.issues.push({ field: "H", code: "additional_address" });
       if (field.key === "C" && !/^[1-9]\d*$/.test(value)) row.issues.push({ field: "C", code: "invalid_value" });
       if (field.key === "AO" && !["standard", "express"].includes(value)) row.issues.push({ field: "AO", code: "unknown_shipping_service" });
     }
@@ -124,6 +138,24 @@ export class FulfillmentFixture {
       const offset = Number(parsed.searchParams.get("offset") ?? 0);
       return ok({ shopId: "12001", connectionRevision: 1, count: "7", offset: String(offset), maxCreated: "1796688000", nextOffset: offset === 0 ? "4" : null, orders: this.orders.slice(offset, offset + 4), unavailableVariantItems: [] } satisfies PickerResponse);
     }
+    if (path === "file-exports" && method === "POST") {
+      const value = body as S["FulfillmentFileExportRequest"];
+      const prior = this.confirmations.get(value.idempotencyKey);
+      if (prior) return ok(prior);
+      if (value.expectedConfigurationRevision !== this.assignment.revision) return error("stale_preview");
+      const rows = value.rows.map(({ receiptId, transactionId, values }) => ({
+        receiptId, transactionId, additionalAddress: "", issues: [],
+        cells: Object.fromEntries(fields.map(({ key }) => [key, { value: values[key], source: "manual" }])) as S["FulfillmentPreviewRow"]["cells"],
+      }));
+      const batch: S["FulfillmentBatch"] = {
+        id: id(700 + this.batches.size), draftId: id(500 + this.batches.size), shopId: value.shopId, supplier: "bp",
+        exportedAt: "2026-12-10T10:30:00.000Z", orderCount: new Set(rows.map(row => row.receiptId)).size,
+        itemCount: rows.length, csvSha256: "c".repeat(64),
+      };
+      this.batches.set(batch.id, { detail: { batch, rows }, csv: this.csv(rows) });
+      this.confirmations.set(value.idempotencyKey, batch);
+      return ok(batch);
+    }
     if (path === "drafts") {
       const value = body as S["FulfillmentDraftCreate"];
       const draft: S["FulfillmentDraft"] = { id: id(100 + this.drafts.size), shopId: value.shopId, revision: 1, connectionRevision: 1, configurationRevision: 1, state: "editing", selection: value.selection, edits: [], rows: [], batchId: null, previewComplete: false, remainingReceiptIds: [...new Set(value.selection.map(row => row.receiptId))] };
@@ -142,10 +174,14 @@ export class FulfillmentFixture {
       }
       if (match[2] === "preview") {
         if (draft.previewComplete) { draft.rows = []; draft.remainingReceiptIds = [...new Set(draft.selection.map(row => row.receiptId))]; }
-        const group = draft.remainingReceiptIds.splice(0, 3);
-        draft.rows.push(...draft.selection.filter(row => group.includes(row.receiptId)).map(selected => this.row(this.orders.flatMap(order => order.items).find(item => item.transactionId === selected.transactionId)!, draft.edits)));
+        if (this.failPreviewOnce) { this.failPreviewOnce = false; return error("unavailable", 503); }
+        const start = draft.rows.length;
+        const items = this.orders.flatMap(order => order.items);
+        draft.rows.push(...draft.selection.slice(start, start + 4).map(selected =>
+          this.row(items.find(item => item.transactionId === selected.transactionId)!, draft.edits)));
+        draft.remainingReceiptIds = [...new Set(draft.selection.slice(draft.rows.length).map(row => row.receiptId))];
         draft.revision++; draft.previewComplete = draft.remainingReceiptIds.length === 0;
-        draft.state = draft.previewComplete && draft.rows.every(row => !row.issues.length) ? "ready" : "reviewed";
+        draft.state = !draft.previewComplete ? "editing" : draft.rows.every(row => !row.issues.length) ? "ready" : "reviewed";
         return ok(draft);
       }
       if (match[2] === "export") {
@@ -162,7 +198,13 @@ export class FulfillmentFixture {
         return ok({ state: "exported", batch } satisfies S["FulfillmentExportResult"]);
       }
     }
-    if (path === "batches") return ok({ items: [...this.batches.values()].map(value => value.detail.batch).reverse(), nextCursor: null } satisfies S["FulfillmentBatchList"]);
+    if (path === "batches") {
+      const batches = [...this.batches.values()].map(value => value.detail.batch).reverse();
+      const cursor = parsed.searchParams.get("cursor");
+      const start = cursor ? batches.findIndex(batch => batch.id === cursor) + 1 : 0;
+      const items = batches.slice(start, start + 8);
+      return ok({ items, nextCursor: start + items.length < batches.length ? items.at(-1)!.id : null } satisfies S["FulfillmentBatchList"]);
+    }
     const batchMatch = /^batches\/([^/]+)(\/file)?$/.exec(path);
     if (batchMatch) {
       const stored = this.batches.get(batchMatch[1]); if (!stored) return error("not_found", 404);

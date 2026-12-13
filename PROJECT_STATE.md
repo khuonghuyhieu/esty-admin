@@ -2,6 +2,75 @@
 
 ## Compact Admin UI — READY_FOR_REVIEW
 
+### Desktop table cell padding
+
+Chrome confirmed 8 × 8 px desktop (1440) and unchanged 8 × 10 px narrow (390) and coarse-pointer (1024) padding for `th` and `td` across all six tables, without panel or page overflow. All 18 staged measurements matched the synthetic preview at `http://127.0.0.1:34861/application` (`t21t`). Isolated production build passed on retry after the pinned Next.js security advisory.
+
+### Table panel corner clearance
+
+The shared table frame now uses the 2 px ink edge and 16 px padding on all sides. Chrome measured one frame per table, including the existing chart panel, with 1 px dividers, borderless scroll regions and 20/16 px section spacing. All 18 measurements matched on candidate and replacement preview (six tables at 1440, 390 and 360 px). Desktop and narrow screenshots showed no corner contact or page overflow. Keyboard scrolling and manual Review through confirmation passed.
+
+Isolated Node 24.22.1 lint, typecheck, 65 functional tests and nine synthetic Playwright cases passed. Production build passed on retry after the pinned Next.js security advisory. Screenshots: `/tmp/compact-inset.EhMSTO/34861-{1440,390,360}.png`. Synthetic preview: `http://127.0.0.1:34861/application` (`t21r`; stop with `hc kill t21r`). No live integrations.
+
+### Slim Doodle table panels
+
+The owner's Supported suppliers reference supersedes the square viewport outline. Standalone table groups now enclose controls, filters, rows, footer and pagination in one asymmetric paper panel with a 1 px ink border, 12 px inset and 1 × 2 px hard shadow. The activity disclosure uses its existing chart panel. All six inner scroll regions are borderless, with thin row rules and no extra visible captions.
+
+Node 24.22.1 isolated lint, typecheck, 65/65 functional checks and 12/12 synthetic Playwright cases passed. Production build with codegen passed on retry after the pinned Next.js security advisory. Chrome verified one frame per table, 20/16 px spacing, no page overflow, keyboard scrolling, project filtering/sorting, Team search/reload, invitation inspection and editable Review through consent. All 18 geometry records matched between candidate and owner preview at 1440, 390 and 360 px. Inspected desktop/mobile screenshots; owner captures: `/tmp/compact-panel.yLfpuh/34861-{1440,390,360}.png`. Synthetic loopback preview `http://127.0.0.1:34861/application` runs as `t21p` (stop with `hc kill t21p`). No real backend or provider checks.
+
+### Single thin table outline
+
+The shared table viewport now has one `1px solid var(--line)` border. Header dividers use the same thin row rule. No wrapper padding, decorative shadow, card or title was restored. Chrome at 1440/390/360 px confirmed all four edges on all six tables, 20/16 px section spacing, keyboard focus and horizontal scrolling where needed, without page overflow. Sampled row heights stayed within 1 px of the previous measurements.
+
+Isolated Node 24.22.1 lint, typecheck, 65/65 functional checks and 9/9 synthetic Playwright Review journeys passed. Production build with codegen passed on retry after the pinned Next.js advisory. Candidate and owner preview both passed the six-table browser checks through the Next BFF with synthetic data; no live backend suite ran. Screens: `/tmp/compact-outline.KSLj5J/34861-{1440,390,360}.png`. Loopback `http://127.0.0.1:34861/application` now runs as `t21m` (stop with `hc kill t21m`).
+
+### Admin section spacing
+
+CSS only: `--ui-section` sets the main top inset and section separation. At 1440 px Chrome measured 12 → 20 px above main content, projects and Review, and 8 → 20 px above Team, Etsy and chart data. At 390/360 px the inset and gaps measured 16 px without stacking or page overflow. All six sampled row heights stayed unchanged. History refresh retained its 30/44 px control and 8/12 px card gap (desktop/mobile).
+
+Isolated Node 24.22.1 lint, typecheck, 65/65 affected functional tests and production build with codegen passed (build retried after the pinned Next.js security advisory). Synthetic Chrome checks covered chart disclosure, history pagination/refresh and manual Review through confirmation and back. Owner preview measurements matched the candidate at all three widths. Evidence: `/tmp/compact-space.0ekWo1/compare-{1440,390}.png` and per-width JSON. Loopback `http://127.0.0.1:34861/application` now runs as `t21j` (stop with `hc kill t21j`).
+
+### Flat Admin tables
+
+All six application tables use the shared keyboard scroll region without decorative frames, card padding or visible table captions. Dashboard projects, Team, Etsy connection and invitation history now sit directly in the page. The chart retains its heading, metrics and disclosure. Review retains selection, progress, field labels, validation and explicit confirmation. The [web guidance](apps/web/AGENTS.md#compact-admin-ui) supersedes the earlier framed-table convention.
+
+- Isolated Node 24.22.1: lint, typecheck, 172/172 functional checks and 78/78 synthetic fulfillment and public Playwright journeys passed. Production build including codegen passed on retry after the pinned Next.js security advisory. No dependencies changed.
+- Clean Chrome with the production Next BFF and synthetic RAM service checked all six named tables at 1440, 390 and 360 px on candidate and owner preview. Checks covered flat wrappers, header separators, keyboard focus and horizontal scrolling where needed, no page overflow or unresolved label references, 14 chart rows, project search/sort/filter, roster search/reload, both Etsy dialogs, history pagination/refresh and editable Review through consent. Candidate downloads contained the manual SKU and artwork URL at all three widths. Live Auth/Nest/PostgreSQL and Etsy suites were not run.
+- Inspected desktop/mobile sheets `/tmp/compact-flat.Gt5pQ3/sheet-{1440,390}.png`. Owner captures: `34861-{1440,390,360}-{projects,chart,team,etsy,review,edited,history}.png` in the same directory. Loopback preview `http://127.0.0.1:34861/application` runs as `t21g` (stop with `hc kill t21g`), replacing `t219` after candidate verification.
+
+### Export history — compact refresh
+
+Removed the redundant history introduction and standalone supplier badge. The shared Button now uses the existing cycle icon, with “Refresh export history” as both accessible name and tooltip. Its left edge aligns with the first card. The shell, tabs, cards and drawer are unchanged.
+
+- Isolated Node 24.22.1: lint, typecheck, 40/40 fulfillment functional tests and 9/9 history Playwright cases passed, including keyboard refresh, disabled/loading state, failed refresh retaining cards, successful retry, pagination and drawer focus. Production build and codegen passed on retry after the pinned Next.js security advisory; no dependency changes.
+- Clean Chrome through Next with synthetic data verified pagination and refresh (8 → 9 → 8 cards) and Etsy item loading on both candidate and replacement preview. At 1440 px the control measured 30 × 30 px with an 8 px gap; at 390 px it measured 44 × 44 px with a 12 px gap. Screens: `/tmp/compact-refresh.qoeNC9/history-{1440,1280,1100,720,390,360}.png` and `34861-{1440,390}.png` in the same directory. Loopback preview `http://127.0.0.1:34861/fulfillment` now runs as `t219` (stop with `hc kill t219`), replacing `t216` after verification. No live services were used.
+
+### Export history — compact cards
+
+On `2d05c99` with prior uncommitted work retained, `/fulfillment` now shows one item-count tag per saved CSV. The whole card opens details by shop and UTC date. The drawer retains both order and item counts, with singular and plural labels. Original downloads and older exports remain available.
+
+- Isolated Node 24.22.1: lint, typecheck, 40/40 fulfillment functional checks and production build including codegen passed. The pinned Next.js advisory stopped the first build; the same command passed on retry. No dependencies changed.
+- Playwright Chrome: 45/45 synthetic fulfillment journeys passed, including manual API corrections, CSV/XLSX imports and history. Verified four equal columns at 1440/1280, three at 1100, two at 720 and one at 390/360 without card overlap or horizontal overflow. Updated live selectors; no live Nest, PostgreSQL or Etsy run.
+- Clean Chrome through the production Next BFF and synthetic RAM service verified eight initial cards plus one older export, hover, Enter, the two-order/three-item drawer, three downloaded CSV rows, Escape and focus return at 1440, 1280 and 390 on both candidate and owner preview. Screens: `/tmp/compact-history.5DYIRN/history-{1440,1280,1100,720,390,360}.png` and `34861-{1440,1280,390}.png` in the same directory. Loopback preview `http://127.0.0.1:34861/fulfillment` now runs as `t216` (stop with `hc kill t216`), replacing `t213` after candidate verification.
+
+### Etsy API Review — manual corrections and confirmation
+
+On rebased `2d05c99` with the previous uncommitted compact UI work preserved, clean Chrome reproduced the block at 1440 and 390 px: zero invalid cells after manual SKU and artwork entry, but Confirm CSV export remained disabled. API Review now counts displayed corrections, including receipt-wide edits, and links to the first outstanding field. Confirm saves pending edits and checks the returned revisions in bounded four-item preview groups. Only a complete, ready snapshot matching the displayed rows can open the consent dialog directly. Changed or restored values require review; a failed preview resumes from the last acknowledged revision without resending saved edits. Explicit refresh, final consent, export replay protection and server checks remain separate. No backend or file-import rule changes.
+
+- Isolated Node 24.22.1 stage: lint, typecheck, 172/172 functional checks and production build including codegen check passed. The pinned Next.js security advisory interrupted the first build; the same build passed on retry. No dependency upgrade was made.
+- Playwright Chrome at 1440, 390 and 360 px: 33 public route checks passed; after replacing an expired temporary fixture path with a fresh synthetic session, 42 fulfillment checks passed. Coverage includes missing mappings, sibling edits, invalid inputs, PATCH followed by failed preview, restore, changed values, batched readiness, stale and duplicate refusal, CSV downloads, CSV/XLSX shipping and front artwork/mockup behavior.
+- Clean Chrome also verified direct manual confirmation and both edited values in downloaded CSVs through the production Next BFF with a synthetic upstream, on the isolated candidate and replacement owner preview at 1440 and 390 px. Evidence: `/tmp/compact-review.LrpIo3/{before,candidate,live}-{1440,390}.png`. Loopback-only preview `http://127.0.0.1:34861/fulfillment/new` now runs as `t213` (stop with `hc kill t213`), replacing `t211` only after candidate verification. RAM-only demo; no live Etsy, Nest/PostgreSQL, hosted session or deployment verification.
+
+### Second density pass, shared Dashboard tables and CSV shipping
+
+Uncommitted increment on `41c6c28`. The [web UI rules](apps/web/AGENTS.md#compact-admin-ui) now identify Whiteboard projects as the canonical `Table` and `TableActions` example. Dashboard projects and chart data, Team, Etsy connection/history and editable Review use the same keyboard scroll frame, headers, rows and cells. Feature-specific actions and validation stay local.
+
+- Etsy CSV import alone defaults Shipping method (AO) to `standard`, labeled `Default`. Receipt edits share `Manual` values across siblings, including an invalid explicit clear. Automatic restore returns CSV to `standard` and XLSX to blank. No fee inference, API behavior or backend contract changes. File Q configuration/fallback and direct Etsy purchased mockups remain covered.
+- At 1440×1000 in Chrome, fixed icon sizes, chart height, search padding and stacked form margins had kept content tall despite the original tokens. Sidebar width fell from 224 to 184px, header height 40 to 30px, metric height 155 to 112px, project row height 55 to 41px and artwork input height 36 to 30px. The projects table starts at y=782 instead of 987 (previous 80% approximation: about 790). BP settings main height fell from 2539 to 1847px. No zoom or transforms. Narrow/touch controls retain 44px targets.
+- Isolated production staging with existing dependencies, Node 24.22.1: lint, typecheck, codegen check and build passed; 170/170 focused functional/site tests and 69/69 synthetic fulfillment/public Playwright cases passed. CSV/XLSX review and downloaded AO values, override, restore, invalid clear, API source and #55 passed. No live backend suite or real account.
+- Fresh Chrome contexts at 1440, 390 and 360px passed project filtering/sorting, Team, Etsy dialog focus return, horizontal keyboard scrolling, CSV source labels and receipt edits on both candidate and persistent preview. Candidate download also passed through the production BFF and in-memory upstream. Public landing/privacy desktop and mobile captures matched byte-for-byte. Local evidence: `/tmp/compact-density.63kldh/` (`before`, `after`, `live` screenshots and measurement logs, `34861-*` interactions, `results/` E2E captures). The 80% comparison uses 1800×1250 at device scale 0.8, not browser zoom.
+- The previous preview stayed online until cutover. The replacement runs from the isolated stage on loopback only, with a synthetic Owner and shared in-memory demo data. No commit, publication or deployment for this increment. Owner acceptance and review pending.
+
 ### Integrated owner preview
 
 Local checkpoint `eec7ee4` and merge `951e7db` integrate verified `origin/main` `31dd74d` (#55). Resolved the Front artwork conflict using shared controls with required Design Front URL (O) and optional Mockup Front URL (Q). File imports fall back to O when Q is blank; direct orders retain the purchased-item mockup. The auto-merged browser tests preserve both the artwork and compact accessibility cases. Initial Luna review reported no confirmed findings; it predates this merge. No publication or deployment.

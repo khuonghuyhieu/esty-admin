@@ -5,6 +5,7 @@ import { newContext, sealCookie } from "../../src/features/app-session/cookies.t
 import { FulfillmentFixture, csvHeader } from "./fulfillment-fixture.ts";
 import { fulfillmentLiveTests } from "./fulfillment-live";
 import { syntheticCsv, syntheticFileRows, syntheticWorkbook } from "./etsy-file-fixture";
+import { parseEtsyCsv } from "../../src/features/fulfillment/etsy-file.ts";
 
 async function session(context: BrowserContext) {
   const path = process.env.APP_SESSION_FIXTURE_PATH!;
@@ -112,6 +113,11 @@ for (const extension of ["csv", "xlsx"]) test(`Pack ${extension} uses saved exac
   await expect(manual).toHaveAccessibleDescription(/Invalid or ambiguous/);
   expect(fixture.drafts.size).toBe(0);
   const review = page.getByRole("region", { name: "Editable export preview" });
+  await expect(review.getByRole("table", { name: "Editable export preview", exact: true })).toBeVisible();
+  await expect(review.locator("..")).toHaveCSS("border-right-width", "2px");
+  await expect(review.locator("..")).toHaveCSS("padding", "16px");
+  await expect(review).toHaveCSS("border-right-width", "0px");
+  await expect(review.getByRole("columnheader").last()).toHaveCSS("border-right-width", "0px");
   await review.focus();
   await review.evaluate(element => { element.scrollLeft = 0; });
   await expect.poll(() => review.evaluate(element => element.scrollLeft)).toBe(0);
@@ -123,6 +129,50 @@ for (const extension of ["csv", "xlsx"]) test(`Pack ${extension} uses saved exac
   await page.emulateMedia({ forcedColors: "active" });
   await expect(review).toHaveCSS("outline-style", "solid");
   await page.emulateMedia({ forcedColors: "none" });
+});
+
+for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared, restorable and exported per receipt`, async ({ page }, info) => {
+  await boundary(page);
+  await page.goto("/fulfillment/new");
+  await page.getByLabel("Import Etsy file").check();
+  const first = syntheticFileRows[0].with(6, "Color:Natural,Size:M");
+  const rows = [first, first.with(4, "9100000002"), first.with(4, "9100000003").with(5, "8100000002")];
+  await page.getByLabel("Etsy monthly CSV or XLSX").setInputFiles({
+    name: `orders.${format}`, mimeType: "application/octet-stream",
+    buffer: Buffer.from(format === "csv" ? syntheticCsv(rows) : syntheticWorkbook(rows)),
+  });
+  for (const row of rows) await page.getByLabel(`Select ${row[1]} (${row[4]})`).check();
+  await page.getByRole("button", { name: "Review selected items" }).click();
+  const method = (index: number) => page.getByLabel(`Shipping method for item ${rows[index][4]}`, { exact: true });
+  const submit = page.getByRole("button", { name: "Confirm CSV export", exact: true });
+  const automatic = format === "csv" ? "standard" : "";
+  await expect(method(0)).toHaveValue(automatic);
+  await expect(submit).toBeEnabled({ enabled: format === "csv" });
+  await method(0).selectOption("express");
+  await expect(method(1)).toHaveValue("express");
+  await expect(method(1).locator("..").getByText("Manual", { exact: true })).toBeVisible();
+  await expect(method(2)).toHaveValue(automatic);
+  await method(1).selectOption("");
+  await expect(method(0)).toHaveAttribute("aria-invalid", "true");
+  await expect(submit).toBeDisabled();
+  await page.getByLabel("Use automatic Shipping method for item 9100000001").click();
+  await expect(method(1)).toHaveValue(automatic);
+  if (format === "csv") {
+    await expect(method(1).locator("..").getByText("Default", { exact: true })).toBeVisible();
+  } else {
+    await expect(submit).toBeDisabled();
+    await method(0).selectOption("standard");
+  }
+  await method(2).selectOption("express");
+  await screenshot(page, info.outputPath("shipping-review.png"));
+  await submit.click();
+  await page.getByRole("button", { name: "Save this export" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download CSV", exact: true }).click();
+  const exported = parseEtsyCsv(readFileSync(await (await download).path(), "utf8"));
+  expect(exported.slice(1).map(row => [row[44], row[40]])).toEqual([
+    ["9100000001", "standard"], ["9100000002", "standard"], ["9100000003", "express"],
+  ]);
 });
 
 test("Owner settings save independently, preserve code01, resolve variants, reject duplicate rules and preview catalog", async ({ page }, info) => {
@@ -174,11 +224,77 @@ test("Owner settings save independently, preserve code01, resolve variants, reje
   await screenshot(page, info.outputPath("settings.png"));
 });
 
+test("history reflows equal cards, shows only row counts and returns keyboard focus after details", async ({ page }, info) => {
+  const fixture = await boundary(page);
+  await page.goto("/fulfillment");
+  const cards = page.getByRole("button", { name: /^Open export details: Etsy shop .* UTC, BurgerPrints CSV saved,/ });
+  await expect(cards).toHaveCount(1);
+  const refresh = page.getByRole("button", { name: "Refresh export history", exact: true });
+  await expect(refresh).toHaveAttribute("title", "Refresh export history");
+  await expect(refresh).toHaveText("");
+  const failure = Promise.withResolvers<void>();
+  await page.route("**/api/app/fulfillment/batches", async route => {
+    await failure.promise;
+    await route.fulfill({ status: 503, json: { code: "unavailable" } });
+  }, { times: 1 });
+  await refresh.press("Enter");
+  try {
+    await expect(refresh).toBeDisabled();
+    await expect(page.getByRole("status").first()).toContainText("Checking fulfillment");
+  } finally { failure.resolve(); }
+  await expect(page.getByRole("status").first()).toContainText("could not be completed");
+  await expect(cards).toHaveCount(1);
+  fixture.seedHistory();
+  await refresh.click();
+  await expect(cards).toHaveCount(8);
+  await expect(page.getByRole("status").first()).toBeEmpty();
+  const width = page.viewportSize()!.width;
+  const sizes = width >= 1280 ? [[1440, 4], [1280, 4], [1100, 3], [720, 2]] : [[width, 1]];
+  for (const [viewport, columns] of sizes) {
+    await page.setViewportSize({ width: viewport, height: 900 });
+    await expect.poll(() => cards.evaluateAll(nodes => {
+      const rects = nodes.map(node => node.getBoundingClientRect());
+      return {
+        columns: rects.filter(rect => rect.top === rects[0].top).length,
+        equal: rects.every(rect => Math.abs(rect.width - rects[0].width) < 1),
+        fits: nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight),
+        separate: rects.every((rect, i) => rects.slice(i + 1).every(other => other.left >= rect.right || other.top >= rect.bottom)),
+      };
+    })).toEqual({ columns, equal: true, fits: true, separate: true });
+    const button = (await refresh.boundingBox())!, first = (await cards.first().boundingBox())!;
+    expect(button.x).toBeCloseTo(first.x, 0);
+    const gap = first.y - button.y - button.height;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(12);
+    await screenshot(page, info.outputPath(`history-${viewport}.png`));
+  }
+  for (const [index, label] of ["1 item", "3 items", "1 item", "2 items"].entries()) {
+    const card = cards.nth(index);
+    await expect(card.getByText(/^\d+ (items?|orders?)$/)).toHaveText([label]);
+    await expect(card).not.toContainText(/\borders?\b/i);
+    await expect(card.getByText("CSV saved")).toBeVisible();
+  }
+  const drawer = page.getByRole("dialog", { name: "Export details" });
+  for (const [index, counts] of ["1 order / 1 item", "2 orders / 3 items"].entries()) {
+    const card = cards.nth(index);
+    await card.focus(); await page.keyboard.press("Enter");
+    await expect(drawer).toContainText(counts);
+    await expect(drawer.getByRole("button", { name: "Download original CSV" })).toBeVisible();
+    await page.keyboard.press("Escape"); await expect(drawer).toBeHidden(); await expect(card).toBeFocused();
+  }
+  const older = page.getByRole("button", { name: "Load older exports" });
+  await older.click(); await expect(cards).toHaveCount(9); await expect(older).toHaveCount(0);
+  await expect(cards.last()).toHaveAccessibleName(/Dec 8, 2026/);
+});
+
 test("per-item selection, shared edits, automatic restore, confirmation and byte-identical history download", async ({ page }, info) => {
   const fixture = await boundary(page);
   fixture.artwork.entries[0].mockupFrontUrl = "https://assets.example.test/file-only.png";
   await choose(page, fixture);
   await expect(page.getByLabel(`Mockup front url for item ${fixture.orders[0].items[0].transactionId}`, { exact: true })).toHaveValue("https://assets.example.test/purchased-mockup.jpg");
+  const apiMethod = page.getByLabel(`Shipping method for item ${fixture.orders[0].items[0].transactionId}`, { exact: true });
+  await expect(apiMethod).toHaveValue("standard");
+  await expect(apiMethod.locator("..").getByText("Etsy", { exact: true })).toBeVisible();
   await expect(page.locator("tbody tr")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
   await correct(page, fixture);
@@ -207,7 +323,7 @@ test("per-item selection, shared edits, automatic restore, confirmation and byte
   expect(exported.detail.batch.orderCount).toBe(1); expect(exported.detail.batch.itemCount).toBe(2);
   fixture.mappings.rules[0].sku = "CHANGED-AFTER-EXPORT";
   await page.getByRole("link", { name: "Export history", exact: true }).click();
-  const card = page.getByRole("button", { name: /BurgerPrints.*2 items.*View items/ });
+  const card = page.getByRole("button", { name: /^Open export details:.*2 items$/ });
   await card.click(); await expect(page.getByRole("dialog", { name: "Export details" })).toBeVisible();
   await screenshot(page, info.outputPath("history-drawer.png"));
   const drawer = page.getByRole("dialog", { name: "Export details" });
@@ -218,6 +334,79 @@ test("per-item selection, shared edits, automatic restore, confirmation and byte
   expect(readFileSync((await (await original).path())!)).toEqual(bytes);
   await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).not.toBeVisible(); await expect(card).toBeFocused();
   await screenshot(page, info.outputPath("history.png"));
+});
+
+test("API missing defaults accept direct manual confirmation, shared corrections and exact CSV download", async ({ page }, info) => {
+  const fixture = await boundary(page);
+  fixture.mappings.rules = []; fixture.artwork.entries = [];
+  await choose(page, fixture);
+  const [first, sibling] = fixture.orders[0].items;
+  const field = (label: string, item = first) => page.getByLabel(`${label} for item ${item.transactionId}`, { exact: true });
+  const confirm = page.getByRole("button", { name: "Confirm CSV export", exact: true });
+  await page.getByRole("button", { name: "Go to first issue" }).click();
+  await expect(field("Lineitem sku")).toBeFocused();
+  for (const item of [first, sibling]) {
+    await field("Lineitem sku", item).fill(`BP-${item.transactionId}`);
+    await field("Design front url", item).fill(`https://assets.example.test/${item.transactionId}.png`);
+  }
+  await field("Shipping Address1").fill("12 Test Lane, Unit 02");
+  await field("Shipping Zip").fill("01234");
+  await expect(field("Shipping Zip", sibling)).toHaveValue("01234");
+  await field("Shipping Country").fill("us");
+  await expect(confirm).toBeDisabled();
+  await expect(field("Shipping Country", sibling)).toHaveAttribute("aria-invalid", "true");
+  await field("Shipping Country", sibling).fill("US");
+  await field("Mockup front url").fill("https://127.0.0.1/bad");
+  await expect(confirm).toBeDisabled();
+  await expect(field("Mockup front url")).toHaveAccessibleDescription(/public HTTPS/);
+  await field("Mockup front url").fill("https://assets.example.test/manual.jpg");
+  await expect(page.getByText(/0 fields need attention/)).toBeVisible();
+  await screenshot(page, info.outputPath("manual-api-ready.png"));
+  await confirm.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(fixture.exportCalls).toHaveLength(0);
+  await page.getByRole("button", { name: "Save this export" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download CSV", exact: true }).click();
+  const rows = parseEtsyCsv(readFileSync((await (await download).path())!, "utf8"));
+  for (const [index, item] of [first, sibling].entries()) {
+    expect(rows[index + 1][4]).toBe(`BP-${item.transactionId}`);
+    expect(rows[index + 1][10]).toBe("01234");
+    expect(rows[index + 1][14]).toBe(`https://assets.example.test/${item.transactionId}.png`);
+  }
+  expect(rows[1][16]).toBe("https://assets.example.test/manual.jpg");
+  expect(fixture.exportCalls).toHaveLength(1);
+});
+
+test("PATCH survives preview failure; retry and automatic restore never authorize unseen data", async ({ page }) => {
+  const fixture = await boundary(page);
+  await choose(page, fixture, false);
+  const id = fixture.orders[0].items[0].transactionId;
+  const zip = page.getByLabel(`Shipping Zip for item ${id}`, { exact: true });
+  const confirm = page.getByRole("button", { name: "Confirm CSV export", exact: true });
+  await zip.fill("00123");
+  await page.getByLabel(`Shipping Address1 for item ${id}`, { exact: true }).fill("12 Test Lane, Unit 02");
+  fixture.failPreviewOnce = true;
+  await confirm.click();
+  await expect(page.getByRole("status").first()).toContainText("could not be completed");
+  await expect(confirm).toBeDisabled();
+  await page.getByRole("button", { name: "Continue preview", exact: true }).click();
+  await expect(zip).toHaveValue("00123");
+  expect([...fixture.drafts.values()][0].revision).toBe(4);
+  await page.getByRole("button", { name: `Use automatic Shipping Zip for item ${id}` }).click();
+  await confirm.click();
+  await expect(zip).toHaveValue("");
+  await expect(confirm).toBeDisabled();
+  await zip.fill("00200");
+  fixture.orders[0].items[0].title = "Changed after Review";
+  await confirm.click();
+  await expect(page.getByLabel(`Lineitem name for item ${id}`, { exact: true })).toHaveValue("Changed after Review");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await confirm.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeFocused();
+  expect(fixture.exportCalls).toHaveLength(0);
 });
 
 test("seven receipts retain paged unrestricted selection and resume preview/export without changing confirmation identity", async ({ page }, info) => {
@@ -231,13 +420,12 @@ test("seven receipts retain paged unrestricted selection and resume preview/expo
   for (const order of fixture.orders.slice(4)) await page.getByRole("checkbox", { name: `Select ${order.items[0].title} (${order.items[0].transactionId})`, exact: true }).check();
   await expect(page.getByText("7 items selected", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Review selected items" }).click();
-  await expect(page.getByText(/Preparing preview: 4 receipts remaining/)).toBeVisible();
-  await page.getByRole("button", { name: "Continue preview", exact: true }).click();
-  await expect(page.getByText(/Preparing preview: 1 receipts remaining/)).toBeVisible();
+  await expect(page.getByText(/Preparing preview: 3 receipts remaining/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await expect(page.locator("tbody tr")).toHaveCount(7);
-  await correct(page, fixture);
-  await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await page.getByRole("button", { name: "Continue preview", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${fixture.orders[0].items[0].transactionId}`, exact: true })).toHaveValue("00123");
+  const id = fixture.orders[0].items[0].transactionId;
+  await page.getByLabel(`Shipping Zip for item ${id}`, { exact: true }).fill("00123");
+  await page.getByLabel(`Shipping Address1 for item ${id}`, { exact: true }).fill("12 Test Lane, Unit 02");
   await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
   await expect(page.getByText("Validating export: 4 receipts remaining.")).toBeVisible(); await expect(page.getByRole("button", { name: "Download CSV", exact: true })).toHaveCount(0);
   await screenshot(page, info.outputPath("export-progress.png"));
@@ -255,7 +443,7 @@ test("stale preview requires refresh; denied history hides private drawer conten
   await page.getByRole("button", { name: "Continue preview", exact: true }).click();
   await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled();
   await page.getByRole("link", { name: "Export history", exact: true }).click();
-  await page.getByRole("button", { name: /View items and original file/ }).click();
+  await page.getByRole("button", { name: /^Open export details:/ }).click();
   fixture.deny = true; await page.getByRole("button", { name: "Download original CSV" }).click();
   await expect(page.getByText("Current access could not be confirmed. Private fulfillment details are hidden. Check your session.", { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByText("Synthetic Recipient", { exact: true })).toHaveCount(0);

@@ -1,60 +1,55 @@
 .login { min-height: 100dvh; padding: 48px 24px; display: grid; align-items: center; background-image: radial-gradient(#6b72801f 1px, transparent 1px); background-size: 20px 20px; }
 .loginWrap { width: min(100%, 520px); min-width: 0; margin-inline: auto; }
-.loginBrand { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: var(--ui-gap); font-size: 1.25rem; font-weight: 600; }
+.loginBrand { display: flex; align-items: center; justify-content: center; gap: var(--ui-space); margin-bottom: var(--ui-gap); font-size: 1.25rem; font-weight: 600; }
 .loginBrand svg { box-sizing: content-box; padding: 8px; background: var(--accent); border: var(--ui-edge); border-radius: 9px 7px 10px 6px; }
 .login > .loginCard { width: min(100%, 520px); margin-inline: auto; }
 .login h1 { font-family: inherit; font-size: 1.5rem; line-height: 1.3; letter-spacing: 0; margin-bottom: var(--ui-gap); }
 .form { display: grid; gap: var(--ui-gap); }
 .field { display: grid; gap: 8px; min-width: 0; }
-.field label, .memberSearch > span:first-child { font-size: 0.875rem; font-weight: 600; }
+.field label, .memberSearch > span:first-child { font-size: var(--ui-body); font-weight: 600; }
 .field input[aria-invalid="true"] { border-color: #94333f; }
 .passwordField { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .passwordField input { flex: 1 1 160px; }
 .login button:hover { background: var(--accent); }
 .login button:active { box-shadow: none; }
 .login .primary { background: var(--accent); box-shadow: var(--ui-shadow); font-weight: 600; }
-.error { color: #94333f; font-size: 0.875rem; }
+.error { color: #94333f; font-size: var(--ui-body); }
 .sessionMessage { margin-bottom: 20px; font-size: 0.9375rem; line-height: 1.45; overflow-wrap: anywhere; }
 .loginFeedback:empty { display: none; }
-.sessionActions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-block: 16px 24px; }
+.sessionActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-gap); margin-block: 16px 24px; }
 .sessionActions a { min-height: var(--ui-control); display: inline-flex; align-items: center; font-weight: 600; }
 .sectionHeading { margin-bottom: var(--ui-gap); }
 .statusBadge { display: inline-block; padding: 3px 10px; border: 1px solid var(--muted); border-radius: 999px; background: var(--wash); font-size: 0.75rem; overflow-wrap: anywhere; }
 .tabs { display: flex; gap: 8px; border-bottom: 2px solid var(--ink); margin-block: var(--ui-gap); padding-bottom: 12px; }
 .tabs button { min-width: 88px; }
 .tabs button[aria-selected="true"] { background: var(--accent); box-shadow: var(--ui-shadow); }
-.toolbar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 20px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--ui-gap); width: 100%; }
 .memberSearch { display: grid; gap: 8px; flex: 1 1 240px; max-width: 440px; min-width: 0; }
 .searchInput { display: flex; align-items: center; gap: 8px; border: var(--ui-edge); padding-left: 12px; border-radius: 3px 6px 3px 5px; }
 .searchInput input { border: 0; background: transparent; }
 .searchInput input::placeholder { color: var(--muted); opacity: 1; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.resultCount { color: var(--muted); font-size: 0.8125rem; padding-block: 20px 8px; }
-.tableRegion { position: relative; margin-bottom: 20px; border: 1px solid var(--line); border-radius: 3px; }
-.tableRegion table { min-width: 36rem; }
-.tableRegion th, .tableRegion td { vertical-align: middle; }
-.tableRegion thead { background: var(--wash); }
-.tableRegion th { font-weight: 600; }
-.tableRegion tbody tr:last-child > * { border-bottom: 0; }
+.resultCount { color: var(--muted); font-size: 0.8125rem; }
+.members { min-width: 36rem; }
 .memberName, .memberEmail { display: block; }
 .memberEmail { color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
 .statusBadge { white-space: nowrap; }
 .panelTitle { margin-bottom: 12px; }
 .empty { text-align: center; padding: 40px 16px; border: 1px dashed var(--line); background: var(--wash); margin-bottom: 16px; }
 .empty h3 { margin-block: 12px 8px; }
-.empty p { margin-inline: auto; color: var(--muted); font-size: 0.875rem; }
+.empty p { margin-inline: auto; color: var(--muted); font-size: var(--ui-body); }
 .reset { margin-top: 4px; }
 .settingsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-gap); }
 .settingsGrid .card:nth-child(2) { border-radius: 15px 225px 15px 255px / 255px 15px 225px 15px; align-self: start; }
-.settingsStatus { font-size: 0.875rem; font-weight: 500; }
+.settingsStatus { font-size: var(--ui-body); font-weight: 500; }
 .settingsStatus, .settingsReview { overflow-wrap: anywhere; }
-.settingsReview { display: grid; gap: 12px; padding: 16px; border: 1px dashed var(--ink); background: var(--wash); }
-.profileInitials { display: grid; place-items: center; width: 44px; height: 44px; border: var(--ui-edge); border-radius: 50%; background: var(--accent); font-size: 0.875rem; font-weight: 600; }
+.settingsReview { display: grid; gap: var(--ui-space); padding: 16px; border: 1px dashed var(--ink); background: var(--wash); }
+.profileInitials { display: grid; place-items: center; width: 44px; height: 44px; border: var(--ui-edge); border-radius: 50%; background: var(--accent); font-size: var(--ui-body); font-weight: 600; }
 .settingsGrid button:not(:disabled):hover { background: var(--accent); }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.accountForm { max-width: 620px; margin-block: var(--ui-gap); padding-block: 20px; border-block: 1px solid var(--line); }
-.accountForm p { margin-block: 12px; font-size: 0.875rem; }
-.card select { width: auto; }
+.accountForm { max-width: 620px; margin-block: var(--ui-gap); padding-block: var(--ui-gap); border-block: 1px solid var(--line); }
+.accountForm p { margin-block: 12px; font-size: var(--ui-body); }
+.members select, .accountForm select { width: auto; }
 @media (max-width: 1199px) { .settingsGrid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) {
   .login { padding: 32px 16px; align-items: start; }

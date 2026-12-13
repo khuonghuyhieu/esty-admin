@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input, Panel, ScrollArea, Select, Table } from "@/components/ui";
+import { Button, Input, Select, Table, TableActions } from "@/components/ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAppSession } from "../app-session/session-provider";
 import { isAppAccountResult, isAppMemberPage, type AppMe, type AppMemberPage } from "../app-session/model";
@@ -128,18 +128,18 @@ function TeamAdministration({ me, generation, revalidate }: { me: AppMe; generat
   }
 
   const members = roster?.items.filter(member => member.displayName.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  return <Panel className={styles.card} aria-label="Team administration" aria-busy={busy}>
-    <h2>Your team</h2>
-    <p>Current workspace members and access. Search applies to the loaded page.</p>
+  return <section aria-label="Team administration" aria-busy={busy}>
     {error && <p role="alert" className={styles.sessionMessage}>{error}</p>}
     {message && <p role="status" className={styles.sessionMessage}>{message}</p>}
-    <div className={styles.toolbar}>
+    <Table regionLabel="Members table" aria-label="Current team members" className={styles.members}
+      toolbar={<div className={styles.toolbar}>
       <label className={styles.memberSearch}><span>Search members by name</span><span className={styles.searchInput}><Input type="search" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} /></span></label>
       <div className={styles.actions}>
         <Button type="button" disabled={busy} onClick={() => { setError(""); setReload(value => value + 1); }}>Reload roster</Button>
         {canCreate && <Button type="button" disabled={busy} aria-expanded={showCreate} aria-controls="create-account" onClick={() => setShowCreate(value => !value)}>Create account</Button>}
       </div>
-    </div>
+      </div>}
+      filters={<>
     {canCreate && showCreate && <form id="create-account" aria-label="Create account" className={`${styles.form} ${styles.accountForm}`} onSubmit={event => void submitAccount(event)}>
       <h3>Create account</h3>
       <p>The initial password is known to you. No email is sent. Share credentials through your approved private channel.</p>
@@ -153,15 +153,15 @@ function TeamAdministration({ me, generation, revalidate }: { me: AppMe; generat
       <div className={styles.field}><label htmlFor="account-reference">Operation reference</label><Input id="account-reference" name="reference" value={reference} onChange={event => setReference(event.target.value)} autoComplete="off" required disabled={busy} /></div>
       <p>Keep this password-free reference if creation is interrupted.</p><Button type="submit" disabled={busy || !reference}>Check account status</Button>
     </form>}
-    {!roster ? <p role="status">{error ? "Roster unavailable." : "Loading team…"}</p> : <>
-      <p className={styles.resultCount} role="status">{members?.length} members shown on this page</p>
-      <ScrollArea className={styles.tableRegion} aria-label="Members table">
-        <Table><caption className={styles.srOnly}>Current team members</caption><thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Status</th>{canAssign && <th scope="col">Change role</th>}</tr></thead><tbody>
-          {members?.map(member => <tr key={member.userId}><th scope="row">{member.displayName}</th><td>{member.role === "owner" ? "Owner" : "Member"}</td><td><span className={styles.statusBadge}>{member.status}</span></td>{canAssign && <td><form key={`${member.userId}:${member.revision}`} className={styles.actions} onSubmit={event => void changeRole(event, member.userId, member.revision)}><label className={styles.srOnly} htmlFor={`role-${member.userId}`}>Role for {member.displayName}</label><Select id={`role-${member.userId}`} name="role" defaultValue={member.role} disabled={busy}><option value="member">Member</option><option value="owner" disabled={member.status !== "active" && member.role !== "owner"}>Owner</option></Select><Button type="submit" disabled={busy} aria-label={`Save role for ${member.displayName}`}>Save role</Button></form></td>}</tr>)}
-        </tbody></Table>
-      </ScrollArea>
-      {members?.length === 0 && <p>No members match this page&apos;s search.</p>}
-      <div className={styles.actions}>{cursor && <Button type="button" disabled={busy} onClick={() => { setRoster(null); setCursor(""); }}>First page</Button>}{roster.nextCursor && <Button type="button" disabled={busy} onClick={() => { setRoster(null); setCursor(roster.nextCursor!); }}>Next page</Button>}</div>
-    </>}
-  </Panel>;
+        {!roster ? <p role="status">{error ? "Roster unavailable." : "Loading team…"}</p> :
+          <p className={styles.resultCount} role="status">{members?.length} members shown on this page</p>}
+      </>}
+      footer={members?.length === 0 && <p>No members match this page&apos;s search.</p>}
+      pagination={roster && (cursor || roster.nextCursor) && <>{cursor && <Button type="button" disabled={busy} onClick={() => { setRoster(null); setCursor(""); }}>First page</Button>}{roster.nextCursor && <Button type="button" disabled={busy} onClick={() => { setRoster(null); setCursor(roster.nextCursor!); }}>Next page</Button>}</>}
+    >{roster && <>
+        <thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Status</th>{canAssign && <th scope="col">Change role</th>}</tr></thead><tbody>
+          {members?.map(member => <tr key={member.userId}><th scope="row">{member.displayName}</th><td>{member.role === "owner" ? "Owner" : "Member"}</td><td><span className={styles.statusBadge}>{member.status}</span></td>{canAssign && <td><form key={`${member.userId}:${member.revision}`} onSubmit={event => void changeRole(event, member.userId, member.revision)}><TableActions><label className={styles.srOnly} htmlFor={`role-${member.userId}`}>Role for {member.displayName}</label><Select id={`role-${member.userId}`} name="role" defaultValue={member.role} disabled={busy}><option value="member">Member</option><option value="owner" disabled={member.status !== "active" && member.role !== "owner"}>Owner</option></Select><Button type="submit" disabled={busy} aria-label={`Save role for ${member.displayName}`}>Save role</Button></TableActions></form></td>}</tr>)}
+        </tbody>
+    </>}</Table>
+  </section>;
 }

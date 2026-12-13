@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input, Panel, ScrollArea, Table } from "@/components/ui";
+import { Button, Input, Panel, Table, TableActions } from "@/components/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppSession } from "../app-session/session-provider";
 import type { Connection, CreatedInvitation, Invitation } from "./model";
@@ -91,37 +91,32 @@ function AuthorizedConnection({ generation, checkSession }: { generation: string
   function closeDialog() { if (!state.busy) { setDialog(null); state.dismissReceipt(); } }
   if (state.denied) return <Panel className={styles.card}><h2>Current access unavailable</h2><p role="alert">{state.message}</p><Button type="button" onClick={() => void checkSession()}>Check session</Button></Panel>;
 
-  return <div className={styles.screen}>
-    <Panel className={styles.card} aria-labelledby="etsy-connection-title">
-      <div className={styles.heading}><div><h2 id="etsy-connection-title">Shop connection</h2><p>One workspace, one connection. Public lookup is not ownership verification.</p></div><div className={styles.actions}><Button type="button" disabled={busy} onClick={() => void state.checkSaved()}>Check saved status</Button><Button type="button" className={styles.primary} data-etsy-focus-fallback aria-label="Create invitation" disabled={!canCreate} onClick={() => setDialog({ kind: "create" })}>Create</Button></div></div>
-      <ScrollArea className={styles.tableRegion} aria-label="Shop connection"><Table>
-        <caption className={styles.srOnly}>Shop connection</caption>
+  return <div className={`${styles.screen} ${styles.connectionTables}`}>
+      <Table regionLabel="Shop connection" className={styles.connections}
+        toolbar={<>
+          <Button type="button" disabled={busy} onClick={() => void state.checkSaved()}>Check saved status</Button>
+          <Button type="button" className={styles.primary} data-etsy-focus-fallback aria-label="Create invitation" disabled={!canCreate} onClick={() => setDialog({ kind: "create" })}>Create</Button>
+        </>}>
         <thead><tr><th scope="col">Shop</th><th scope="col">Shop ID</th><th scope="col">Connection status</th><th scope="col">Last observation</th><th scope="col">Actions</th></tr></thead>
         <tbody>{!connection ? <tr><td colSpan={5}><div className={styles.emptyRow} role={state.loading ? "status" : "alert"}><strong>{state.loading ? "Loading saved connection…" : "Saved connection unavailable"}</strong><p>{state.loading ? "Reading workspace status and invitation history. No Etsy request is made." : "Check saved status to try another read. No action is retried automatically."}</p></div></td></tr> : !connection.connectionId ? <tr><td colSpan={5}><div className={styles.emptyRow}><strong>No shop connection yet</strong><p>Start with Create. Find and confirm a public shop, then prepare an invitation for the shop operator.</p></div></td></tr> : <tr>
           <th scope="row">{state.observation?.shopName ?? state.intendedShop?.shopName ?? "Not observed"}<span className={styles.cellNote}>{state.observation ? "Authenticated observation" : "Intended public shop · no current observation"}</span></th>
           <td translate="no">{intendedShopId ?? "Unavailable"}<span className={styles.cellNote}>{connection.shopId ? "Verified ID · saved" : "Intended ID · unverified"}</span></td>
           <td><span className={styles.badge} data-state={connection.state}>{labels[connection.state]}</span><span className={styles.cellNote}>Saved status</span>{connection.shopId && invitations.some(item => ["pending", "in_progress"].includes(item.state)) && <span className={styles.cellNote}>Reauthorization pending · saved connection retained</span>}</td>
           <td><SavedTime value={connection.observedAt} /></td>
-          <td><div className={styles.actions}><Button type="button" disabled={state.busy} onClick={() => setDialog({ kind: "details" })}>Details</Button>{connection.shopId && <Button type="button" disabled={!canReauthorize} onClick={() => setDialog({ kind: "reauthorize" })}>Reauthorize</Button>}</div></td>
+          <td><TableActions><Button type="button" disabled={state.busy} onClick={() => setDialog({ kind: "details" })}>Details</Button>{connection.shopId && <Button type="button" disabled={!canReauthorize} onClick={() => setDialog({ kind: "reauthorize" })}>Reauthorize</Button>}</TableActions></td>
         </tr>}</tbody>
-      </Table></ScrollArea>
-      <p className={styles.help}>Reauthorize requests fresh read access for the same Etsy account and shop. The saved connection is retained until verified replacement; Etsy may invalidate an earlier grant. Details holds explicit sync and disconnect actions.</p>
-    </Panel>
-    <p className={styles.feedback} role="status">{state.message}</p>
-    <Panel className={styles.card} aria-labelledby="etsy-history-title">
-      <div className={styles.heading}><div><h2 id="etsy-history-title">Invitation history</h2><p>Link secrets never belong in this table.</p></div></div>
-      <ScrollArea className={styles.tableRegion} aria-label="Invitation history"><Table>
-        <caption className={styles.srOnly}>Invitations</caption>
+      </Table>
+      <p className={styles.feedback} role="status">{state.message}</p>
+      <Table regionLabel="Invitation history" aria-label="Invitations" className={styles.connections}
+        pagination={state.saved?.nextCursor && <Button type="button" disabled={busy} onClick={() => void state.moreHistory()}>More invitations</Button>}
+      >
         <thead><tr><th scope="col">Expected shop ID</th><th scope="col">Status</th><th scope="col">Created (UTC)</th><th scope="col">Expires (UTC)</th><th scope="col">Actions</th></tr></thead>
         <tbody>{!state.saved ? <tr><td colSpan={5}><div className={styles.emptyRow}>{state.loading ? "Loading invitation history…" : "History unavailable. No empty history is assumed."}</div></td></tr> : invitations.length === 0 ? <tr><td colSpan={5}><div className={styles.emptyRow}><strong>No invitations yet</strong><p>Created and expiry times will appear here. No link can be recovered from history.</p></div></td></tr> : invitations.map(invitation => <tr key={invitation.id}>
           <th scope="row" translate="no">{invitation.shopId}</th><td>{invitation.state.replaceAll("_", " ")}</td>
           <td><SavedTime value={invitation.createdAt} /></td><td><SavedTime value={invitation.expiresAt} /></td>
-          <td><div className={styles.actions}><Button type="button" disabled={state.busy} onClick={() => setDialog({ kind: "inspect", invitation })}>Inspect</Button>{["pending", "in_progress"].includes(invitation.state) && <Button type="button" disabled={!actionable} onClick={() => setDialog({ kind: "cancel", invitation })}>Cancel invitation</Button>}</div></td>
+          <td><TableActions><Button type="button" disabled={state.busy} onClick={() => setDialog({ kind: "inspect", invitation })}>Inspect</Button>{["pending", "in_progress"].includes(invitation.state) && <Button type="button" disabled={!actionable} onClick={() => setDialog({ kind: "cancel", invitation })}>Cancel invitation</Button>}</TableActions></td>
         </tr>)}</tbody>
-      </Table></ScrollArea>
-      {state.saved?.nextCursor && <Button type="button" disabled={busy} onClick={() => void state.moreHistory()}>More invitations</Button>}
-      <p className={styles.help}>No email is sent. The recipient must explicitly confirm and grant consent on Etsy. Saved history cannot reveal or reconstruct a link.</p>
-    </Panel>
+      </Table>
     {dialog && <ConnectionDialog title={titles[dialog.kind]} busy={state.busy} onClose={closeDialog}>
       {dialog.kind === "create" ? <CreateInvitationForm intendedShopId={intendedShopId} busy={state.busy} message={state.message} lookup={state.lookup} onClose={closeDialog} onCreate={async shop => {
         const result = await state.mutate("create", { shop });

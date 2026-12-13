@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Input, Panel, ScrollArea, Table } from "@/components/ui";
+import { Button, Input, Table, TableActions } from "@/components/ui";
 import { useState } from "react";
 import { projects, numberFormat } from "./fixtures";
 import type { Sort, SortKey, StatusFilter } from "./model";
@@ -33,21 +33,24 @@ export function ProjectsTable({ query, onQueryChange }: { query: string; onQuery
     setOpenRow(null);
   }
 
-  return <Panel className={`${styles.panel} ${styles.tablePanel}`} aria-labelledby="projects-title">
-    <div className={styles.tableHeading}><h2 id="projects-title">Whiteboard projects</h2><div className={styles.controls}>
-      <Button className={styles.control} type="button" onClick={event => event.preventDefault()}><Icon name="list" size={16} />List view</Button>
-      <Button className={styles.control} type="button" onClick={event => event.preventDefault()}><Icon name="export" size={18} />Export</Button>
-    </div></div>
-    <div className={styles.toolbar}>
-      <label className={styles.search}><Icon name="search" size={16} /><span className={styles.srOnly}>Search projects, owners</span><Input type="search" name="project-search" autoComplete="off" placeholder="Search projects, owners…" value={query} onChange={(event) => { onQueryChange(event.target.value); setOpenRow(null); }} /></label>
-      <Button className={styles.control} type="button" onClick={event => event.preventDefault()}><Icon name="filter" size={16} />Filters</Button>
-      <Button className={styles.control} type="button" onClick={event => event.preventDefault()} aria-label="Table settings"><Icon name="settings" size={18} /></Button>
-      <Button className={`${styles.control} ${styles.primary}`} type="button" onClick={event => event.preventDefault()}><Icon name="plus" size={16} />New board</Button>
-    </div>
-    <fieldset className={styles.filters}><legend>Show only:</legend>{filters.map((filter) => <label key={filter.value}><Input type="radio" name="project-status" value={filter.value} checked={status === filter.value} onChange={() => { setStatus(filter.value); setOpenRow(null); }} />{filter.label}</label>)}{changed ? <Button className={styles.reset} onClick={reset}>Reset table</Button> : null}</fieldset>
-    <ScrollArea className={styles.tableScroll} aria-label="Whiteboard projects table, scroll for all columns">
-      <Table className={styles.table}>
-        <caption className={styles.srOnly}>Whiteboard projects</caption>
+  return <Table regionLabel="Whiteboard projects table, scroll for all columns" aria-label="Whiteboard projects" className={styles.table}
+      toolbar={<>
+        <label className={styles.search}><Icon name="search" size={16} /><span className={styles.srOnly}>Search projects, owners</span><Input type="search" name="project-search" autoComplete="off" placeholder="Search projects, owners…" value={query} onChange={(event) => { onQueryChange(event.target.value); setOpenRow(null); }} /></label>
+        <Button type="button" onClick={event => event.preventDefault()}><Icon name="list" size={16} />List view</Button>
+        <Button type="button" onClick={event => event.preventDefault()}><Icon name="export" size={18} />Export</Button>
+        <Button type="button" onClick={event => event.preventDefault()}><Icon name="filter" size={16} />Filters</Button>
+        <Button type="button" onClick={event => event.preventDefault()} aria-label="Table settings"><Icon name="settings" size={18} /></Button>
+        <Button className={styles.primary} type="button" onClick={event => event.preventDefault()}><Icon name="plus" size={16} />New board</Button>
+      </>}
+      filters={<fieldset className={styles.filters}><legend>Show only:</legend>{filters.map((filter) => <label key={filter.value}><Input type="radio" name="project-status" value={filter.value} checked={status === filter.value} onChange={() => { setStatus(filter.value); setOpenRow(null); }} />{filter.label}</label>)}{changed ? <Button className={styles.reset} onClick={reset}>Reset table</Button> : null}</fieldset>}
+      footer={<>
+        {visible.count === 0 ? <div className={styles.empty}><p>No projects match your search and status.</p><Button className={styles.reset} onClick={reset}>Clear search and filters</Button></div> : null}
+        <footer className={styles.tableFooter}>
+          <div className={styles.totals} role="status" aria-live="polite" aria-atomic="true"><span>Projects in view<strong>{visible.count}</strong></span><span>Strokes in view<strong>{numberFormat.format(visible.strokes)}</strong></span></div>
+          <TableActions><Button className={styles.footerAction} type="button" onClick={event => event.preventDefault()}>Print</Button><Button className={styles.footerAction} type="button" onClick={event => event.preventDefault()}>Duplicate</Button><Button className={styles.primary} type="button" onClick={event => event.preventDefault()}>Export CSV</Button></TableActions>
+        </footer>
+      </>}
+    >
         <thead><tr>
           <th scope="col">Project</th><th scope="col">Owner</th><th scope="col">Collaborators</th>
           <th scope="col" className={styles.numeric} aria-sort={sort?.key === "strokes" ? sort.direction : undefined}><Button onClick={() => sortBy("strokes")}>Strokes{sort?.key === "strokes" ? <span aria-hidden="true">{sort.direction === "ascending" ? "↑" : "↓"}</span> : <Icon name="sort" size={14} />}</Button></th>
@@ -60,12 +63,5 @@ export function ProjectsTable({ query, onQueryChange }: { query: string; onQuery
           <td><span className={`${styles.status} ${statusClasses[row.status]}`}>{row.status}</span></td>
           <td><RowMenu title={row.title} open={openRow === row.id} onOpenChange={(open) => setOpenRow(open ? row.id : null)} /></td>
         </tr>)}</tbody>
-      </Table>
-    </ScrollArea>
-    {visible.count === 0 ? <div className={styles.empty}><p>No projects match your search and status.</p><Button className={styles.reset} onClick={reset}>Clear search and filters</Button></div> : null}
-    <footer className={styles.tableFooter}>
-      <div className={styles.totals} role="status" aria-live="polite" aria-atomic="true"><span>Projects in view<strong>{visible.count}</strong></span><span>Strokes in view<strong>{numberFormat.format(visible.strokes)}</strong></span></div>
-      <div className={styles.controls}><Button className={styles.footerAction} type="button" onClick={event => event.preventDefault()}>Print</Button><Button className={styles.footerAction} type="button" onClick={event => event.preventDefault()}>Duplicate</Button><Button className={`${styles.control} ${styles.primary}`} type="button" onClick={event => event.preventDefault()}>Export CSV</Button></div>
-    </footer>
-  </Panel>;
+    </Table>;
 }
