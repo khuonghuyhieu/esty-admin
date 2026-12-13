@@ -2,6 +2,7 @@ import type { components } from "../../lib/api/generated";
 import type { Batch, CatalogPreview, Configuration, Draft, Edit, ItemPage, Selection, Variant } from "./model";
 import { batchView, draftView, mappingIssues, parseCatalog, previewRow } from "./adapter";
 import type { PickerResponse } from "./picker-response";
+import { utcSaleDate } from "./picker-filter";
 type Schemas = components["schemas"];
 
 export class FulfillmentFailure extends Error {
@@ -118,14 +119,19 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
       })}`);
       if (result.shopId !== shopId || result.connectionRevision !== expectedConnectionRevision) throw new FulfillmentFailure("revision_conflict");
       return { nextCursor: result.nextOffset, maxCreated: result.maxCreated, connectionRevision: result.connectionRevision,
-        items: result.orders.flatMap(order => order.items.map(item => ({ receiptId: item.receiptId, transactionId: item.transactionId,
-          title: item.title || "Untitled Etsy item", quantity: Number(item.quantity ?? 0), sku: item.sku ?? "",
-          variants: item.variants.map(pair => ({ option: pair.name, value: pair.value })), priorExport: item.previousBatchId,
-          variantsUnavailable: result.unavailableVariantItems.includes(item.transactionId),
-          thumbnail: item.details?.thumbnail ?? null,
-          deliveryLocality: [order.deliveryLocality?.city, order.deliveryLocality?.state, order.deliveryLocality?.country].filter(Boolean).join(", ") || null,
-          shippingMethod: item.details?.shippingMethod ?? null, shippingUpgrade: item.details?.shippingUpgrade ?? null,
-          status: `${order.status ?? "Unknown status"} · ${order.isPaid ? "Paid" : "Not paid"} · ${order.isShipped ? "Shipped" : "Not shipped"}` }))) };
+        items: result.orders.flatMap(order => {
+          const saleDate = utcSaleDate(order.createdAt);
+          return order.items.map(item => ({
+            saleDate, receiptId: item.receiptId, transactionId: item.transactionId,
+            title: item.title || "Untitled Etsy item", quantity: Number(item.quantity ?? 0), sku: item.sku ?? "",
+            variants: item.variants.map(pair => ({ option: pair.name, value: pair.value })), priorExport: item.previousBatchId,
+            variantsUnavailable: result.unavailableVariantItems.includes(item.transactionId),
+            thumbnail: item.details?.thumbnail ?? null,
+            deliveryLocality: [order.deliveryLocality?.city, order.deliveryLocality?.state, order.deliveryLocality?.country].filter(Boolean).join(", ") || null,
+            shippingMethod: item.details?.shippingMethod ?? null, shippingUpgrade: item.details?.shippingUpgrade ?? null,
+            status: `${order.status ?? "Unknown status"} · ${order.isPaid ? "Paid" : "Not paid"} · ${order.isShipped ? "Shipped" : "Not shipped"}`,
+          }));
+        }) };
     },
     createDraft: async (shopId: string, expectedConnectionRevision: number, selection: Selection[]) => draftView(await request<Schemas["FulfillmentDraft"]>("drafts", "POST", { shopId, expectedConnectionRevision, selection } satisfies Schemas["FulfillmentDraftCreate"])),
     patchDraft: async (draft: Draft, edits: Edit[], selection?: Selection[]) => {

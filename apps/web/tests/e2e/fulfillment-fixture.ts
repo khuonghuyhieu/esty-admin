@@ -17,6 +17,7 @@ export class FulfillmentFixture {
   artwork: S["FulfillmentArtwork"] = { revision: 1, entries: [{ code: "01", url: "https://assets.example.test/artwork-01.png" }] };
   catalog: S["FulfillmentCatalog"] = { revision: 1, items: ["SYNTH-NATURAL-M", "SYNTH-UPDATED-M"].map(sku => ({ sku, product: "Synthetic cotton tee", facility: "Fixture facility", color: "Natural", size: "M" })), nextOffset: null };
   orders: S["FulfillmentPickerOrder"][] = Array.from({ length: 7 }, (_, i) => ({ receiptId: String(BigInt("9007199254741000") + BigInt(i)), status: i === 2 ? "cancelled" : "open", isPaid: i % 2 === 0, isShipped: i === 1,
+    createdAt: String(1709251200 - i * 86400),
     items: Array.from({ length: i === 0 ? 2 : 1 }, (_, j) => ({ receiptId: String(BigInt("9007199254741000") + BigInt(i)), transactionId: String(BigInt("9107199254741000") + BigInt(i * 10 + j)),
       title: j === 1 ? "Synthetic sibling tote" : `Synthetic studio tee ${i + 1}`, sku: i === 2 ? "NO-SUFFIX" : "Tee-Studio_01-BP", quantity: "1", variants, previousBatchId: i === 6 ? id(500) : null })) }));
   drafts = new Map<string, S["FulfillmentDraft"]>();
@@ -136,7 +137,9 @@ export class FulfillmentFixture {
     }
     if (path === "etsy/orders") {
       const offset = Number(parsed.searchParams.get("offset") ?? 0);
-      return ok({ shopId: "12001", connectionRevision: 1, count: "7", offset: String(offset), maxCreated: "1796688000", nextOffset: offset === 0 ? "4" : null, orders: this.orders.slice(offset, offset + 4), unavailableVariantItems: [] } satisfies PickerResponse);
+      const orders = this.orders.slice(offset, offset + Number(parsed.searchParams.get("limit") ?? 5));
+      const next = offset + orders.length;
+      return ok({ shopId: "12001", connectionRevision: 1, count: String(this.orders.length), offset: String(offset), maxCreated: "1796688000", nextOffset: next < this.orders.length ? String(next) : null, orders, unavailableVariantItems: [] } satisfies PickerResponse);
     }
     if (path === "file-exports" && method === "POST") {
       const value = body as S["FulfillmentFileExportRequest"];
@@ -175,11 +178,10 @@ export class FulfillmentFixture {
       if (match[2] === "preview") {
         if (draft.previewComplete) { draft.rows = []; draft.remainingReceiptIds = [...new Set(draft.selection.map(row => row.receiptId))]; }
         if (this.failPreviewOnce) { this.failPreviewOnce = false; return error("unavailable", 503); }
-        const start = draft.rows.length;
+        const receipts = new Set(draft.remainingReceiptIds.splice(0, 4));
         const items = this.orders.flatMap(order => order.items);
-        draft.rows.push(...draft.selection.slice(start, start + 4).map(selected =>
+        draft.rows.push(...draft.selection.filter(selected => receipts.has(selected.receiptId)).map(selected =>
           this.row(items.find(item => item.transactionId === selected.transactionId)!, draft.edits)));
-        draft.remainingReceiptIds = [...new Set(draft.selection.slice(draft.rows.length).map(row => row.receiptId))];
         draft.revision++; draft.previewComplete = draft.remainingReceiptIds.length === 0;
         draft.state = !draft.previewComplete ? "editing" : draft.rows.every(row => !row.issues.length) ? "ready" : "reviewed";
         return ok(draft);

@@ -40,6 +40,7 @@ export interface Configuration {
 }
 export interface CatalogPreview { id: string; revision: number; items: CatalogItem[]; issues: string[]; affectedReferences: string[] }
 export interface Item {
+  saleDate: string | null;
   receiptId: string; transactionId: string; title: string; quantity: number; sku: string; variants: Variant[];
   variantsUnavailable: boolean; status: string; priorExport: string | null;
   thumbnail: components["schemas"]["FulfillmentPickerThumbnail"] | null;

@@ -2,22 +2,11 @@
 
 import { Button } from "@/components/ui";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useAppSession } from "../app-session/session-provider";
 import { fulfillmentClient, accessDenied, failureMessage } from "./client";
 import styles from "./fulfillment.module.css";
 
-export function FulfillmentFrame({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const { navigate } = useAppSession();
-  return <div className={styles.root}>
-    <nav className={styles.tabs} aria-label="Orders">
-      {([['/fulfillment', 'Export history'], ['/fulfillment/new', 'Create export']] as const).map(([path, label]) =>
-        <Link key={path} href={path} prefetch={false} aria-current={pathname === path ? "page" : undefined} onNavigate={event => { event.preventDefault(); navigate(path); }}>{label}</Link>)}
-    </nav>
-    {children}
-  </div>;
+export function countLabel(count: number, unit: string) {
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 export function useFulfillment(generation: string) {
@@ -42,7 +31,7 @@ export function useFulfillment(generation: string) {
     lock.current = true; setBusy(true); setMessage("");
     try {
       const result = await operation(current.client);
-      if (!current.controller.signal.aborted) { apply(result); setMessage(success); }
+      if (!current.controller.signal.aborted) { setMessage(success); apply(result); }
     } catch (error) {
       if (!current.controller.signal.aborted) {
         setMessage(failureMessage(error));
@@ -85,7 +74,7 @@ export function useUnsavedWarning(dirty: boolean) {
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     const navigation = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (target && !window.confirm("Leave this page and discard unsaved changes?")) { event.preventDefault(); event.stopPropagation(); }
+      if (target && target.getAttribute("target") !== "_blank" && !window.confirm("Leave this page and discard unsaved changes?")) { event.preventDefault(); event.stopPropagation(); }
     };
     window.addEventListener("beforeunload", unload);
     document.addEventListener("click", navigation, true);

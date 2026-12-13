@@ -1,5 +1,57 @@
 # Current handoff
 
+## Orders inline export — READY_FOR_REVIEW
+
+### Original delivery detail at consent
+
+Step 3 shows one nonblocking note per order for original delivery details omitted from final Address1, ignoring case and whitespace differences. It never appends text to the CSV. Isolated lint, typecheck, production build (retry after pinned Next.js advisory) and 15 targeted Chrome cases passed, including exact downloaded Address1 for both sibling items. Clean Chrome at 1440 and 360 px verified untouched Address1 stays blocked and manually revised addresses show or suppress the note as appropriate. Preview: `http://127.0.0.1:34861/fulfillment` (`t22j` replaces `t22g`; stop with `hc kill t22j`). Screenshots: `/tmp/orders-address.t2T7i4/{1440,360}-note-{0,1}.png`.
+
+### Final order summary and original download
+
+Save CSV shows final values grouped by receipt, with shared shipping and plain-text artwork URLs. Save & download CSV is explicit. Successful API validation advances only on strictly shrinking receipt subsets, bounded by the pending order count with one revision/key. Stalls and uncertain responses require manual continuation. Once saved, download retries only read the original batch file.
+
+Isolated lint, typecheck, 44 fulfillment functional checks and 81 synthetic Playwright cases passed. Coverage includes corrected values, back/edit, seven orders in one click, exact original bytes, double click, stalled validation, lost save responses and failed downloads without resaving. Production build passed on retry after the pinned Next.js security advisory. Clean Chrome checked API/CSV/XLSX consent, long URLs and Escape at 1440/390/360 px and actual downloads at 1440 on both candidate and replacement preview. Live specs updated, not run. Preview: `http://127.0.0.1:34861/fulfillment` (`t22g` replaces `t22d`; stop with `hc kill t22g`). Screenshots: `/tmp/orders-consent.HX5NAn/34861-{width}-{api,csv,xlsx}.png`.
+
+### Review table actions
+
+API and file Review now place Confirm CSV export at the top right of the shared Table toolbar outside horizontal scrolling. Removed the separate selection panel and generic file warning. Ambiguous file variations remain in the item row. The synthetic preview fixture now batches four receipts rather than four rows.
+
+Isolated lint, typecheck, 43 functional checks and 60 synthetic Playwright cases passed, including paged Review, manual corrections, retry, consent and history. Production build passed on retry after the pinned Next.js security advisory. Clean Chrome verified alignment, keyboard scrolling and removal for API, CSV and XLSX at 1440/1024/390/360 px on both candidate and replacement preview. Live specs updated, not run. Preview: `http://127.0.0.1:34861/fulfillment` (`t22d` replaces `t22b`; stop with `hc kill t22d`). Screenshots: `/tmp/orders-review.bqzXLK/34861-{width}-{api,csv,xlsx}.png`.
+
+### Step 1 selection cleanup
+
+Removed the duplicate selection panel from both pickers. API checkboxes now enforce the same 20-item limit as file imports across pages, while checked items remain removable. Review and its removal controls are unchanged.
+
+Isolated lint, typecheck, 43 functional checks and 27 targeted synthetic Chrome cases passed, including blocking pick 21, freeing a slot, hidden picks, paging and Review/back. Three live cases skipped; no real services used. Production build passed on retry after the pinned Next.js security warning. Both sources passed clean Chrome checks at 1440/1024/720/390/360 px without overflow on the candidate and replacement preview: `http://127.0.0.1:34861/fulfillment` (`t22b`, replacing `t228`; stop with `hc kill t22b`). Screenshots: `/tmp/orders-picks.OiVwm2/34861-{width}-{api,file}.png`.
+
+### Shared Etsy API and import picker
+
+Both sources now use `ItemPickerPanel` for local order/SKU/title search, inclusive sale dates, Review, results and pagination. API filters apply only to the loaded page, using the order creation timestamp in UTC, not the page cutoff. Load items and upload stay outside. Selections survive filtering and paging; Review still includes hidden picks. No API contract changes.
+
+Isolated Node 24 lint, typecheck, 43/43 fulfillment functional checks and 57/57 synthetic Playwright cases passed, including UTC midnight in a Pacific timezone, pagination, manual edits, CSV/XLSX, navigation and retries. Production build passed on retry after the pinned Next.js security advisory. Chrome checked both modes through the synthetic preview at 1440, 1024, 720, 390 and 360 px without overflow. Live integration tests were updated but not run. Preview: `http://127.0.0.1:34861/fulfillment` (`t228`; stop with `hc kill t228`). Screenshots: `/tmp/orders-parity.XelFiQ/34861-{1440,1024,720,390,360}-{api,utc,empty,file}.png`.
+
+### File filters inside the items panel
+
+Loaded imports share one Doodle panel for filters, Review and items. Upload stays outside. Chrome verified bottom alignment at 1440/1024 px, two rows at 720 px and stacked controls at 390/360 px without overflow. Invalid dates and no matches retain usable filters and hidden selections. API layout is unchanged. Isolated lint, typecheck and 16/16 synthetic CSV/XLSX Playwright cases passed; production build passed on retry after the pinned Next.js security advisory. Preview: `http://127.0.0.1:34861/fulfillment` (`t226`; stop with `hc kill t226`). Screenshots: `/tmp/orders-panel.BCLQM8/34861-{1440,1024,720,390,360}-{loaded,empty}.png`.
+
+### Source-first selection and file filters
+
+Item source precedes Etsy shop visually and by keyboard in both modes. Only loaded imports show Review alongside search and dates, without the matching or selection totals. API, Review and saved counts remain. Chrome verified the 32/16 px gaps, invalid dates, retained hidden selections and backtracking without overflow: one filter row at 1440/1024 px, two at 790/720/600 px and stacked controls at 390/360 px. Isolated lint, typecheck and 18/18 targeted synthetic Playwright cases passed. Build passed on retry after the pinned Next.js security advisory. Preview: `http://127.0.0.1:34861/fulfillment` (`t224`; stop with `hc kill t224`). Screenshots: `/tmp/orders-filters.gSa0Tm/34861-{1440,1024,790,720,600,390,360}-{api,empty,filters,back}.png`.
+
+### Shorter file import copy
+
+Removed the loaded summary and date/export-limit line. The picker retains the file size, row and worksheet limits. Validation and conflict handling are unchanged. Isolated lint, typecheck and 12/12 synthetic CSV/XLSX Playwright tests passed; build passed on retry after the pinned Next.js security advisory. Chrome verified invalid-file errors, date filtering and retained selections after Review at 1440/390/360 px without overflow. Preview: `http://127.0.0.1:34861/fulfillment` (`t222`; stop with `hc kill t222`). Screenshots: `/tmp/orders-copy.90XioQ/34861-{1440,390,360}-{empty,csv-loaded,csv-back,xlsx-loaded,xlsx-back}.png`.
+
+### Etsy file picker
+
+The dashed native upload control includes file limits and date formats. Returning from Review retains the loaded format, counts and selections. Chrome measured widths of 460/358/328 px and shop-to-source gaps of 32/16/16 px at 1440/390/360 px, without horizontal overflow. Disabled state, click, keyboard focus, forced colors, same-file retry and CSV/XLSX backtracking passed. Node 24 isolated lint, typecheck and 12/12 targeted synthetic Playwright cases passed; production build passed on retry after the pinned Next.js security advisory. Preview: `http://127.0.0.1:34861/fulfillment` (`t220`; stop with `hc kill t220`). Captures: `/tmp/orders-upload.jWYrun/34861-{1440,390,360}-{empty,csv-loaded,csv-back,xlsx-loaded,xlsx-back}.png`.
+
+On `feat/orders-inline-export` from `6ff3ef0`, `/fulfillment` opens history and switches to the three-step wizard without changing URL. `/fulfillment/new` remains a protected entry. Save CSV is the explicit consent step; completed steps return to selection or review before saving. Locked retries keep their confirmation and offer history in a separate tab. Saved exports cannot be resubmitted from the tracker. The redundant Orders subtitle and draft introduction are gone. Counts use singular/plural labels, and the re-confirmation notice is reserved for a changed preview.
+
+Isolated Node 24.22.1 lint, typecheck, 91/91 session and fulfillment functional tests and 54/54 synthetic Playwright cases passed. Production build including codegen passed on retry after the pinned Next.js security advisory. Chrome at 1440, 390 and 360 px verified inline and deep-link entry, supplier navigation, API and file selection, keyboard backtracking, preserved edits, both green consent connectors, corrected copy and no page overflow. Synthetic tests also covered CSV/XLSX downloads, drift, explicit consent, Escape, locked API history access, member denial and signed-out redirects. No live services or hosted checks.
+
+Synthetic loopback preview: `http://127.0.0.1:34861/fulfillment` (`t21y`; stop with `hc kill t21y`). Clean-browser screenshots: `/tmp/orders-inline.gwk1o9/34861-{1440,390,360}-{history,select,review,consent,file}.png`.
+
 ## Compact Admin UI — READY_FOR_REVIEW
 
 ### Desktop table cell padding

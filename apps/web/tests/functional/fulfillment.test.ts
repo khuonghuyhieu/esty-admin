@@ -4,11 +4,58 @@ import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.
 import { apiReviewRows, configurationIssue, editKey, exportCellIssue, fields, matchesReview, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
 import { FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
 import { fulfillmentSection } from "../../src/features/fulfillment/navigation.ts";
+import { filterItems, utcSaleDate } from "../../src/features/fulfillment/picker-filter.ts";
+import { validateExport, type ExportIntent } from "../../src/features/fulfillment/export-validation.ts";
 import type { components } from "../../src/lib/api/generated.ts";
 import { fileCellIssue, fileReviewRows, finalizedFileRows } from "../../src/features/fulfillment/file-review.ts";
 import { normalizeEtsyRows, parseEtsyCsv, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
 import { parseEtsyWorkbook } from "../../src/features/fulfillment/etsy-workbook.ts";
 import { etsyHeaders, syntheticCsv, syntheticFileRows, syntheticWorkbook } from "../e2e/etsy-file-fixture.ts";
+
+test("export continuation stops on stalls, changed membership, duplicate IDs and uncertain failures", async () => {
+  const selection = ["1", "2", "3", "4"].map(receiptId => ({ receiptId, transactionId: `10${receiptId}` }));
+  const intent: ExportIntent = { key: "same", remaining: null, draft: { id: "draft", shopId: "8", revision: 3, selection,
+    previewComplete: true, remainingReceiptIds: [], state: "ready", rows: [] } };
+  for (const invalid of [["2", "3", "4"], ["1"], ["4", "4"], [], ["3", "5"]]) {
+    let calls = 0;
+    const steps: ExportIntent[] = [];
+    const result = await validateExport(intent, async () => ({
+      state: "validating", remainingReceiptIds: ++calls === 1 ? ["2", "3", "4"] : invalid,
+    }), step => steps.push(step));
+    assert.equal(result, null);
+    assert.equal(calls, 2);
+    assert.deepEqual(steps, [{ ...intent, remaining: ["2", "3", "4"] }]);
+  }
+  let attempts = 0;
+  await assert.rejects(validateExport(intent, async () => {
+    attempts++;
+    throw new Error("response lost");
+  }, () => assert.fail("failed request cannot advance validation")), /response lost/);
+  assert.equal(attempts, 1);
+});
+
+test("picker dates use UTC seconds, including the leap-day boundary, never a substitute date", () => {
+  assert.equal(utcSaleDate("1709251199"), "2024-02-29");
+  assert.equal(utcSaleDate("1709251200"), "2024-03-01");
+  assert.equal(utcSaleDate(undefined), null);
+  assert.equal(utcSaleDate("not a timestamp"), null);
+  assert.equal(utcSaleDate("9223372036854775807"), null);
+});
+
+test("picker combines trimmed order, SKU or title search with inclusive calendar bounds", () => {
+  const first = { receiptId: "9007199254741000", sku: "BP-Red", title: "Studio Tee", saleDate: "2024-02-29" };
+  const last = { ...first, receiptId: "9007199254741001", sku: "BP-Pink", saleDate: "2024-03-01" };
+  const unknown = { ...first, receiptId: "9100", title: "Tank", saleDate: null };
+  const items = [first, last, unknown];
+  assert.deepEqual(filterItems(items, "  9007199254741001 ", "", ""), [last]);
+  assert.deepEqual(filterItems(items, "bp-RED", "", ""), [first, unknown]);
+  assert.deepEqual(filterItems(items, " sTudio ", first.saleDate, last.saleDate), [first, last]);
+  assert.deepEqual(filterItems(items, "tee", last.saleDate, last.saleDate), [last]);
+  assert.deepEqual(filterItems(items, "", last.saleDate, ""), [last]);
+  assert.deepEqual(filterItems(items, "", "", first.saleDate), [first]);
+  assert.deepEqual(filterItems(items, "", last.saleDate, first.saleDate), []);
+  assert.deepEqual(filterItems(items, "   ", "", ""), items);
+});
 
 test("Fulfillments selects Orders for exports and Suppliers for both settings URLs", () => {
   for (const path of ["/fulfillment", "/fulfillment/new"]) assert.equal(fulfillmentSection(path), "orders");
