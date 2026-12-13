@@ -68,7 +68,10 @@ export class FulfillmentService {
       if (artwork) {
         await client.query('DELETE FROM app_private.bp_artwork WHERE workspace_id=$1',[this.repo.workspaceId]);
         await client.query(`INSERT INTO app_private.bp_artwork(workspace_id,code,url)
-          SELECT $1,value->>'code',value->>'url' FROM jsonb_array_elements($2::jsonb)`,[this.repo.workspaceId,JSON.stringify(artwork)]);
+          SELECT $1,entry.code,entry.url FROM jsonb_array_elements($2::jsonb) AS item
+          CROSS JOIN LATERAL (VALUES (item->>'code',item->>'url'),
+            ('@mockup:' || (item->>'code'),item->>'mockupFrontUrl')) AS entry(code,url)
+          WHERE entry.url IS NOT NULL`,[this.repo.workspaceId,JSON.stringify(artwork)]);
       }
       await client.query('UPDATE app_private.bp_assignments SET revision=revision+1 WHERE workspace_id=$1',[this.repo.workspaceId]);
       return rules ? {revision:expected+1,rules} : {revision:expected+1,entries:artwork!};

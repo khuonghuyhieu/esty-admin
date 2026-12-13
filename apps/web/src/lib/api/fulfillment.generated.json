@@ -196,6 +196,12 @@
         "type": "string",
         "format": "uri",
         "maxLength": 2048
+      },
+      "mockupFrontUrl": {
+        "type": "string",
+        "format": "uri",
+        "maxLength": 2048,
+        "description": "Optional HTTPS front mockup for file import only. Omit on replacement to clear. Etsy previews use the purchased image."
       }
     }
   },
