@@ -747,6 +747,11 @@ export interface components {
             code: string;
             /** Format: uri */
             url: string;
+            /**
+             * Format: uri
+             * @description Optional HTTPS front mockup for file import only. Omit on replacement to clear. Etsy previews use the purchased image.
+             */
+            mockupFrontUrl?: string;
         };
         FulfillmentArtwork: {
             revision: number;

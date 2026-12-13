@@ -86,10 +86,13 @@ export function rulesInput(value: unknown): Rule[] {
 export function artworkInput(value: unknown): Artwork[] {
   const seen = new Set<string>();
   return list(value, 1000).map(raw => {
-    const input = record(raw, ['code','url']);
+    const input = record(raw, ['code','url','mockupFrontUrl'], ['code','url']);
     if (typeof input.code !== 'string' || !/^[A-Za-z0-9_]{1,64}$/.test(input.code)) throw new AppError('invalid_request');
     if (seen.has(input.code)) throw new AppError('duplicate_artwork');
-    seen.add(input.code); return { code: input.code, url: httpsAsset(input.url) };
+    seen.add(input.code);
+    const entry: Artwork = { code: input.code, url: httpsAsset(input.url) };
+    if (input.mockupFrontUrl !== undefined) entry.mockupFrontUrl = httpsAsset(input.mockupFrontUrl);
+    return entry;
   });
 }
 export function catalogInput(value: unknown): CatalogRow[] {
