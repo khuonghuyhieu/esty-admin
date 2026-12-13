@@ -18,7 +18,7 @@ export const fields = [
   { key: "AS", label: "Reference item id", shared: false },
 ] as const;
 export type Field = components["schemas"]["FulfillmentField"];
-export type Source = "Etsy" | "File" | "Configuration" | "Manual";
+export type Source = "Etsy" | "File" | "Configuration" | "Manual" | "Default";
 export interface Cell { value: string; source: Source; issue?: string }
 export interface Shop { id: string; name: string }
 export interface Variant { option: string; value: string }
@@ -82,6 +82,53 @@ export function artworkUrlIssue(value: string): string | null {
   if (url.hash || url.port || url.hostname === "localhost" || !url.hostname.includes(".") || /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[")) return "Use a public HTTPS asset URL without a port or fragment.";
   return null;
 }
+// Both export paths use BP field rules. Only file imports lock A to a numeric order ID.
+export function exportCellIssue(field: Field, value: string): string | null {
+  const basic = field === "O" || field === "Q" ? artworkUrlIssue(value) : validateCell(field, value);
+  if (basic) return basic;
+  if (value.length > 2048 || !value.isWellFormed()) return "Use valid text no longer than 2,048 characters.";
+  if (/^\s*[=+@-]|^[\t\r\n]/.test(value)) return "Remove spreadsheet formula prefixes.";
+  if (field === "C" && !/^[1-9]\d{0,8}$/.test(value)) return "Enter a whole quantity from 1 to 999999999.";
+  if (field === "AS" && (!/^[1-9]\d{0,18}$/.test(value) || (value.length === 19 && value > "9223372036854775807"))) return "Enter an exact positive order or item ID.";
+  if (field === "M" && !/^[A-Z]{2}$/.test(value)) return "Enter a two-letter uppercase country code.";
+  return null;
+}
+
+export function apiReviewRows(rows: PreviewRow[], edits: Record<string, string | null>): PreviewRow[] {
+  return rows.map(row => {
+    const cells = { ...row.cells };
+    for (const field of fields) {
+      const cell = cells[field.key], edit = edits[editKey(row, field)];
+      if (typeof edit === "string") {
+        cells[field.key] = { source: "Manual", value: edit, issue: exportCellIssue(field.key, edit) ?? undefined };
+      } else if (edit === null && cell.source === "Manual") {
+        // Only the server knows the automatic value hidden by a persisted correction.
+        cells[field.key] = { ...cell, issue: undefined };
+      } else {
+        const issue = exportCellIssue(field.key, cell.value);
+        if (issue && (!cell.issue || cell.value)) cells[field.key] = { ...cell, issue };
+      }
+    }
+    return { ...row, cells };
+  });
+}
+
+export function completeReview(draft: Draft): boolean {
+  return draft.previewComplete && !draft.remainingReceiptIds.length && draft.selection.length > 0 &&
+    draft.selection.length === draft.rows.length && draft.selection.every((item, i) =>
+      item.receiptId === draft.rows[i].receiptId && item.transactionId === draft.rows[i].transactionId);
+}
+
+export function matchesReview(rows: PreviewRow[], updated: Draft): boolean {
+  return updated.state === "ready" && completeReview(updated) && rows.length === updated.rows.length &&
+    rows.every((row, i) => {
+      const next = updated.rows[i];
+      return row.transactionId === next.transactionId && row.receiptId === next.receiptId &&
+        row.additionalAddress === next.additionalAddress && fields.every(({ key }) =>
+          !next.cells[key].issue && row.cells[key].value === next.cells[key].value);
+    });
+}
+
 export function configurationIssue(config: Configuration): string | null {
   if (config.enabled && !config.shopId) return "Choose a connected shop for this assignment.";
   const rules = new Set<string>(), codes = new Set<string>();

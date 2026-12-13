@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input, Panel } from "@/components/ui";
 import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { useAppSession } from "../app-session/session-provider";
 import { SessionFailure } from "../app-session/errors";
@@ -57,33 +58,33 @@ function NameForm({ target, value, canEdit, email }: { target: SettingsTarget; v
     : state.phase === "unknown" ? "Save outcome is unconfirmed. Check the latest value before trying again."
     : state.phase === "denied" ? "You no longer have permission to save this setting."
     : changed ? "Unsaved changes" : "";
-  return <section className={styles.card} aria-labelledby={`${target}-heading`}>
+  return <Panel className={styles.card} aria-labelledby={`${target}-heading`}>
     <h2 id={`${target}-heading`} className={styles.sectionHeading}>{account ? "Account" : "Workspace"}</h2>
     <form className={styles.form} onSubmit={event => void save(event)} noValidate aria-label={account ? "Account settings" : "Workspace settings"}>
       {account && <span className={styles.profileInitials} aria-label="Profile initials">{value.displayName.split(/\s+/u).slice(0, 2).map(part => Array.from(part)[0]).join("").toLocaleUpperCase()}</span>}
       <div className={styles.field}>
         <label htmlFor={`${target}-name`}>{label}</label>
-        <input ref={nameInput} id={`${target}-name`} name={`${target}-name`} autoComplete={account ? "name" : "organization"} value={canEdit ? state.draft : value.displayName}
+        <Input ref={nameInput} id={`${target}-name`} name={`${target}-name`} autoComplete={account ? "name" : "organization"} value={canEdit ? state.draft : value.displayName}
           readOnly={!canEdit} disabled={state.phase === "saving"} aria-invalid={state.phase === "invalid"} aria-describedby={`${target}-status`}
           onChange={event => dispatch({ type: "edit", value: event.target.value })} />
       </div>
-      {account && <div className={styles.field}><label htmlFor="login-email">Login email</label><input id="login-email" name="login-email" type="email" autoComplete="username" spellCheck={false} value={email} readOnly /><p className={styles.settingsStatus}>Your sign-in identifier. It cannot be changed here.</p></div>}
+      {account && <div className={styles.field}><label htmlFor="login-email">Login email</label><Input id="login-email" name="login-email" type="email" autoComplete="username" spellCheck={false} value={email} readOnly /><p className={styles.settingsStatus}>Your sign-in identifier. It cannot be changed here.</p></div>}
       {!canEdit && <p className={styles.settingsStatus}>{account ? "Your profile is read-only." : "Only an Owner can change the workspace name."}</p>}
       <p id={`${target}-status`} role={["invalid", "conflict", "unknown", "denied"].includes(state.phase) ? "alert" : "status"} className={styles.settingsStatus}>{message}</p>
       {blocked && state.latest && <div className={styles.settingsReview}>
         <p>Latest saved value: <strong>{state.latest.displayName}</strong></p>
         <p>Your draft: <strong>{state.draft}</strong></p>
         <div className={styles.actions}>
-          {canEdit && state.phase !== "denied" && <button type="button" onClick={() => dispatch({ type: "reapply" })}>Use latest revision with my draft</button>}
-          <button type="button" onClick={() => dispatch({ type: "discard" })}>Discard draft</button>
+          {canEdit && state.phase !== "denied" && <Button type="button" onClick={() => dispatch({ type: "reapply" })}>Use latest revision with my draft</Button>}
+          <Button type="button" onClick={() => dispatch({ type: "discard" })}>Discard draft</Button>
         </div>
       </div>}
       <div className={styles.actions}>
-        {canEdit && <button type="submit" disabled={!changed || state.phase === "saving" || reading || blocked}>Save {account ? "profile" : "workspace"}</button>}
-        {(blocked || !confirmedRead) && <button type="button" disabled={reading} onClick={() => void readLatest()}>{reading ? "Checking…" : "Check latest value"}</button>}
+        {canEdit && <Button type="submit" disabled={!changed || state.phase === "saving" || reading || blocked}>Save {account ? "profile" : "workspace"}</Button>}
+        {(blocked || !confirmedRead) && <Button type="button" disabled={reading} onClick={() => void readLatest()}>{reading ? "Checking…" : "Check latest value"}</Button>}
       </div>
     </form>
-  </section>;
+  </Panel>;
 }
 
 export function SettingsScreen() {

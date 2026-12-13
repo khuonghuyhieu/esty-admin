@@ -9,7 +9,7 @@ self.onmessage = async (event: MessageEvent<{ file: File; labels: Set<string> }>
     if (/\.xlsx$/i.test(file.name)) {
       result = await parseEtsyWorkbook(await file.arrayBuffer(), labels);
     } else if (/\.csv$/i.test(file.name)) {
-      result = normalizeEtsyRows(parseEtsyCsv(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer())), labels);
+      result = normalizeEtsyRows("csv", parseEtsyCsv(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer())), labels);
     } else throw new EtsyFileError("Choose an Etsy CSV or XLSX file.");
     self.postMessage({ result });
   } catch (error) {

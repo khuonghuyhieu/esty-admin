@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Panel, adminClass, adminSurface } from "@/components/ui";
 import { createContext, startTransition, useCallback, useContext, useEffectEvent, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -57,16 +58,16 @@ export function SessionMessage() {
 
 function SessionGate({ returnTo }: { returnTo: ReturnPath }) {
   const { view, revalidate, signOut } = useAppSession();
-  return <main id="main-content" tabIndex={-1} className={styles.login}>
-    <section className={styles.loginCard} aria-labelledby="session-heading">
+  return <main id="main-content" tabIndex={-1} {...adminSurface} className={`${adminClass} ${styles.login}`}>
+    <Panel className={styles.loginCard} aria-labelledby="session-heading">
       <h1 id="session-heading">{view.phase === "signed-out" ? "Signed out" : "Your session"}</h1>
       <SessionMessage />
       <div className={styles.sessionActions}>
-        {["changed", "unavailable"].includes(view.phase) && view.error !== "invalid_request" && <button type="button" onClick={() => void revalidate()}>Check session</button>}
-        {["forbidden", "signout-unconfirmed", "unavailable"].includes(view.phase) && <button type="button" onClick={() => void signOut()}>Sign out</button>}
+        {["changed", "unavailable"].includes(view.phase) && view.error !== "invalid_request" && <Button type="button" onClick={() => void revalidate()}>Check session</Button>}
+        {["forbidden", "signout-unconfirmed", "unavailable"].includes(view.phase) && <Button type="button" onClick={() => void signOut()}>Sign out</Button>}
         {view.phase !== "checking" && <Link href={`/login?returnTo=${encodeURIComponent(returnTo)}`} prefetch={false}>Go to sign in</Link>}
       </div>
-    </section>
+    </Panel>
   </main>;
 }
 

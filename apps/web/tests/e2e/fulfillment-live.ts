@@ -144,7 +144,8 @@ export function fulfillmentLiveTests() {
       await expect(cell("Lineitem sku")).toHaveValue("SYNTHETIC-BP-M-BLUE");
       await expect(cell("Design front url")).toHaveValue("https://assets.example.invalid/front-01.png");
       await expect(cell("Mockup front url")).toHaveValue("https://assets.example.invalid/front-01.png");
-      await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+      await expect(page.getByLabel(`Shipping method for item ${item(0)}`, { exact: true })).toHaveValue(extension === "csv" ? "standard" : "");
+      await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled({ enabled: extension === "csv" });
       await cell("Shipping City").fill("Manual City");
       await expect(cell("Shipping City", item(0, 1))).toHaveValue("Manual City");
       await page.getByRole("button", { name: `Use automatic Shipping City for item ${item(0)}`, exact: true }).click();
@@ -218,7 +219,7 @@ export function fulfillmentLiveTests() {
       expect(await control("counts")).toMatchObject({ providerReads: 0, receiptPages: 0, receiptDetails: 0, imageBatches: 0, batches: 1, memberships: 1, drafts: 1, interimDrafts: 0 });
       const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
       for (const value of ["Synthetic Recipient", "123 Fixture Street", "Unselected synthetic recipient"]) expect(storage).not.toContain(value);
-      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /View items and original file/ }).click();
+      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /^Open export details:/ }).click();
       const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click();
       expect(readFileSync((await (await original).path())!)).toEqual(bytes);
     });
@@ -507,7 +508,7 @@ export function fulfillmentLiveTests() {
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(replay.body.batch.csvSha256);
       const settings = await browserCall(page, "suppliers/bp/artwork");
       expect((await browserCall(page, "suppliers/bp/artwork", "PUT", { expectedRevision: settings.body.revision, entries: [{ code: "01", url: "https://assets.example.invalid/changed.png" }] })).status).toBe(200);
-      await page.getByRole("link", { name: "Export history", exact: true }).click(); const card = page.getByRole("button", { name: /BurgerPrints.*8 items.*View items/ });
+      await page.getByRole("link", { name: "Export history", exact: true }).click(); const card = page.getByRole("button", { name: /^Open export details:.*8 items$/ });
       await card.click(); await expect(page.getByRole("dialog", { name: "Export details" })).toBeVisible(); await screenshot(page, info, "live-history-drawer.png");
       const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click(); expect(readFileSync((await (await original).path())!)).toEqual(bytes);
       await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).not.toBeVisible(); await expect(card).toBeFocused();
@@ -552,7 +553,7 @@ export function fulfillmentLiveTests() {
       expect(denied.status).toBe(403); expect(denied.body.code).toBe("csrf_denied");
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save this export" }).click();
       await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
-      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /View items and original file/ }).click();
+      await page.getByRole("link", { name: "Export history", exact: true }).click(); await page.getByRole("button", { name: /^Open export details:/ }).click();
       await expect(page.getByRole("dialog")).toBeVisible(); await control("authority", { owner: false });
       await page.getByRole("button", { name: "Download original CSV" }).click();
       await expect(page.getByText("Current access could not be confirmed. Private fulfillment details are hidden. Check your session.", { exact: true })).toBeVisible();

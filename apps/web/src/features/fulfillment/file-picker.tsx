@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input } from "@/components/ui";
 import { useEffect, useRef, useState } from "react";
 import { fileLimits, type EtsyFile, type FileItem } from "./etsy-file";
 import styles from "./fulfillment.module.css";
@@ -48,21 +49,21 @@ export function FilePicker({ data, selected, disabled, rules, onLoaded, onToggle
   return <section aria-labelledby="file-heading">
     <h3 id="file-heading">Import Etsy file</h3>
     <p>The file, selection and corrections stay in this tab until Export. Only finalized selected rows are sent to Lovora. No Etsy requests are made for this file.</p>
-    <label className={styles.field}>Etsy monthly CSV or XLSX<input type="file" accept=".csv,.xlsx" disabled={disabled} onChange={event => { load(event.target.files?.[0]); event.target.value = ""; }} /></label>
+    <label className={styles.field}>Etsy monthly CSV or XLSX<Input type="file" accept=".csv,.xlsx" disabled={disabled} onChange={event => { load(event.target.files?.[0]); event.target.value = ""; }} /></label>
     <p className={styles.hint}>Up to 5 MB and 5,000 rows; first worksheet only. Dates use Etsy month/day/year or ISO year-month-day. Select up to 20 items per export.</p>
-    {loading && <p role="status">Reading locally… <button onClick={() => load()}>Cancel file read</button></p>}
+    {loading && <p role="status">Reading locally… <Button onClick={() => load()}>Cancel file read</Button></p>}
     {error && <p className={styles.warning} role="alert">{error}</p>}
     {data && <>
       <p role="status">{data.items.length} items / {data.orderCount} orders loaded. {data.duplicateCount} duplicate rows combined. {data.conflictOrders} orders with conflicting facts.</p>
       <div className={styles.fileFilters}>
-        <label className={styles.field}>Find order, SKU or title<input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(50); }} autoComplete="off" /></label>
-        <label className={styles.field}>Sale date from<input type="date" value={from} onChange={event => { setFrom(event.target.value); setLimit(50); }} /></label>
-        <label className={styles.field}>Sale date to<input type="date" value={to} min={from || undefined} onChange={event => { setTo(event.target.value); setLimit(50); }} /></label>
+        <label className={styles.field}>Find order, SKU or title<Input type="search" value={query} onChange={event => { setQuery(event.target.value); setLimit(50); }} autoComplete="off" /></label>
+        <label className={styles.field}>Sale date from<Input type="date" value={from} onChange={event => { setFrom(event.target.value); setLimit(50); }} /></label>
+        <label className={styles.field}>Sale date to<Input type="date" value={to} min={from || undefined} onChange={event => { setTo(event.target.value); setLimit(50); }} /></label>
       </div>
       {invalidRange && <p role="alert">The end date must be on or after the start date.</p>}
       <p className={styles.hint}>{filtered.length} matching items. Picks remain selected when hidden by filters. Missing dates are excluded only while a date filter is active.</p>
       <div className={styles.items}>{filtered.slice(0, limit).map(item => <label key={item.transactionId} className={styles.item}>
-        <input type="checkbox" aria-label={`Select ${item.title} (${item.transactionId})`} checked={!!selected[item.transactionId]}
+        <Input type="checkbox" aria-label={`Select ${item.title} (${item.transactionId})`} checked={!!selected[item.transactionId]}
           disabled={disabled || item.blocked || (!selected[item.transactionId] && Object.keys(selected).length >= fileLimits.selected)} onChange={event => onToggle(item, event.target.checked)} />
         <span className={styles.itemContent}><strong>{item.title}</strong>
           <span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span>
@@ -74,7 +75,7 @@ export function FilePicker({ data, selected, disabled, rules, onLoaded, onToggle
         </span>
       </label>)}</div>
       {!filtered.length && <p>No items match these filters. Your selections are unchanged.</p>}
-      {filtered.length > limit && <button onClick={() => setLimit(value => value + 50)}>Show more file items</button>}
+      {filtered.length > limit && <Button onClick={() => setLimit(value => value + 50)}>Show more file items</Button>}
     </>}
   </section>;
 }

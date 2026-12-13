@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.ts";
-import { configurationIssue, editKey, fields, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
+import { apiReviewRows, configurationIssue, editKey, exportCellIssue, fields, matchesReview, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
+import { FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
 import type { components } from "../../src/lib/api/generated.ts";
 import { fileCellIssue, fileReviewRows, finalizedFileRows } from "../../src/features/fulfillment/file-review.ts";
 import { normalizeEtsyRows, parseEtsyCsv, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
@@ -35,6 +36,34 @@ test("receipt corrections share sibling keys but item corrections cannot leak to
   assert.equal(validateCell("C", "1.5"), "Enter a positive whole number.");
   assert.equal(validateCell("O", "http://example.test/file.png"), "Enter an HTTPS URL without credentials.");
 });
+test("API corrections allow text order references but reject invalid BP cells before PATCH", () => {
+  for (const [key, value] of [["A", "Order 02"], ["AS", "9223372036854775807"], ["C", "999999999"],
+    ["M", "US"], ["O", "https://art.example.test/1"], ["AO", "express"]] as const) assert.equal(exportCellIssue(key, value), null);
+  for (const [key, value] of [["A", "  =1"], ["K", "\t123"], ["AS", "9223372036854775808"], ["AS", "01"],
+    ["M", "us"], ["C", "1000000000"], ["AO", "priority"], ["D", "x".repeat(2049)], ["G", "\ud800"], ["E", "\x01"],
+    ["O", "https://user@example.test/a"], ["Q", "https://art.example.test:81/a"], ["O", "https://art.example.test/a#part"],
+    ["Q", "https://localhost/a"], ["Q", "https://127.0.0.1/a"], ["Q", "https://[::1]/a"]] as const) assert.ok(exportCellIssue(key, value), key);
+  assert.ok(fileCellIssue("A", "Order 02"));
+});
+
+test("API review applies shared corrections without masking sibling issues or accepting unseen snapshots", () => {
+  const fixture = new FulfillmentFixture(), selection = fixture.orders[0].items;
+  fixture.mappings.rules = [];
+  const draft = draftView({ id: "draft", revision: 2, state: "reviewed", selection, connectionRevision: 1, configurationRevision: 1,
+    edits: [], shopId: "12001", rows: selection.map(item => fixture.row(item, [])), batchId: null, previewComplete: true, remainingReceiptIds: [] });
+  const rows = apiReviewRows(draft.rows, { [`receipt:${selection[0].receiptId}:K`]: "00123", [`item:${selection[0].transactionId}:E`]: "MANUAL" });
+  assert.ok(rows.every(row => row.cells.K.value === "00123" && !row.cells.K.issue));
+  assert.equal(rows[0].cells.E.issue, undefined); assert.match(rows[1].cells.E.issue!, /variant/);
+  assert.ok(draft.rows[0].cells.K.issue);
+  const ready = { ...draft, state: "ready" as const, rows: apiReviewRows(rows, {
+    [`receipt:${selection[0].receiptId}:H`]: "12 Test Lane, Unit 02", [`item:${selection[1].transactionId}:E`]: "SECOND" }) };
+  assert.ok(matchesReview(ready.rows, ready));
+  assert.ok(!matchesReview(ready.rows, { ...ready, rows: ready.rows.slice(1) }));
+  assert.ok(!matchesReview(ready.rows, { ...ready, previewComplete: false }));
+  assert.ok(!matchesReview(ready.rows, { ...ready, rows: [...ready.rows].reverse() }));
+  assert.ok(!matchesReview(ready.rows, { ...ready, rows: apiReviewRows(ready.rows, { [`receipt:${selection[0].receiptId}:K`]: "00124" }) }));
+});
+
 test("incomplete enrichment cannot be mistaken for a ready preview and preserves exact pending IDs", () => {
   const draft: components["schemas"]["FulfillmentDraft"] = { id: "draft", shopId: "1", revision: 4, connectionRevision: 1, configurationRevision: 1,
     state: "reviewed", selection: [{ receiptId: "9007199254741001", transactionId: "9107199254741001" }], edits: [], rows: [], batchId: null, previewComplete: false, remainingReceiptIds: ["9007199254741001"] };
@@ -49,7 +78,7 @@ function localConfiguration(): Configuration {
     rules: [{ variants: [{ option: "Colors", value: "Pepper" }, { option: "Size", value: "CC- Tank S" }], sku: "BP-EXACT" }],
     artwork: [{ code: "01", url: "https://assets.example.test/front-01.png" }, { code: "1", url: "https://assets.example.test/front-1.png" }] };
 }
-function localItem(): FileItem { return normalizeEtsyRows([etsyHeaders, syntheticFileRows[0]]).items[0]; }
+function localItem(): FileItem { return normalizeEtsyRows("csv", [etsyHeaders, syntheticFileRows[0]]).items[0]; }
 
 test("Pack JSON and file vectors preserve a literal ampersand and vary only explicitly ignored personalization", async () => {
   const config = localConfiguration();
@@ -63,7 +92,7 @@ test("Pack JSON and file vectors preserve a literal ampersand and vary only expl
   for (const [raw, pairs] of examples) {
     const rows = [syntheticFileRows[0].with(6, raw)];
     const workbook = syntheticWorkbook(rows);
-    for (const file of [normalizeEtsyRows(parseEtsyCsv(syntheticCsv(rows))),
+    for (const file of [normalizeEtsyRows("csv", parseEtsyCsv(syntheticCsv(rows))),
       await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer)]) {
       const item = file.items[0];
       assert.deepEqual(item.variants, pairs);
@@ -86,7 +115,7 @@ test("CSV and XLSX map Pack, configured labels and ignored personalization witho
   const rows = syntheticFileRows.map((row, i) => row.with(6, inputs[i]));
   const workbook = syntheticWorkbook(rows);
   const labels = new Set(["Café & Co"]);
-  for (const file of [normalizeEtsyRows(parseEtsyCsv(syntheticCsv(rows)), labels),
+  for (const file of [normalizeEtsyRows("csv", parseEtsyCsv(syntheticCsv(rows)), labels),
     await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer, labels)]) {
     const review = fileReviewRows(file.items, config, {});
     assert.deepEqual(review.map(row => row.cells.E.value), ["USTG5000-AshGrey-S", "CUSTOM"]);
@@ -101,7 +130,7 @@ test("exact and legacy rules follow JSON mapping vectors, without precedence or 
   const exact = { matchMode: "exact" as const, ignoredLabels: ["Personalization", "Note"], sku: "SYNTHETIC-BP-M-BLUE",
     variants: [{ option: "Color", value: "Blue" }, { option: "Size", value: "M" }] };
   config.rules = [exact];
-  const item = (raw: string) => normalizeEtsyRows([etsyHeaders, syntheticFileRows[0].with(6, raw)], new Set(["Note"])).items[0];
+  const item = (raw: string) => normalizeEtsyRows("csv", [etsyHeaders, syntheticFileRows[0].with(6, raw)], new Set(["Note"])).items[0];
   const cell = (raw: string) => fileReviewRows([item(raw)], config, {})[0].cells.E;
   for (const text of ["Size:M,Color:Blue", "Color:Blue,Size:M,Personalization:A: B, C=D", "Note:Hi,Size:M,Color:Blue"]) assert.equal(cell(text).value, exact.sku);
   for (const text of ["Color:Blue,Size:M,Style:Other", "Color:Blue", "Size:m,Color:Blue"]) assert.match(cell(text).issue!, /No exact/);
@@ -130,7 +159,7 @@ test("local file mapping requires one exact subset rule and preserves the artwor
   assert.equal(row.cells.E.value, "BP-EXACT"); assert.equal(row.cells.E.source, "Configuration");
   assert.equal(row.cells.O.value, "https://assets.example.test/front-01.png");
   assert.equal(row.cells.H.value, "12 Example Lane, Unit 02"); assert.equal(row.cells.K.value, "01234");
-  assert.deepEqual(row.cells.Q, { value: config.artwork[0].url, source: "Configuration" }); assert.ok(row.cells.AO.issue);
+  assert.deepEqual(row.cells.Q, { value: config.artwork[0].url, source: "Configuration" });
   config.rules.push({ variants: [{ option: "Colors", value: "Pepper" }], sku: "BP-AMBIGUOUS" });
   row = fileReviewRows([item], config, {})[0]; assert.equal(row.cells.E.value, ""); assert.match(row.cells.E.issue!, /Multiple/);
   config.rules = [{ variants: [{ option: "Colors", value: "pepper" }], sku: "BP-WRONG-CASE" }];
@@ -177,6 +206,38 @@ test("local manual edits share receipt fields, isolate item fields and restore a
   assert.ok(rows[0].cells.H.issue); assert.equal(rows[0].additionalAddress, "Unit 02");
 });
 
+test("CSV shipping defaults by receipt without fee inference; XLSX requires manual shipping", async () => {
+  const first = syntheticFileRows[0];
+  const rows = [first, first.with(4, "9100000002"), first.with(4, "9100000003").with(5, "8100000002")];
+  const csv = normalizeEtsyRows("csv", parseEtsyCsv(syntheticCsv(rows)));
+  const workbook = syntheticWorkbook(rows);
+  const xlsx = await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer);
+  const config = localConfiguration(), key = "receipt:8100000001:AO";
+  for (const file of [csv, xlsx]) {
+    const review = (value: string | null) => fileReviewRows(file.items, config, { [key]: value });
+    const manual = review("express");
+    assert.deepEqual(manual[1].cells.AO, { value: "express", source: "Manual" });
+    assert.equal(manual[2].cells.AO.value, file === csv ? "standard" : "");
+    for (const invalid of ["", "overnight"]) {
+      const edited = review(invalid);
+      assert.equal(edited[1].cells.AO.value, invalid);
+      assert.equal(edited[1].cells.AO.source, "Manual");
+      assert.ok(edited[1].cells.AO.issue);
+      assert.throws(() => finalizedFileRows(edited.slice(0, 2)), /required/);
+    }
+    const restored = review(null);
+    if (file === csv) {
+      assert.deepEqual(restored[1].cells.AO, { value: "standard", source: "Default" });
+      assert.deepEqual(finalizedFileRows(manual).map(row => row.values.AO), ["express", "express", "standard"]);
+      assert.equal(finalizedFileRows(restored)[0].values.AO, "standard");
+    } else {
+      assert.equal(restored[1].cells.AO.value, "");
+      assert.ok(restored[1].cells.AO.issue);
+      assert.equal(finalizedFileRows(manual.slice(0, 2))[1].values.AO, "express");
+    }
+  }
+});
+
 test("local finalization snapshots only selected valid rows with exact immutable IDs", () => {
   const item = localItem(), config = localConfiguration();
   item.receiptId = "9007199254740993"; item.transactionId = "9007199254741093";
@@ -188,7 +249,7 @@ test("local finalization snapshots only selected valid rows with exact immutable
   assert.throws(() => finalizedFileRows([])); assert.throws(() => finalizedFileRows([...rows, ...rows]));
   assert.throws(() => finalizedFileRows(Array.from({ length: 21 }, (_, index) => ({ ...rows[0], transactionId: String(index + 1) }))));
   rows[0].cells.A.value = "1"; assert.throws(() => finalizedFileRows(rows), /identity/);
-  assert.throws(() => finalizedFileRows(fileReviewRows([item], config, {})), /required/);
+  assert.throws(() => finalizedFileRows(fileReviewRows([item], config, { "receipt:9007199254740993:AO": "" })), /required/);
 });
 
 test("local output validity rejects unsafe cells without rewriting supplier values", () => {

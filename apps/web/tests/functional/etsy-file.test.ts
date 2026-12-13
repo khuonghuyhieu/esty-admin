@@ -38,7 +38,7 @@ test("variation boundaries preserve punctuation and omit ambiguous or oversized 
 test("CSV uses headers rather than positions and preserves quoted commas and newlines", () => {
   const rows = structuredClone(syntheticFileRows); rows[0][6] = "Personalization:Hello, world\nKeep: punctuation";
   const input = parseEtsyCsv(syntheticCsv(rows));
-  const normalized = normalizeEtsyRows(input.map(row => row.toReversed()));
+  const normalized = normalizeEtsyRows("csv", input.map(row => row.toReversed()));
   assert.equal(normalized.items[0].receiptId, "8100000001"); assert.equal(normalized.items[0].rawVariations, rows[0][6]);
   assert.equal(normalized.items[1].transactionId, "9100000002");
   assert.deepEqual(normalized.items[1].shipping, { name: "Synthetic Recipient Two", firstLine: "3 Example Road", city: "Example Town", postalCode: "SW1A 1AA", countryCode: "GB" });
@@ -46,17 +46,17 @@ test("CSV uses headers rather than positions and preserves quoted commas and new
 
 test("duplicate rows collapse once and conflicting receipts block every sibling atomically", () => {
   const row = syntheticFileRows[0];
-  assert.equal(normalizeEtsyRows([etsyHeaders, row, row]).duplicateCount, 1);
-  assert.equal(normalizeEtsyRows([etsyHeaders, row, row]).items.length, 1);
+  assert.equal(normalizeEtsyRows("csv", [etsyHeaders, row, row]).duplicateCount, 1);
+  assert.equal(normalizeEtsyRows("csv", [etsyHeaders, row, row]).items.length, 1);
   const sibling = [...row]; sibling[4] = "9100000099"; sibling[8] = "Conflicting synthetic street";
-  const parsed = normalizeEtsyRows([etsyHeaders, row, sibling]);
+  const parsed = normalizeEtsyRows("csv", [etsyHeaders, row, sibling]);
   assert.equal(parsed.conflictOrders, 1); assert.deepEqual(parsed.items.map(item => item.blocked), [true, true]);
-  sibling[4] = row[4]; assert.equal(normalizeEtsyRows([etsyHeaders, row, sibling]).items[0].blocked, true);
+  sibling[4] = row[4]; assert.equal(normalizeEtsyRows("csv", [etsyHeaders, row, sibling]).items[0].blocked, true);
 });
 
 test("missing optional shipping and ambiguous variations omit invalid facts without guessing", () => {
   const row = [...syntheticFileRows[0]]; row[13] = "unknown"; row[6] = "Unclear:one,Other:two";
-  const item = normalizeEtsyRows([etsyHeaders, row]).items[0];
+  const item = normalizeEtsyRows("csv", [etsyHeaders, row]).items[0];
   assert.equal(item.shipping.countryCode, undefined); assert.deepEqual(item.variants, []); assert.equal(item.rawVariations, row[6]);
 });
 
@@ -64,8 +64,8 @@ test("CSV header, quoting, row and cell limits reject before review", () => {
   assert.throws(() => parseEtsyCsv('a,b\n"unterminated'));
   assert.throws(() => parseEtsyCsv('a,b\n"closed"unexpected,1'));
   assert.throws(() => parseEtsyCsv("x".repeat(fileLimits.cell + 1)));
-  assert.throws(() => normalizeEtsyRows([["Order ID", "Order ID"], ["1", "1"]]));
-  assert.throws(() => normalizeEtsyRows(Array.from({ length: fileLimits.rows + 2 }, () => [])));
+  assert.throws(() => normalizeEtsyRows("csv", [["Order ID", "Order ID"], ["1", "1"]]));
+  assert.throws(() => normalizeEtsyRows("csv", Array.from({ length: fileLimits.rows + 2 }, () => [])));
 });
 
 test("CSV and raw XLSX quantities accept exact positive integers without rounding fractional tails", async () => {
@@ -77,7 +77,7 @@ test("CSV and raw XLSX quantities accept exact positive integers without roundin
   const rows = cases.map(([quantity], index) => {
     const row = [...syntheticFileRows[0]]; row[2] = quantity; row[4] = String(9100000001 + index); return row;
   });
-  const csv = normalizeEtsyRows(parseEtsyCsv(syntheticCsv(rows)));
+  const csv = normalizeEtsyRows("csv", parseEtsyCsv(syntheticCsv(rows)));
   const workbook = syntheticWorkbook(rows.map(row => row.map((value, index) =>
     index === 2 && /^-?\d+(?:\.\d+)?(?:e\d+)?$/.test(String(value)) ? { numeric: String(value) } : value)));
   const xlsx = await parseEtsyWorkbook(workbook.buffer.slice(workbook.byteOffset, workbook.byteOffset + workbook.byteLength) as ArrayBuffer);

@@ -1,3 +1,4 @@
+import { Panel, Table } from "@/components/ui";
 import { chartPoints, numberFormat } from "./fixtures";
 import styles from "./application-preview.module.css";
 
@@ -5,7 +6,7 @@ export function ActivityChart() {
   const latest = chartPoints[chartPoints.length - 1];
   const strokes = chartPoints.map((point, index) => `${40 + index * 34},${190 - point.strokes * 0.085}`).join(" ");
   const sessions = chartPoints.map((point, index) => `${40 + index * 34},${190 - point.sessions * 0.085}`).join(" ");
-  return <section className={styles.panel} aria-labelledby="canvas-title">
+  return <Panel className={styles.panel} aria-labelledby="canvas-title">
     <h2 id="canvas-title">Canvas activity</h2>
     <p className={styles.subtitle}>Daily strokes and live sessions over the past two weeks</p>
     <div className={styles.chartMetrics}>
@@ -23,7 +24,7 @@ export function ActivityChart() {
     </svg>
     <details className={styles.chartData}>
       <summary>View chart data</summary>
-      <table><caption>Sample canvas activity</caption><thead><tr><th scope="col">Date</th><th scope="col">Strokes</th><th scope="col">Sessions</th></tr></thead><tbody>{chartPoints.map((point) => <tr key={point.label}><th scope="row">{point.label}</th><td>{numberFormat.format(point.strokes)}</td><td>{point.sessions}</td></tr>)}</tbody></table>
+      <Table regionLabel="Canvas activity data" aria-label="Sample canvas activity"><thead><tr><th scope="col">Date</th><th scope="col">Strokes</th><th scope="col">Sessions</th></tr></thead><tbody>{chartPoints.map((point) => <tr key={point.label}><th scope="row">{point.label}</th><td>{numberFormat.format(point.strokes)}</td><td>{point.sessions}</td></tr>)}</tbody></Table>
     </details>
-  </section>;
+  </Panel>;
 }

@@ -12,6 +12,11 @@ declare global {
 
 const initialTitles = ["Sprint retro — June", "Q2 Product Planning", "Design System v3", "User research synthesis", "Mobile UX — Checkout flow"];
 
+function routeContent(page: Page, route: "Settings" | "Team" | "Dashboard") {
+  if (route === "Settings") return page.getByRole("heading", { name: "Account", exact: true });
+  return page.getByRole("table", { name: route === "Team" ? "Current team members" : "Whiteboard projects", exact: true });
+}
+
 test.beforeEach(async ({ page }, info) => {
   sessionFixture();
   await page.context().addInitScript(() => {
@@ -207,10 +212,11 @@ test("admitted application is complete, separate from public chrome, and noninde
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
   await expect(page.getByRole("main")).toHaveCount(1);
   await expect(page.locator(".site-header, .site-footer, .draft-banner")).toHaveCount(0);
-  for (const title of ["Project dashboard", "Canvas activity", "Recent board activity", "Whiteboard projects"]) {
+  for (const title of ["Project dashboard", "Canvas activity", "Recent board activity"]) {
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   }
-  const table = page.getByRole("table", { name: "Whiteboard projects", exact: true });
+  const table = routeContent(page, "Dashboard");
+  await expect(table).toBeVisible();
   await expect(table.locator("tbody th")).toHaveText(initialTitles);
   await expect(page.getByRole("status")).toHaveText("Projects in view5Strokes in view17,540");
   await expect(page.getByRole("heading", { name: "Boards active", exact: true })).toBeVisible();
@@ -355,8 +361,21 @@ test("chart values and every table column are reachable without page overflow", 
   await expect(data.getByRole("row", { name: "Jun 15 860 21", exact: true })).toBeVisible();
   await expect(data.getByRole("row", { name: "Jun 22 1,842 47", exact: true })).toBeVisible();
   const scroll = page.getByRole("region", { name: "Whiteboard projects table, scroll for all columns" });
+  await expect(scroll).toHaveCSS("box-shadow", "none");
+  await expect(scroll).toHaveCSS("border-top-width", "0px");
+  const group = scroll.locator("..");
+  await expect(group).toHaveCSS("border-top-width", "2px");
+  await expect(group).toHaveCSS("padding", "16px");
+  await expect(group.getByRole("searchbox", { name: "Search projects, owners" })).toBeVisible();
+  await expect(group.getByRole("button", { name: "Export CSV" })).toBeVisible();
+  await expect(data.locator("../..")).toHaveCSS("border-top-width", "0px");
+  const chartPanel = page.getByRole("region", { name: "Canvas activity", exact: true });
+  await expect(chartPanel).toHaveCSS("padding", "16px");
+  await expect(chartPanel).toHaveCSS("border-top-width", "2px");
+  await expect(scroll.getByRole("columnheader").first()).toHaveCSS("border-bottom-width", "1px");
   await scroll.focus();
-  expect(await scroll.evaluate((element) => parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(3);
+  await expect(scroll).toBeFocused();
+  await expect(scroll).not.toHaveCSS("box-shadow", "none");
   const first = page.getByRole("table", { name: "Whiteboard projects", exact: true }).getByRole("columnheader", { name: "Project", exact: true });
   await expect(first).toBeInViewport();
   await scroll.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
@@ -666,7 +685,8 @@ test("foundation direct routes retain noindex, readable reflow and keyboard focu
     for (const field of await page.locator("main input").all()) {
       await field.focus();
       await expect(field).toBeInViewport();
-      expect(await field.evaluate(element => parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(3);
+      await expect(field).toBeFocused();
+      await expect(field).not.toHaveCSS("box-shadow", "none");
     }
     const moving = await page.locator("body *").evaluateAll(elements => elements.some(element => {
       const style = getComputedStyle(element);
@@ -1332,13 +1352,12 @@ test("persistent protected navigation keeps chrome and controller through delaye
   } finally { release.resolve(); }
   await expect(page.getByRole("textbox", { name: "Display name", exact: true })).toBeVisible();
   await page.unroute("**/settings?*");
-  for (const [name, path, heading] of [
-    ["Team", "/settings/team", "Your team"], ["Dashboard", "/application", "Whiteboard projects"],
-    ["Settings", "/settings", "Account"],
+  for (const [name, path] of [
+    ["Team", "/settings/team"], ["Dashboard", "/application"], ["Settings", "/settings"],
   ] as const) {
     await navigateFoundation(page, name);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
-    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(routeContent(page, name)).toBeVisible();
     await expect(page.locator("aside").getByRole("link", { name, exact: true, includeHidden: true })).toHaveAttribute("aria-current", "page");
     if (page.viewportSize()!.width < 1024) {
       await expect(page.getByRole("dialog", { name: "Application navigation" })).not.toBeVisible();
@@ -1360,7 +1379,7 @@ test("persistent protected navigation keeps chrome and controller through delaye
       if (direction === "back") await page.goBack();
       else await page.goForward();
       await contextReached.promise;
-      await expect(page.getByRole("heading", { name: direction === "back" ? "Account" : "Whiteboard projects", exact: true })).toBeVisible();
+      await expect(routeContent(page, direction === "back" ? "Settings" : "Dashboard")).toBeVisible();
       await expect(page.getByRole("heading", { name: direction === "back" ? "Settings" : "Project dashboard", exact: true })).toBeVisible();
       await expect(page.locator("[data-route-pending=true]")).toHaveAttribute("inert", "");
       await expect(page.getByText("Loading…", { exact: true })).toBeVisible();
@@ -1370,7 +1389,7 @@ test("persistent protected navigation keeps chrome and controller through delaye
       await page.unrouteAll({ behavior: "wait" });
     }
     await expect(page).toHaveURL(new RegExp(direction === "back" ? "/application$" : "/settings$"));
-    await expect(page.getByRole("heading", { name: direction === "back" ? "Whiteboard projects" : "Account", exact: true })).toBeVisible();
+    await expect(routeContent(page, direction === "back" ? "Dashboard" : "Settings")).toBeVisible();
     await expect(page.locator("[data-route-pending=true]")).toHaveCount(0);
     await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
   }
@@ -1429,7 +1448,8 @@ test("persistent route admission propagates real current membership denial and A
     await outageContext.promise;
     await expect(page.getByRole("main").getByRole("alert")).toContainText("temporarily unavailable");
     await expect(page.locator('header button[aria-haspopup="menu"]')).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Your team", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Team administration", exact: true })).toHaveCount(0);
+    await expect(routeContent(page, "Team")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("api-outage-context-held.png") });
     releaseOutageContext.resolve();
   } finally {
@@ -1438,7 +1458,7 @@ test("persistent route admission propagates real current membership denial and A
     await fixtureControl("fault", { target: "api", active: false });
   }
   await page.getByRole("button", { name: "Check session", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+  await expect(routeContent(page, "Team")).toBeVisible();
 });
 
 test("delayed protected route payload cannot resurrect admission after real local logout", { tag: "@security-desktop" }, async ({ page, context }) => {
@@ -1481,7 +1501,7 @@ test("rapid fresh sample navigation never refetches admission or exposes stale c
     await navigateFoundation(page, "Team");
     release.resolve();
     await expect(page).toHaveURL(/\/settings\/team$/);
-    await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+    await expect(routeContent(page, "Team")).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Display name", exact: true })).toHaveCount(0);
     await expect(page.locator("[data-route-pending=true]")).toHaveCount(0);
     expect(reads).toEqual([]);
@@ -1539,7 +1559,7 @@ test("navigation indicator waits150ms and a fast completed transition cancels it
   // Completing before advancing150ms must cancel the pending visual timer.
   await page.locator('aside a[href="/settings/team"]').evaluate((link: HTMLAnchorElement) => link.click());
   await expect(page).toHaveURL(/\/settings\/team$/);
-  await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+  await expect(routeContent(page, "Team")).toBeVisible();
   await expect(page.locator("[data-route-pending=true]")).toHaveCount(0);
   await page.clock.runFor(150);
   await expect(page.getByText("Loading…", { exact: true })).toHaveCount(0);
@@ -1561,9 +1581,9 @@ test("fresh menus and tab returns avoid admission reads while stale focus and me
   });
   await page.getByRole("searchbox", { name: "Search boards", exact: true }).fill("maya");
   await expect(page.getByRole("table", { name: "Whiteboard projects", exact: true }).locator("tbody th")).toHaveText(["Mobile UX — Checkout flow"]);
-  for (const [name, heading] of [["Settings", "Account"], ["Team", "Your team"], ["Dashboard", "Whiteboard projects"]] as const) {
+  for (const name of ["Settings", "Team", "Dashboard"] as const) {
     await navigateFoundation(page, name);
-    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(routeContent(page, name)).toBeVisible();
   }
   // Deterministic visibility events, not a claim that headless Chromium switched OS tabs.
   await page.evaluate(() => {
@@ -1608,7 +1628,7 @@ test("fresh menus and tab returns avoid admission reads while stale focus and me
     expect(requests.filter(path => path === "/api/app/me")).toHaveLength(1);
     expect(requests.filter(path => path === "/api/auth/refresh")).toHaveLength(0);
     release.resolve();
-    await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+    await expect(routeContent(page, "Team")).toBeVisible();
     await expect(page.locator("[data-session-revalidating=true], [data-route-pending=true]")).toHaveCount(0);
     await expect(page.locator('header button[aria-haspopup="menu"]')).toHaveAccessibleName(identity);
     const retained = await page.evaluate(() => ({
@@ -1631,12 +1651,13 @@ test("fresh menus and tab returns avoid admission reads while stale focus and me
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(page.getByRole("main").getByRole("alert")).toContainText("temporarily unavailable");
     await expect(page.locator('header button[aria-haspopup="menu"]')).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Your team", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Team administration", exact: true })).toHaveCount(0);
+    await expect(routeContent(page, "Team")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("stale-focus-unavailable.png"), fullPage: true });
   } finally { await fixtureControl("fault", { target: "api", active: false }); }
   const beforeRecovery = requests.length;
   await page.getByRole("button", { name: "Check session", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Your team", exact: true })).toBeVisible();
+  await expect(routeContent(page, "Team")).toBeVisible();
   expect(requests.slice(beforeRecovery).filter(path => path === "/api/app/me")).toHaveLength(1);
   await assertBrowserCredentialIsolation(page);
 });

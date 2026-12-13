@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input, Panel, Select } from "@/components/ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SessionFailure } from "../app-session/errors";
 import { useAppSession } from "../app-session/session-provider";
@@ -33,7 +34,7 @@ export function EtsyEndpointTestScreen() {
   const { me, generation } = view;
   if (view.phase !== "ready" || !generation || me?.membership.role !== "owner" || me.membership.status !== "active"
     || !me.capabilities.includes("etsy.connection.read") || !me.capabilities.includes("etsy.connection.manage")) {
-    return <section className={styles.card}><h2>Owner access required</h2></section>;
+    return <Panel className={styles.card}><h2>Owner access required</h2></Panel>;
   }
   return <EndpointForm key={`${generation}:${me.profile.userId}:${me.workspace.id}:${me.membership.revision}`} generation={generation} checkSession={revalidate} />;
 }
@@ -287,7 +288,7 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
               const statusId = `etsy-read-${endpoint.resource}`;
               return <div className={styles.endpointOption} key={endpoint.resource}>
                 <label>
-                  <input type="radio" name="resource" checked={resource === endpoint.resource} onChange={() => setResource(endpoint.resource)} aria-describedby={statusId} />
+                  <Input type="radio" name="resource" checked={resource === endpoint.resource} onChange={() => setResource(endpoint.resource)} aria-describedby={statusId} />
                   {endpoint.label}
                 </label>
                 <small id={statusId}>{result ? resultLabels[result.state] : "Not tested"}</small>
@@ -297,53 +298,53 @@ function EndpointForm({ generation, checkSession }: { generation: string; checkS
         </div>
         {receiptBound && <>
           {resource === "order_items" && receipts.length > 0 && <label className={styles.field}>Loaded order
-            <select name="loadedReceipt" value={receipts.includes(receiptId) ? receiptId : ""} disabled={busy} onChange={event => setReceiptId(event.target.value)}>
+            <Select name="loadedReceipt" value={receipts.includes(receiptId) ? receiptId : ""} disabled={busy} onChange={event => setReceiptId(event.target.value)}>
               <option value="">Enter a receipt ID</option>
               {receipts.map(id => <option key={id} value={id}>{id}</option>)}
-            </select>
+            </Select>
           </label>}
           <label className={styles.field}>Receipt ID
-            <input name="receiptId" type="text" inputMode="numeric" autoComplete="off" spellCheck={false} required pattern="[1-9][0-9]{0,18}" value={receiptId} disabled={busy} onChange={event => setReceiptId(event.target.value)} aria-describedby="etsy-receipt-help" />
+            <Input name="receiptId" type="text" inputMode="numeric" autoComplete="off" spellCheck={false} required pattern="[1-9][0-9]{0,18}" value={receiptId} disabled={busy} onChange={event => setReceiptId(event.target.value)} aria-describedby="etsy-receipt-help" />
           </label>
           <p id="etsy-receipt-help" className={styles.help}>{resource === "shipping_check"
             ? "Paste a receipt ID. Compares getShopReceipt with one five-receipt getShopReceipts page in the same creation second. No scan or automatic retry."
             : "Choose a loaded order or paste its receipt ID. Returns every item, or an error if the complete response cannot be confirmed."}</p>
         </>}
         {resource !== "shop" && !receiptBound && <label className={styles.field}>Limit
-          <input type="number" min="1" max="5" required value={limit} disabled={busy} onChange={event => setLimit(event.target.value)} />
+          <Input type="number" min="1" max="5" required value={limit} disabled={busy} onChange={event => setLimit(event.target.value)} />
         </label>}
-        <button className={styles.primary} disabled={busy || (receiptBound && !isShopId(receiptId))} type="submit">{resource === "shipping_check" ? "Shipping check" : "Send"}</button>
+        <Button className={styles.primary} disabled={busy || (receiptBound && !isShopId(receiptId))} type="submit">{resource === "shipping_check" ? "Shipping check" : "Send"}</Button>
       </form>
       <p className={styles.help}>Uses the shop connected to this workspace.</p>
     </div>
-    <section className={styles.card} aria-labelledby="etsy-all-orders">
+    <Panel className={styles.card} aria-labelledby="etsy-all-orders">
       <h2 id="etsy-all-orders">Orders with items</h2>
       <p className={styles.help}>Loads all receipt pages in ascending order with every supplied item. A fixed creation cutoff is not a consistent snapshot: Etsy orders can change during the scan. Results stay only on this page.</p>
       <label className={styles.field}>Orders per page
-        <input type="number" min="1" max="5" value={pageSize} disabled={busy} onChange={event => setPageSize(event.target.value)} />
+        <Input type="number" min="1" max="5" value={pageSize} disabled={busy} onChange={event => setPageSize(event.target.value)} />
       </label>
       <div className={styles.actions}>
-        <button className={styles.primary} type="button" disabled={busy || !isSampleLimit(Number(pageSize))} onClick={() => void loadOrders()}>Load all orders with items</button>
-        {scan?.state === "loading" && <button type="button" onClick={stopOrders}>Stop</button>}
+        <Button className={styles.primary} type="button" disabled={busy || !isSampleLimit(Number(pageSize))} onClick={() => void loadOrders()}>Load all orders with items</Button>
+        {scan?.state === "loading" && <Button type="button" onClick={stopOrders}>Stop</Button>}
       </div>
       {scan && <>
         <p role="status">{scan.state === "incomplete" ? "Incomplete" : scan.state === "complete" ? "Loaded" : "Loading"}: {scan.orders} orders, {scan.items} items, {scan.pageCount} pages.</p>
         <p className={styles.help}>{scan.message}</p>
         {inspectedPage && <>
           <div className={styles.actions} aria-label="Loaded order pages">
-            <button type="button" disabled={selectedPage === 0} onClick={() => inspectPage(selectedPage - 1)}>Previous page</button>
+            <Button type="button" disabled={selectedPage === 0} onClick={() => inspectPage(selectedPage - 1)}>Previous page</Button>
             <span>Page {selectedPage + 1} of {scan.pageCount}</span>
-            <button type="button" disabled={selectedPage + 1 >= scan.pageCount} onClick={() => inspectPage(selectedPage + 1)}>Next page</button>
+            <Button type="button" disabled={selectedPage + 1 >= scan.pageCount} onClick={() => inspectPage(selectedPage + 1)}>Next page</Button>
           </div>
           <pre className={styles.endpointResponse} aria-label="Orders page JSON">{JSON.stringify(inspectedPage, null, 2)}</pre>
         </>}
       </>}
-    </section>
-    <section className={styles.card} aria-labelledby="etsy-response" aria-busy={busy}>
+    </Panel>
+    <Panel className={styles.card} aria-labelledby="etsy-response" aria-busy={busy}>
       <h2 id="etsy-response">JSON response</h2>
       {resource === "shipping_check" && <p className={styles.help}>Presence only: populated, null, blank, missing or invalid; never shipping values. Each source is separate. Not found means the receipt was not returned, not that its fields are missing. For the list, this applies only to the creation-second window. Window incomplete means the five-receipt bound prevented a conclusive comparison; no further pages are fetched. Not attempted includes the reason. These sequential reads are not a consistent snapshot or proof of address-access eligibility.</p>}
       <p className={styles.help} role="status">{busy ? "Sending…" : connectionNotice ?? (response ? resultLabels[response.state] : "Send a request to see its response.")}</p>
       {!busy && response && <pre className={styles.endpointResponse}>{response.json}</pre>}
-    </section>
+    </Panel>
   </section>;
 }

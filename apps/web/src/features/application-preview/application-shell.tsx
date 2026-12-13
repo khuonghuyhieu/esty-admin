@@ -1,5 +1,6 @@
 "use client";
 
+import { Button, Input, adminClass, adminSurface } from "@/components/ui";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -68,7 +69,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
   }, [view.phase]);
 
 
-  return <div className={styles.preview}>
+  return <div {...adminSurface} className={`${adminClass} ${styles.preview}`}>
     <aside className={styles.sidebar}><Sidebar section={section} /></aside>
     <dialog ref={drawer} className={styles.drawer} aria-label="Application navigation" onClose={() => { setDrawerOpen(false); trigger.current?.focus(); }} onClick={(event) => {
       if (event.target !== event.currentTarget) return;
@@ -82,19 +83,19 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }}>
-      <button className={styles.drawerClose} aria-label="Close sidebar" onClick={() => drawer.current?.close()}><Icon name="close" /></button>
+      <Button className={styles.drawerClose} aria-label="Close sidebar" onClick={() => drawer.current?.close()}><Icon name="close" /></Button>
       <Sidebar section={section} onNavigate={() => drawer.current?.close()} />
     </dialog>
     <main id={view.phase === "ready" ? "main-content" : undefined} tabIndex={-1} className={styles.main}>
       <header className={styles.header}>
         <div className={styles.heading}>
-          <button ref={trigger} className={styles.drawerTrigger} aria-label="Open sidebar" aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => { drawer.current?.showModal(); setDrawerOpen(true); }}><Icon name="menu" /></button>
+          <Button ref={trigger} className={styles.drawerTrigger} aria-label="Open sidebar" aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => { drawer.current?.showModal(); setDrawerOpen(true); }}><Icon name="menu" /></Button>
           {view.phase === "ready" && <h1>{section === "fulfillment" ? "Fulfillment" : section === "dashboard" ? "Project dashboard" : section === "team" ? "Team" : section === "etsy" ? "Etsy connections" : "Settings"}</h1>}
         </div>
         <div className={styles.headerControls}>
-          <button className={styles.workspace} type="button" onClick={event => event.preventDefault()}><Icon name="pen" size={16} /><span>{view.me?.workspace.displayName}</span><Icon name="chevron" size={14} /></button>
-          {section === "dashboard" && <label className={styles.search}><Icon name="search" size={16} /><span className={styles.srOnly}>Search boards</span><input type="search" name="board-search" autoComplete="off" placeholder="Search boards…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
-          <button className={styles.notifications} type="button" onClick={event => event.preventDefault()} aria-label="Notifications (3 unread)"><Icon name="bell" size={18} /><span>3</span></button>
+          <Button className={styles.workspace} type="button" onClick={event => event.preventDefault()}><Icon name="pen" size={16} /><span>{view.me?.workspace.displayName}</span><Icon name="chevron" size={14} /></Button>
+          {section === "dashboard" && <label className={styles.search}><Icon name="search" size={16} /><span className={styles.srOnly}>Search boards</span><Input type="search" name="board-search" autoComplete="off" placeholder="Search boards…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
+          <Button className={styles.notifications} type="button" onClick={event => event.preventDefault()} aria-label="Notifications (3 unread)"><Icon name="bell" size={18} /><span>3</span></Button>
           <ProfileMenu />
         </div>
       </header>
