@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useEffectEvent, useState } from "react";
-import { Panel, ScrollArea, Table } from "@/components/ui";
+import { Table } from "@/components/ui";
 import type { components } from "@/lib/api/generated";
 import { useAppSession } from "../app-session/session-provider";
 import { useFulfillment } from "./shared";
@@ -34,15 +34,8 @@ export function SuppliersScreen() {
   if (view.phase !== "ready" || !view.me || !view.generation) return null;
   if (view.me.membership.role !== "owner") return <p>Only an Owner can view supplier settings.</p>;
   const { generation, me } = view;
-  return <div className={styles.root}>
-    <Panel>
-      <ScrollArea aria-label="Supplier assignments">
-        <Table className={styles.suppliers}>
-          <caption>Supported suppliers</caption>
-          <thead><tr><th scope="col">Supplier</th><th scope="col">Etsy shop ID</th><th scope="col">Status</th></tr></thead>
-          <tbody>{supportedSuppliers.map(supplier => <SupplierRow key={`${generation}:${me.workspace.id}:${supplier.code}`} supplier={supplier} generation={generation} />)}</tbody>
-        </Table>
-      </ScrollArea>
-    </Panel>
-  </div>;
+  return <Table regionLabel="Supported suppliers" className={styles.suppliers}>
+    <thead><tr><th scope="col">Supplier</th><th scope="col">Etsy shop ID</th><th scope="col">Status</th></tr></thead>
+    <tbody>{supportedSuppliers.map(supplier => <SupplierRow key={`${generation}:${me.workspace.id}:${supplier.code}`} supplier={supplier} generation={generation} />)}</tbody>
+  </Table>;
 }

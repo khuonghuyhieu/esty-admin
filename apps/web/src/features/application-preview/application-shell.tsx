@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ProfileMenu } from "../workspace-foundation/profile-menu";
 import { useAppSession } from "../app-session/session-provider";
+import { fulfillmentSection } from "../fulfillment/navigation";
 import { Icon } from "./icon";
 import styles from "./application-preview.module.css";
 
@@ -25,8 +26,11 @@ function Sidebar({ section, onNavigate }: { section: Section; onNavigate?: () =>
     <nav className={styles.navigation} aria-label="Application">
       <Link className={section === "dashboard" ? styles.selected : undefined} href={section === "dashboard" ? "#main-content" : "/application"} prefetch={false} aria-current={section === "dashboard" ? "page" : undefined} onNavigate={section === "dashboard" ? undefined : event => { event.preventDefault(); navigate("/application"); }} onClick={onNavigate}><Icon name="dashboard" />Dashboard</Link>
       <Link className={section === "etsy" ? styles.selected : undefined} href="/connections/etsy" prefetch={false} aria-current={section === "etsy" ? "page" : undefined} onNavigate={section === "etsy" ? undefined : event => { event.preventDefault(); navigate("/connections/etsy"); }} onClick={onNavigate}><Icon name="layers" />Etsy connections</Link>
-      <Link className={section === "orders" ? styles.selected : undefined} href="/fulfillment" prefetch={false} aria-current={section === "orders" ? "page" : undefined} onNavigate={event => { event.preventDefault(); navigate("/fulfillment"); }} onClick={onNavigate}><Icon name="board" />Orders</Link>
-      {view.me?.membership.role === "owner" && <Link className={section === "suppliers" ? styles.selected : undefined} href="/suppliers" prefetch={false} aria-current={section === "suppliers" ? "page" : undefined} onNavigate={event => { event.preventDefault(); navigate("/suppliers"); }} onClick={onNavigate}><Icon name="storage" />Suppliers</Link>}
+      <Link href="/fulfillment" prefetch={false} onNavigate={event => { event.preventDefault(); navigate("/fulfillment"); }} onClick={onNavigate}><Icon name="list" />Fulfillments</Link>
+      <div className={styles.children} role="group" aria-label="Fulfillments">
+        <Link className={section === "orders" ? styles.selected : undefined} href="/fulfillment" prefetch={false} aria-current={section === "orders" ? "page" : undefined} onNavigate={event => { event.preventDefault(); navigate("/fulfillment"); }} onClick={onNavigate}><Icon name="board" />Orders</Link>
+        {view.me?.membership.role === "owner" && <Link className={section === "suppliers" ? styles.selected : undefined} href="/suppliers" prefetch={false} aria-current={section === "suppliers" ? "page" : undefined} onNavigate={event => { event.preventDefault(); navigate("/suppliers"); }} onClick={onNavigate}><Icon name="storage" />Suppliers</Link>}
+      </div>
       <Link className={section === "team" ? styles.selected : undefined} href="/settings/team" prefetch={false} aria-current={section === "team" ? "page" : undefined} onNavigate={section === "team" ? undefined : event => { event.preventDefault(); navigate("/settings/team"); }} onClick={onNavigate}><Icon name="team" />Team</Link>
       <Link className={section === "settings" ? styles.selected : undefined} href="/settings" prefetch={false} aria-current={section === "settings" ? "page" : undefined} onNavigate={section === "settings" ? undefined : event => { event.preventDefault(); navigate("/settings"); }} onClick={onNavigate}><Icon name="settings" />Settings</Link>
     </nav>
@@ -45,8 +49,8 @@ function NavigationProgress({ pending, revalidating }: { pending: boolean; reval
 
 export function ApplicationShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const section: Section = pathname === "/fulfillment/settings" || pathname.startsWith("/suppliers") ? "suppliers"
-    : pathname.startsWith("/fulfillment") ? "orders" : pathname === "/connections/etsy" ? "etsy" : pathname === "/settings/team" ? "team" : pathname === "/settings" ? "settings" : "dashboard";
+  const section: Section = fulfillmentSection(pathname) ??
+    (pathname === "/connections/etsy" ? "etsy" : pathname === "/settings/team" ? "team" : pathname === "/settings" ? "settings" : "dashboard");
   const { view, navigationPending, navigationId } = useAppSession();
   const [query, setQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -101,7 +105,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
           <ProfileMenu />
         </div>
       </header>
-      <p className={styles.sampleNotice}>{section === "suppliers" ? "Select a supplier to manage its shop assignment and export settings." : section === "orders" ? "Review Etsy items and prepare BurgerPrints CSV exports. Supplier upload and processing are separate." : section === "dashboard" ? "Sample project content; boards and activity are not connected." : section === "team" ? "Current workspace membership. Account and role changes require Owner access." : section === "etsy" ? "Etsy access is checked for every operation. Saved status does not prove current shop access." : "Account and workspace changes are saved separately."}</p>
+      {section !== "suppliers" && <p className={styles.sampleNotice}>{section === "orders" ? "Review Etsy items and prepare BurgerPrints CSV exports. Supplier upload and processing are separate." : section === "dashboard" ? "Sample project content; boards and activity are not connected." : section === "team" ? "Current workspace membership. Account and role changes require Owner access." : section === "etsy" ? "Etsy access is checked for every operation. Saved status does not prove current shop access." : "Account and workspace changes are saved separately."}</p>}
       <NavigationProgress key={navigationId} pending={navigationPending || !!view.revalidating} revalidating={!navigationPending && !!view.revalidating} />
       <div className={styles.routeBody} inert={navigationPending || view.revalidating} data-route-pending={navigationPending} data-session-revalidating={!!view.revalidating}>
         <BoardSearchContext value={{ query, onQueryChange: setQuery }}>{children}</BoardSearchContext>

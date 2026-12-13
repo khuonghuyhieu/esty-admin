@@ -3,11 +3,18 @@ import { test } from "node:test";
 import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.ts";
 import { apiReviewRows, configurationIssue, editKey, exportCellIssue, fields, matchesReview, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
 import { FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
+import { fulfillmentSection } from "../../src/features/fulfillment/navigation.ts";
 import type { components } from "../../src/lib/api/generated.ts";
 import { fileCellIssue, fileReviewRows, finalizedFileRows } from "../../src/features/fulfillment/file-review.ts";
 import { normalizeEtsyRows, parseEtsyCsv, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
 import { parseEtsyWorkbook } from "../../src/features/fulfillment/etsy-workbook.ts";
 import { etsyHeaders, syntheticCsv, syntheticFileRows, syntheticWorkbook } from "../e2e/etsy-file-fixture.ts";
+
+test("Fulfillments selects Orders for exports and Suppliers for both settings URLs", () => {
+  for (const path of ["/fulfillment", "/fulfillment/new"]) assert.equal(fulfillmentSection(path), "orders");
+  for (const path of ["/suppliers", "/suppliers/bp", "/fulfillment/settings"]) assert.equal(fulfillmentSection(path), "suppliers");
+  for (const path of ["/settings", "/application", "/fulfillments"]) assert.equal(fulfillmentSection(path), undefined);
+});
 
 test("catalog CSV preserves quoted commas, escaped quotes, Unicode and leading zeroes", () => {
   assert.deepEqual(parseCatalog('sku,product,facility,color,size\r\n001,"Tee, \"\"été\"\"",Test,Natural,M\r\n'), [{ sku: "001", product: 'Tee, "été"', facility: "Test", color: "Natural", size: "M" }]);
