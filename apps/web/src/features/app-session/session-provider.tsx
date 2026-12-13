@@ -5,7 +5,7 @@ import { createContext, startTransition, useCallback, useContext, useEffectEvent
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { SessionController, type InitialSession, type RouteAdmission, type SessionView } from "./session-controller";
-import type { ReturnPath } from "./config";
+import { isReturnPath, safeReturnPath, type ReturnPath } from "./return-path";
 import { subscribeHistoryNavigation } from "./history-navigation";
 import styles from "../workspace-foundation/workspace-foundation.module.css";
 import type { NamePatch, ProfileResult, SettingsTarget, WorkspaceResult } from "./settings-model";
@@ -74,7 +74,7 @@ function SessionGate({ returnTo }: { returnTo: ReturnPath }) {
 export function SessionProvider({ children, initial, mode = "protected", returnTo = "/application" }: { children: ReactNode; initial: InitialSession; mode?: "protected" | "login"; returnTo?: ReturnPath }) {
   const router = useRouter();
   const pathname = usePathname();
-  const destination = mode === "protected" ? (pathname === "/settings" || pathname === "/settings/team" || pathname === "/connections/etsy" || pathname === "/test-endpoint-etsy" || pathname === "/fulfillment" || pathname === "/fulfillment/new" || pathname === "/fulfillment/settings" ? pathname : "/application") : returnTo;
+  const destination = mode === "protected" ? safeReturnPath(pathname) : returnTo;
   const [view, setView] = useState<SessionView>(checking);
   const controller = useRef<SessionController | null>(null);
   const [navigationPending, startNavigation] = useTransition();
@@ -112,7 +112,7 @@ export function SessionProvider({ children, initial, mode = "protected", returnT
       const path = window.location.pathname;
       if (currentPath.current === path) return;
       currentPath.current = path;
-      if (mode === "protected" && (path === "/application" || path === "/settings" || path === "/settings/team" || path === "/connections/etsy" || path === "/test-endpoint-etsy" || path === "/fulfillment" || path === "/fulfillment/new" || path === "/fulfillment/settings")) {
+      if (mode === "protected" && isReturnPath(path)) {
         setNavigationId(id => id + 1);
         const admission = current.prepareRoute(path);
         setRoutePreparation({ path, result: admission });

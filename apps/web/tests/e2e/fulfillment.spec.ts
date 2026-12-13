@@ -7,7 +7,7 @@ import { fulfillmentLiveTests } from "./fulfillment-live";
 import { syntheticCsv, syntheticFileRows, syntheticWorkbook } from "./etsy-file-fixture";
 import { parseEtsyCsv } from "../../src/features/fulfillment/etsy-file.ts";
 
-async function session(context: BrowserContext) {
+async function session(context: BrowserContext, member = false) {
   const path = process.env.APP_SESSION_FIXTURE_PATH!;
   if (!path || !/bp-fe-session-[^/]+\/fixture\.json$/.test(path) || (lstatSync(path).mode & 0o777) !== 0o600) throw new Error("Owned synthetic012 session fixture required");
   const fixture = JSON.parse(readFileSync(path, "utf8"));
@@ -15,7 +15,7 @@ async function session(context: BrowserContext) {
   const config = readSessionConfig(fixture.webEnv), auth = newContext();
   await context.addCookies([
     { name: config.names.context, value: sealCookie(config, "context", auth), url: config.origin, httpOnly: true, sameSite: "Lax" },
-    { name: config.names.session, value: sealCookie(config, "session", { accessToken: fixture.accessToken, refreshToken: fixture.refreshToken, expiresAt: Math.floor(Date.now() / 1000) + 3600, generation: auth.generation }), url: config.origin, httpOnly: true, sameSite: "Lax" },
+    { name: config.names.session, value: sealCookie(config, "session", { accessToken: member ? `${fixture.accessToken}-member` : fixture.accessToken, refreshToken: fixture.refreshToken, expiresAt: Math.floor(Date.now() / 1000) + 3600, generation: auth.generation }), url: config.origin, httpOnly: true, sameSite: "Lax" },
   ]);
 }
 async function boundary(page: Page, fixture = new FulfillmentFixture()) {
@@ -46,6 +46,79 @@ async function screenshot(page: Page, path: string) {
 test.describe("test-only UI fixtures", () => {
 test.skip(process.env.APP_SESSION_E2E_PROFILE !== "012", "Requires the synthetic UI-only profile");
 test.beforeEach(async ({ context }) => { await session(context); });
+
+test("Orders tabs and supplier settings stay separate across sidebar and keyboard navigation", async ({ page }, info) => {
+  await boundary(page);
+  const sidebar = page.getByRole("navigation", { name: "Application", exact: true });
+  const openSidebar = async () => {
+    if (page.viewportSize()!.width < 1024) await page.getByRole("button", { name: "Open sidebar" }).click();
+  };
+  await page.goto("/fulfillment");
+  const tabs = page.getByRole("navigation", { name: "Orders" });
+  await expect(tabs.getByRole("link")).toHaveText(["Export history", "Create export"]);
+  await expect(tabs.getByText("Export history")).toHaveAttribute("aria-current", "page");
+  await tabs.getByText("Create export").click();
+  await expect(tabs.getByText("Create export")).toHaveAttribute("aria-current", "page");
+  await openSidebar();
+  await expect(sidebar.getByText("Orders")).toHaveAttribute("aria-current", "page");
+  await sidebar.getByText("Suppliers").click();
+  const table = page.getByRole("table", { name: "Supported suppliers" });
+  await expect(table.getByRole("row").nth(1)).toContainText("12001");
+  await expect(table.getByRole("cell", { name: "Enabled" })).toBeVisible();
+  await screenshot(page, info.outputPath("suppliers.png"));
+  const bp = table.getByRole("link", { name: "BurgerPrints" });
+  await bp.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/suppliers\/bp$/);
+  await expect(page.getByLabel("Rule 1 BP SKU")).toBeVisible();
+  await expect(tabs).toHaveCount(0);
+  await screenshot(page, info.outputPath("bp-settings.png"));
+  await openSidebar();
+  await expect(sidebar.getByText("Suppliers")).toHaveAttribute("aria-current", "page");
+  if (page.viewportSize()!.width < 1024) await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Back to suppliers" }).click();
+  await expect(table).toBeVisible();
+  await openSidebar();
+  await sidebar.getByText("Orders").click();
+  await expect(tabs.getByText("Export history")).toHaveAttribute("aria-current", "page");
+});
+
+test("supplier list reads only assignment and distinguishes absent and unavailable data", async ({ page }) => {
+  const fixture = await boundary(page);
+  fixture.assignment = { supplier: "bp", enabled: false, shopId: null, revision: 1 };
+  const reads: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/app/fulfillment/") || path === "/api/app/integrations/etsy") reads.push(path);
+  });
+  await page.goto("/suppliers");
+  await expect(page.getByRole("cell", { name: "Unassigned" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Disabled" })).toBeVisible();
+  expect(reads).toEqual(["/api/app/fulfillment/suppliers/bp/assignment"]);
+  await page.route("**/suppliers/bp/assignment", route => route.fulfill({ status: 503, json: { code: "unavailable" } }));
+  await page.reload();
+  await expect(page.getByText(/Assignment unavailable/)).toBeVisible();
+  await expect(page.getByText("Unassigned")).toHaveCount(0);
+});
+
+test("supplier and legacy routes preserve member denial and signed-out return paths", async ({ page, context }) => {
+  await session(context, true);
+  const reads: string[] = [];
+  await page.route("**/api/app/fulfillment/**", route => { reads.push(route.request().url()); return route.abort(); });
+  const paths = ["/suppliers", "/suppliers/bp", "/fulfillment/settings"];
+  for (const path of paths) {
+    await page.goto(path);
+    await expect(page.getByText(/Only an Owner can/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Suppliers" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save assignment" })).toHaveCount(0);
+  }
+  expect(reads).toEqual([]);
+  await context.clearCookies();
+  for (const path of paths) {
+    await page.goto(path);
+    await expect(page).toHaveURL(`/login?returnTo=${encodeURIComponent(path)}`);
+  }
+});
 
 for (const extension of ["csv", "xlsx"]) test(`Pack ${extension} uses saved exact settings locally and allows manual correction`, async ({ page }, info) => {
   const fixture = await boundary(page);
@@ -177,7 +250,7 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
 
 test("Owner settings save independently, preserve code01, resolve variants, reject duplicate rules and preview catalog", async ({ page }, info) => {
   const fixture = await boundary(page);
-  await page.goto("/fulfillment/settings");
+  await page.goto("/suppliers/bp");
   await expect(page.getByRole("heading", { name: "BurgerPrints settings", exact: true })).toBeVisible();
   await page.getByLabel("Use BurgerPrints for this shop").uncheck();
   await page.getByRole("button", { name: "Save assignment", exact: true }).click();

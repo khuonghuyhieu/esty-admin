@@ -1,5 +1,10 @@
 .root { min-width: 0; color: var(--ink); font-size: var(--ui-body); }
 .root p { max-width: 80ch; }
+.supplierLink { display: inline-flex; align-items: center; min-height: var(--ui-control); color: inherit; text-underline-offset: 3px; }
+.supplierLink:is(:hover, :focus-visible) { background: var(--accent); }
+.suppliers caption { text-align: left; padding-bottom: var(--ui-gap); font-weight: 600; }
+.suppliers thead { background: var(--wash); }
+.suppliers td { overflow-wrap: anywhere; }
 .root button:hover:not(:disabled), .modal button:hover:not(:disabled) { background: var(--wash); }
 .root button:disabled, .modal button:disabled { opacity: .55; cursor: not-allowed; }
 .root textarea { resize: vertical; }

@@ -4,7 +4,8 @@ import { Button, Input, Panel, Select, Textarea } from "@/components/ui";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useAppSession } from "../app-session/session-provider";
 import { configurationIssue, type CatalogPreview, type Configuration, type Variant } from "./model";
-import { FulfillmentFrame, Notice, useFulfillment, useUnsavedWarning } from "./shared";
+import Link from "next/link";
+import { Notice, useFulfillment, useUnsavedWarning } from "./shared";
 import { FulfillmentFailure } from "./client";
 import styles from "./fulfillment.module.css";
 
@@ -146,7 +147,11 @@ function ConfigurationEditor({ generation }: { generation: string }) {
   </>;
 }
 export function ConfigurationScreen() {
-  const { view } = useAppSession();
+  const { view, navigate } = useAppSession();
   if (view.phase !== "ready" || !view.me || !view.generation) return null;
-  return <FulfillmentFrame>{view.me.membership.role !== "owner" ? <p>Only an Owner can configure BurgerPrints.</p> : <ConfigurationEditor key={`${view.generation}:${view.me.workspace.id}`} generation={view.generation} />}</FulfillmentFrame>;
+  if (view.me.membership.role !== "owner") return <p>Only an Owner can configure BurgerPrints.</p>;
+  return <div className={styles.root}>
+    <Link className={styles.supplierLink} href="/suppliers" prefetch={false} onNavigate={event => { event.preventDefault(); navigate("/suppliers"); }}>Back to suppliers</Link>
+    <ConfigurationEditor key={`${view.generation}:${view.me.workspace.id}`} generation={view.generation} />
+  </div>;
 }
