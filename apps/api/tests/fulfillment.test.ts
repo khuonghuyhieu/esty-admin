@@ -322,6 +322,39 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     assert.equal((await call('/suppliers/bp/catalog?offset=0&offset=1')).status,400);
     assert.equal((await call('/suppliers/bp/artwork?unexpected=1')).status,400);
   });
+  await t.test('file mockups round-trip by design code without changing Etsy artwork or image selection',async()=>{
+    const path='/suppliers/bp/artwork', mockupFrontUrl='https://assets.example.invalid/file-only.png';
+    const replace=async(entries:Schema['FulfillmentArtworkEntry'][])=>{
+      const saved=await ok(path,'PUT',{expectedRevision:revision,entries});
+      assert.deepEqual(saved,{revision:revision+1,entries});
+      revision=saved.revision;
+      assert.deepEqual(await ok(path),saved);
+    };
+    const entry={...bpArtwork[0]!,mockupFrontUrl};
+    const entries=[entry,{code:'02',url:'https://assets.example.invalid/other.png'}];
+    await replace(entries);
+    for (const invalid of [null,'','http://example.org/image','https://localhost/x','https://example.org/'+'a'.repeat(2048)]) {
+      assert.equal((await call(path,'PUT',{expectedRevision:revision,entries:[{...entry,mockupFrontUrl:invalid}]})).body.code,'invalid_request');
+    }
+    assert.equal((await call(path,'PUT',{expectedRevision:revision,entries:[{...entry,code:'@mockup:01'}]})).body.code,'invalid_request');
+    assert.equal((await call(path,'PUT',{expectedRevision:revision-1,entries:[]})).body.code,'revision_conflict');
+    await f.admin.query(`INSERT INTO app_private.bp_artwork(workspace_id,code,url) VALUES($1,'@mockup:orphan',$2)`,[f.workspace,mockupFrontUrl]);
+    assert.deepEqual(await ok(path),{revision,entries});
+    const draft=await preview(await create([select(7)]));
+    assert.equal(draft.rows[0]!.cells.O.value,entry.url);
+    assert.equal(draft.rows[0]!.cells.Q.value,'https://assets.example.invalid/purchased.png');
+    missingImage=true;
+    try {
+      const row=(await preview(await create([select(7)]))).rows[0]!;
+      assert.equal(row.cells.Q.value,'');
+      assert.ok(row.issues.some(issue=>issue.field==='Q' && issue.code==='unavailable_mockup'));
+    } finally { missingImage=false; }
+    await replace(bpArtwork);
+    await replace(Array.from({length:1000},(_,i)=>({...entry,code:String(i).padStart(4,'0')})));
+    await replace([]);
+    assert.equal((await f.admin.query('SELECT code FROM app_private.bp_artwork WHERE workspace_id=$1',[f.workspace])).rowCount,0);
+    await replace(bpArtwork);
+  });
   await t.test('exact mapping persists, matches structured Etsy facts and revalidates E at export',async()=>{
     const exact={...bpRules[0]!,matchMode:'exact',ignoredLabels:['Personalization','Note']};
     const save=async(rules:unknown[])=>{

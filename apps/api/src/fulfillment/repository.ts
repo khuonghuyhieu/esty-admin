@@ -33,7 +33,12 @@ export class FulfillmentRepository {
   async configuration(client: PoolClient): Promise<Configuration> {
     const row = (await client.query<{ shop_id: string; enabled: boolean; revision: number }>('SELECT shop_id,enabled,revision FROM app_private.bp_assignments WHERE workspace_id=$1',[this.workspaceId])).rows[0];
     const rules = (await client.query<{ rule: Rule }>('SELECT rule FROM app_private.bp_rules WHERE workspace_id=$1 ORDER BY combination',[this.workspaceId])).rows.map(row => row.rule);
-    const artwork = (await client.query<Artwork>('SELECT code,url FROM app_private.bp_artwork WHERE workspace_id=$1 ORDER BY code',[this.workspaceId])).rows;
+    // Companion codes are outside the public design-code alphabet. Clear overrides before rolling back to a legacy reader.
+    const artwork = (await client.query<{code:string; url:string; mockup:string|null}>(`
+      SELECT a.code,a.url,m.url AS mockup FROM app_private.bp_artwork a
+      LEFT JOIN app_private.bp_artwork m ON m.workspace_id=a.workspace_id AND m.code='@mockup:' || a.code
+      WHERE a.workspace_id=$1 AND a.code NOT LIKE '@mockup:%' ORDER BY a.code`,[this.workspaceId])).rows
+      .map(({code,url,mockup}) => mockup === null ? {code,url} : {code,url,mockupFrontUrl:mockup});
     const catalog = (await client.query<{ facts: CatalogRow }>('SELECT facts FROM app_private.bp_catalog WHERE workspace_id=$1 ORDER BY sku',[this.workspaceId])).rows.map(row => row.facts);
     return { assignment: { supplier:'bp',shopId:row?.shop_id ?? null,enabled:row?.enabled ?? false,revision:row?.revision ?? 0 },rules,artwork,catalog };
   }
