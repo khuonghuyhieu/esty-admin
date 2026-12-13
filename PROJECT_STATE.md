@@ -2,6 +2,16 @@
 
 ## Compact Admin UI — READY_FOR_REVIEW
 
+### Integrated owner preview
+
+Local checkpoint `eec7ee4` and merge `951e7db` integrate verified `origin/main` `31dd74d` (#55). Resolved the Front artwork conflict using shared controls with required Design Front URL (O) and optional Mockup Front URL (Q). File imports fall back to O when Q is blank; direct orders retain the purchased-item mockup. The auto-merged browser tests preserve both the artwork and compact accessibility cases. Initial Luna review reported no confirmed findings; it predates this merge. No publication or deployment.
+
+- Node 24.22.1: lint, typecheck, production build with codegen check (retry after the pinned Next security advisory), 169 focused functional/site tests and 63/63 synthetic fulfillment/public Playwright cases passed. Includes CSV/XLSX save, reload, clearing, fallback, manual correction, automatic restore, direct-order Q and three viewport widths. Integration diff check passed with no unresolved index entries.
+- Direct Chrome loads with fresh contexts passed for `/application`, `/fulfillment/settings` and `/settings` at 1440, 390 and 360px, including populated O/Q fields and no page overflow. The external demo adapter initially supplied browser-only picker metadata to the BFF. Corrected its upstream order shape and timestamps, restarted, and verified Load items → select → Review with the purchased mockup at 1440 and 390px, plus all nine direct loads again.
+- Local-only preview uses the production web bundle, a temporary synthetic Owner session proxy and an in-memory fixture API, all bound to loopback. No source authentication change, real credentials, live Etsy, database or hosted verification. Evidence: `/tmp/compact-owner.Xirm3a/` (direct screenshots and `results/` Playwright captures). Owner preview and post-merge review remain pending.
+
+### Original compact increment
+
 Base `ebaa625`, branch `feat/admin-compact-ui`. [Shared controls and usage](apps/web/AGENTS.md#compact-admin-ui) now cover the dashboard, session gates, login, settings, team, Etsy and fulfillment, including file Review and native dialogs. No page scaling. Owner visual approval and independent review pending.
 
 - Local locked install, lint, typecheck and production build including codegen check passed. Node 26.10.0 emitted engine warnings (target 24); pinned Next 16.4.3 stopped the first build attempt with a security advisory, then built on retry. No dependency upgrade.
