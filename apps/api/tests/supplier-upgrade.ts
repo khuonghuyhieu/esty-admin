@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { TestContext } from 'node:test';
 import { runner } from 'node-pg-migrate';
-import { migrate, migrationsDirectory } from '../scripts/migrations.js';
+import { migrationStatus, migrationsDirectory, runMigrations } from '../scripts/migrations.js';
+import { expectedMigrations } from '../src/generated/migrations.js';
+import { supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { bpLayout } from '../src/fulfillment/layout.js';
 import { strictDatabaseFixture } from './etsy-fixture.js';
 import { exportClaims } from '../src/fulfillment/repository.js';
@@ -32,7 +34,18 @@ export async function supplierUpgrade(t: TestContext) {
     JOIN bp_export_memberships m ON m.workspace_id=b.workspace_id AND m.batch_id=b.id ORDER BY transaction_id`)).rows;
   const before = await baseline();
   assert.equal(before.length,1);
-  assert.equal(await migrate(database),1);
+  const previous = expectedMigrations.slice(0,6);
+  assert.deepEqual(await migrationStatus(database), { initialized:true, ordered:true, unexpected:[],
+    applied:previous, pending:[supplierTransition.migration.name] });
+  const report = await runMigrations(database,{expectedBefore:previous});
+  assert.equal(report.result,'success');
+  assert.equal(report.database_outcome,'committed');
+  assert.equal(report.manifest_digest,supplierTransition.targetDigest);
+  assert.deepEqual(report.before,previous);
+  assert.deepEqual(report.attempted,[{...supplierTransition.migration,outcome:'applied_committed'}]);
+  assert.deepEqual(report.after,expectedMigrations);
+  assert.deepEqual(await migrationStatus(database), { initialized:true, ordered:true, unexpected:[],
+    applied:expectedMigrations, pending:[] });
   assert.deepEqual(await baseline(),before);
   const seed = (await client.query(`SELECT s.id,v.id AS version,v.definition FROM suppliers s JOIN supplier_templates t
     ON (s.workspace_id,s.id)=(t.workspace_id,t.supplier_id) JOIN supplier_versions v ON v.id=t.current_version_id WHERE s.builtin_bp`)).rows[0];
