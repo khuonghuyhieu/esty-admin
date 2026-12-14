@@ -104,6 +104,30 @@ test('assembly refuses wrong entrypoint, runtime, controls, private environment 
       source: fixture.artifact.manifest.source, build: fixture.artifact.manifest.build, config: fixture.config, migrations: fixture.artifact.manifest.migrations }));
   }
 });
+test('a traced renderer requires the pinned fflate package and runnable Node ESM entry', async t => {
+  const f = await artifactFixture(); t.after(f.dispose);
+  const base = join(f.raw, 'functions/index.func');
+  const renderer = join(base, 'apps/api/src/fulfillment/render.js');
+  await mkdir(dirname(renderer), { recursive: true });
+  await writeFile(renderer, 'export { zipSync } from "fflate";');
+  const assemble = (name: string) => assembleArtifact({ raw: f.raw, operator: f.operator,
+    destination: join(f.root, name), source: f.artifact.manifest.source, build: f.artifact.manifest.build,
+    config: f.config, migrations: f.artifact.manifest.migrations });
+  await assert.rejects(assemble('missing-package'));
+  const pkg = join(base, 'node_modules/fflate');
+  await mkdir(join(pkg, 'esm'), { recursive: true });
+  const entry = fileURLToPath(import.meta.resolve('fflate'));
+  await cp(join(dirname(entry), '../package.json'), join(pkg, 'package.json'));
+  await assert.rejects(assemble('missing-entry'));
+  await cp(entry, join(pkg, 'esm/index.mjs'));
+  const sealed = await assemble('complete');
+  // Exercise Node resolution inside the runtime-selected sealed tree, not the checkout.
+  const module = await import(pathToFileURL(join(sealed.root, '.vercel/output/functions/index.func/apps/api/src/fulfillment/render.js')).href);
+  assert.equal(Buffer.from(module.zipSync({})).readUInt32LE(), 0x06054b50);
+  await writeFile(join(pkg, 'package.json'), '{"version":"0.8.3"}');
+  await assert.rejects(assemble('wrong-version'));
+});
+
 test('native fulfillment registry admission is exact and remains bound to the sealed inventory', async t => {
   const fixture = await artifactFixture(); t.after(fixture.dispose);
   const modulePath = 'apps/api/src/config/fulfillment-transition.mjs';
