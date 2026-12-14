@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { runner } from 'node-pg-migrate';
 import { migrationStatus, migrationsDirectory, runMigrations } from '../scripts/migrations.js';
@@ -11,7 +14,14 @@ import { exportClaims } from '../src/fulfillment/repository.js';
 
 export async function supplierUpgrade(t: TestContext) {
   const { client, database } = await strictDatabaseFixture(t);
-  const applied = await runner({ dbClient: client, dir: migrationsDirectory, direction: 'up', count: 6,
+  const seven = expectedMigrations.slice(0,7);
+  const directory = await mkdtemp(join(tmpdir(),'bp-seven-'));
+  t.after(() => rm(directory,{recursive:true}));
+  for (const name of seven) {
+    const file = `${name}.mjs`;
+    await copyFile(join(migrationsDirectory,file),join(directory,file));
+  }
+  const applied = await runner({ dbClient: client, dir: directory, direction: 'up', count: 6,
     migrationsTable: 'foundation_migrations', schema: 'public', verbose: false });
   assert.equal(applied.at(-1)?.name, '1796860800000-burgerprints-fulfillment');
   const w = randomUUID(), owner = randomUUID(), batch = randomUUID(), operation = randomUUID(), output = randomUUID();
@@ -35,17 +45,17 @@ export async function supplierUpgrade(t: TestContext) {
   const before = await baseline();
   assert.equal(before.length,1);
   const previous = expectedMigrations.slice(0,6);
-  assert.deepEqual(await migrationStatus(database), { initialized:true, ordered:true, unexpected:[],
+  assert.deepEqual(await migrationStatus(database,directory), { initialized:true, ordered:true, unexpected:[],
     applied:previous, pending:[supplierTransition.migration.name] });
-  const report = await runMigrations(database,{expectedBefore:previous});
+  const report = await runMigrations(database,{directory,expectedBefore:previous});
   assert.equal(report.result,'success');
   assert.equal(report.database_outcome,'committed');
   assert.equal(report.manifest_digest,supplierTransition.targetDigest);
   assert.deepEqual(report.before,previous);
   assert.deepEqual(report.attempted,[{...supplierTransition.migration,outcome:'applied_committed'}]);
-  assert.deepEqual(report.after,expectedMigrations);
-  assert.deepEqual(await migrationStatus(database), { initialized:true, ordered:true, unexpected:[],
-    applied:expectedMigrations, pending:[] });
+  assert.deepEqual(report.after,seven);
+  assert.deepEqual(await migrationStatus(database,directory), { initialized:true, ordered:true, unexpected:[],
+    applied:seven, pending:[] });
   assert.deepEqual(await baseline(),before);
   const seed = (await client.query(`SELECT s.id,v.id AS version,v.definition FROM suppliers s JOIN supplier_templates t
     ON (s.workspace_id,s.id)=(t.workspace_id,t.supplier_id) JOIN supplier_versions v ON v.id=t.current_version_id WHERE s.builtin_bp`)).rows[0];

@@ -5,12 +5,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { Client } from 'pg';
 import { runner } from 'node-pg-migrate';
-import { migrate, migrationsDirectory, runMigrations } from '../scripts/migrations.js';
+import { migrationStatus, migrationsDirectory, runMigrations } from '../scripts/migrations.js';
+import { supplierBootstrap } from './supplier-bootstrap.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
 import { strictDatabaseFixture } from './etsy-fixture.js';
 
 if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
-  test('strict seven: rehearse a download-only compatibility reader without enabling supplier writes', async t => {
+  test('seven to eight: durable download-only reader without supplier writes', async t => {
     const { client, database, owned } = await strictDatabaseFixture(t);
     assert.equal(owned.port, 55442);
     const control = new Client({ ...database, database: 'etsy_fixture' });
@@ -37,17 +38,12 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
       INSERT INTO bp_batches(workspace_id,id,draft_id,shop_id,actor_id,confirmation_key,draft_revision,summary,rows,csv)
         SELECT workspace_id,'${batch}',id,8,'${owner}',gen_random_uuid(),4,'{}','[]','original' FROM bp_drafts;
       INSERT INTO bp_export_memberships VALUES ('${w}',8,9007199254740993,1,'${batch}')`);
-    const report = await runMigrations(database, { expectedBefore: expectedMigrations.slice(0,6) });
-    assert.equal(report.database_outcome, 'committed');
-    assert.deepEqual(report.after, expectedMigrations);
-    // Workspaces are singletons. Exercise a fresh installation without weakening that invariant.
-    await t.test('operator bootstrap after seven lacks BP metadata', async fresh => {
-      const next = await strictDatabaseFixture(fresh);
-      assert.equal(await migrate(next.database),7);
-      await workspace(next.client,later);
-      assert.equal((await next.client.query('SELECT 1 FROM workspaces WHERE id=$1',[later])).rowCount,1);
-      assert.equal((await next.client.query('SELECT 1 FROM suppliers WHERE workspace_id=$1',[later])).rowCount,0);
-    });
+    await runner({ dbClient: client, dir: migrationsDirectory, direction: 'up', count: 1,
+      migrationsTable: 'foundation_migrations', schema: 'public', verbose: false });
+    await client.query('SET search_path=app_private,public');
+    const seven = expectedMigrations.slice(0,7);
+    assert.deepEqual((await migrationStatus(database)).applied,seven);
+    await t.test('bootstrap and rollback',supplierBootstrap);
     const seeds = await client.query(`SELECT s.workspace_id,s.id,v.id AS version FROM suppliers s
       JOIN supplier_templates t ON (t.workspace_id,t.supplier_id)=(s.workspace_id,s.id)
       JOIN supplier_versions v ON (v.workspace_id,v.template_id,v.id)=(t.workspace_id,t.id,t.current_version_id)
@@ -80,33 +76,48 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
       await assert.rejects(client.query(sql), { code: '42501' });
       await client.query('ROLLBACK TO forbidden; RELEASE forbidden');
     };
+    const saved = (await history(w,'8')).rows;
     await client.query('BEGIN; SET LOCAL ROLE app_runtime');
     try {
       await denied('SELECT bytes FROM supplier_outputs');
       await denied('SELECT id FROM suppliers');
-      await client.query(`RESET ROLE;
-        GRANT SELECT(workspace_id,shop_id,id,bytes,sha256,filename,content_type) ON supplier_outputs TO app_runtime;
-        SET LOCAL ROLE app_operator`);
+      await client.query('ROLLBACK');
+      const report = await runMigrations(database,{expectedBefore:seven});
+      assert.equal(report.database_outcome,'committed');
+      assert.deepEqual(report.after,expectedMigrations);
+      assert.deepEqual((await migrationStatus(database)).applied,expectedMigrations);
+      assert.deepEqual((await client.query(`SELECT attname FROM pg_attribute
+        WHERE attrelid='supplier_outputs'::regclass AND attnum>0 AND NOT attisdropped
+          AND has_column_privilege('app_runtime',attrelid,attnum,'SELECT') ORDER BY attnum`)).rows.map(row => row.attname),
+        ['workspace_id','id','shop_id','filename','content_type','bytes','sha256']);
+      await client.query('BEGIN; SET LOCAL ROLE app_operator');
+      await denied('INSERT INTO suppliers DEFAULT VALUES');
       await denied('SELECT bytes FROM supplier_outputs');
       await client.query('SET LOCAL ROLE app_runtime');
+      assert.deepEqual((await history(w,'8')).rows,saved);
       const original = (text: string) => ({ bytes: Buffer.from(text), digest: createHash('sha256').update(text).digest() });
-      assert.deepEqual((await history(w,'8')).rows, [
+      assert.deepEqual(saved, [
         { transaction_id:'9007199254740993',batch_id:batch,output_id:null,quantity:null,...original('original'),filename:null,content_type:null },
         { transaction_id:max,batch_id:null,output_id:output,quantity:2,...original('Name\r\nĐơn\r\n'),filename:'saved.csv',content_type:'text/csv' },
       ]);
       assert.equal((await history(later,'8')).rowCount,0);
       assert.equal((await history(w,'9')).rowCount,0);
       for (const sql of ['SELECT final_rows FROM supplier_outputs','SELECT document FROM supplier_runs',
+        'UPDATE suppliers SET active=false','INSERT INTO supplier_templates DEFAULT VALUES',
+        'INSERT INTO supplier_versions DEFAULT VALUES','INSERT INTO supplier_runs DEFAULT VALUES',
+        'INSERT INTO supplier_groups DEFAULT VALUES',"UPDATE supplier_operations SET state='closed'",
         'SELECT definition FROM supplier_versions','INSERT INTO suppliers DEFAULT VALUES',
         'INSERT INTO supplier_operations DEFAULT VALUES','INSERT INTO supplier_outputs DEFAULT VALUES',
         'UPDATE supplier_outputs SET bytes=decode(\'00\',\'hex\')','DELETE FROM supplier_outputs',
         'INSERT INTO bp_export_memberships(output_id) VALUES (NULL)',
         'INSERT INTO bp_export_memberships(quantity) VALUES (1)', 'DELETE FROM bp_export_memberships']) await denied(sql);
-      await client.query(`INSERT INTO bp_export_memberships(workspace_id,shop_id,transaction_id,receipt_id,batch_id)
-        VALUES ('${w}',8,42,1,'${batch}')`);
+      for (const id of [42,43]) await client.query(`INSERT INTO bp_export_memberships(workspace_id,shop_id,transaction_id,receipt_id,batch_id)
+        VALUES ('${w}',8,${id},1,'${batch}')`);
+      assert.equal((await history(w,'8')).rowCount,4);
     } finally { await client.query('ROLLBACK'); }
     await client.query('SET ROLE app_runtime');
-    await assert.rejects(history(w,'8'), { code:'42501' });
+    assert.deepEqual((await history(w,'8')).rows.map(row => row.bytes),[Buffer.from('original'),Buffer.from('Name\r\nĐơn\r\n')]);
+    await assert.rejects(client.query('SELECT id FROM suppliers'), { code:'42501' });
     assert.deepEqual((await client.query(`SELECT transaction_id,output_id,quantity FROM bp_export_memberships ORDER BY transaction_id`)).rows,
       [{transaction_id:'9007199254740993',output_id:null,quantity:null},{transaction_id:max,output_id:output,quantity:2}]);
   });
