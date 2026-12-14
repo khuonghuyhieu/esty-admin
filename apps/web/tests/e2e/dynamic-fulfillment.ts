@@ -23,6 +23,9 @@ async function listen(server: Server) {
 
 test("client → production Next → synthetic Nest: authenticated key, reconciliation and verified original", { timeout: 30000 }, async t => {
   const calls: string[] = [];
+  const cursor = Buffer.from(`${id}:${sha256}`).toString("base64url");
+  const supplier = { id, code: "ART", name: "Studio", active: true, revision: 1, builtinBp: false,
+    assignment: { enabled: true, revision: 1 }, templates: [] };
   const api = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -36,6 +39,15 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
       return;
     }
     res.setHeader("content-type", "application/json");
+    if (req.url === `${base}directory?shopId=71&limit=1&view=management`) {
+      res.end(JSON.stringify({ suppliers: [supplier], nextCursor: cursor })); return;
+    }
+    if (req.url === `${base}directory?shopId=71&cursor=${cursor}&limit=1&view=management`) {
+      res.end(JSON.stringify({ suppliers: [{ ...supplier, id: "23232323-2323-4323-8323-232323232323", code: "INK" }], nextCursor: null })); return;
+    }
+    if (req.url === `${base}directory?shopId=71&cursor=${cursor}&limit=1`) {
+      res.writeHead(400).end(JSON.stringify({ code: "invalid_request", requestId: id })); return;
+    }
     if (req.url === `${base}operation-keys` && Buffer.concat(chunks).toString() === '{"shopId":"71"}') res.end(JSON.stringify({ operationId: id }));
     else if (req.url === `${base}operations/${id}`) res.end(JSON.stringify({ operationId: id, state: "issued" }));
     else if (req.url === `${base}operations/${id}/close-unseen`) res.end(JSON.stringify({ operationId: id, state: "closed" }));
@@ -43,10 +55,7 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
   });
   const apiPort = await listen(api);
   t.after(() => { api.closeAllConnections(); api.close(); });
-  const reservation = createServer();
-  const port = await listen(reservation);
-  reservation.close();
-  await once(reservation, "close");
+  const port = 34930;
   const origin = `http://127.0.0.1:${port}`;
   const env = { APP_SESSION_MODE: "local", APP_ORIGIN: origin, APP_API_ORIGIN: `http://127.0.0.1:${apiPort}`, APP_AUTH_URL: `http://127.0.0.1:${apiPort}`, APP_API_TECHNICAL_KEY: "synthetic-technical", APP_AUTH_API_KEY: "synthetic-auth", APP_SESSION_COOKIE_KEY: Buffer.alloc(32, 12).toString("base64url") };
   const config = readSessionConfig(env), context = newContext();
@@ -62,6 +71,13 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
   const headers = { cookie, origin, "sec-fetch-site": "same-origin" };
   t.mock.method(globalThis, "fetch", (path: string, init: RequestInit) => transport(origin + path, { ...init, headers: { ...headers, ...Object.fromEntries(new Headers(init.headers)) } }));
   const client = dynamicClient(context.generation, t.signal);
+  const first = await client.directory("71", undefined, 1, "management");
+  assert.equal(first.nextCursor, cursor);
+  const second = await client.directory("71", first.nextCursor, 1, "management");
+  assert.equal(second.suppliers[0].code, "INK");
+  assert.equal(second.nextCursor, null);
+  await assert.rejects(client.directory("71", cursor, 1), { code: "invalid_request" });
+  await assert.rejects(client.directory("71", id, 1), { code: "invalid_request" });
   const { operationId } = await client.issueKey("71");
   assert.equal(operationId, id);
   assert.deepEqual(await client.operation(id), { operationId, state: "issued" });
@@ -73,5 +89,5 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
   const denied = await transport(`${origin}/api/app/fulfillment/operation-keys`, { method: "DELETE", headers });
   assert.equal(denied.status, 405);
   assert.equal(denied.headers.get("allow"), "POST");
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 8);
 });

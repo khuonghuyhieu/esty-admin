@@ -68,7 +68,7 @@ export async function attachment(response: Response, signal: AbortSignal, output
   const h = response.headers;
   const hash = h.get("x-content-sha256"), receipt = h.get("x-test-receipt");
   const type = h.get("content-type");
-  const ext = type === csv ? "csv" : type === xlsx ? "xlsx" : null;
+  const ext = type === csv || (outputId && type === "text/csv") ? "csv" : type === xlsx ? "xlsx" : null;
   const filename = /^attachment; filename="([^"]+)"$/.exec(h.get("content-disposition") ?? "")?.[1];
   if (!ext || !filename || !digest(hash) || !h.has("content-length") || h.has("content-encoding")
     || (outputId ? receipt !== null || !(filename === `burgerprints-${outputId}.csv`
@@ -78,6 +78,12 @@ export async function attachment(response: Response, signal: AbortSignal, output
     throw new DynamicFailure();
   }
   const data = await bytes(response, signal, responseLimit);
+  if (ext === "xlsx") {
+    if (data.length < 4 || new DataView(data.buffer).getUint32(0) !== 0x504b0304) throw new DynamicFailure();
+  } else {
+    if (data.includes(0)) throw new DynamicFailure();
+    new TextDecoder("utf-8", { fatal: true }).decode(data);
+  }
   if (await sha256(data) !== hash) throw new DynamicFailure();
   signal.throwIfAborted();
   return { data, filename, sha256: hash, receipt, type: type! };

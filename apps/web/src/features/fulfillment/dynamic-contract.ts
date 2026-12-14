@@ -1,3 +1,4 @@
+import { isAppError } from "../app-session/model.ts";
 import { cursor, setup } from "./dynamic-setup.ts";
 import { groupId, orders, run, submission } from "./dynamic-orders.ts";
 import { decimal, object, text, uuid, type Value } from "./dynamic-shape.ts";
@@ -23,16 +24,11 @@ export function validQuery(name: Name, url: URL) {
     && decimal(q.get("shopId")) && (!limit ? limit === null : /^[1-9]\d{0,2}$/.test(limit) && Number(limit) <= (name === "directory" ? 50 : 100))
     && (after === null || (name === "directory" ? cursor(after) : uuid(after)));
 }
-const statuses: Record<string, number> = { invalid_request: 400, unauthenticated: 401, forbidden: 403, not_found: 404,
-  revision_conflict: 409, stale_preview: 409, already_exported: 409, code_taken: 409, connection_changed: 409,
-  too_large: 413, invalid_export: 422, unsafe_template: 422, template_required: 422, upstream_unavailable: 503,
-  dependency_unavailable: 503, outcome_unknown: 503, reconnect_required: 409, upstream_rate_limited: 429 };
-const error = object({ requestId: uuid, code: text(64) });
-export function errorCode(value: unknown, status: number, browser = false) {
-  if (!error(value)) return;
-  const code = value.code;
-  if (statuses[code] === status || (code === "invalid_export" && status === 400)
-    || (browser && ((code === "session_changed" && status === 409) || (code === "csrf_denied" && status === 403)))) return code;
+const localError = object({ requestId: uuid, code: text(64) });
+export function errorCode(value: unknown, status: number) {
+  if (isAppError(value, status)) return value.code;
+  if (localError(value) && ((value.code === "session_changed" && status === 409)
+    || (value.code === "csrf_denied" && status === 403))) return value.code;
 }
 
 // Success requires a valid shape AND the same resource, ordered groups and continuation state.
@@ -48,13 +44,29 @@ export async function validResult(name: Name, url: URL, body: unknown, status: n
   if ("remaining" in value) return false;
   if ("suppliers" in value) {
     const management = url.searchParams.get("view") === "management";
-    return value.suppliers.length <= limit && value.suppliers.every(s => (management || s.active)
-      && s.templates.every(t => management ? Object.hasOwn(t, "draftRevision") : !Object.hasOwn(t, "draftRevision") && t.active && t.currentVersionId && t.format));
+    if (value.nextCursor !== null && (!value.suppliers.length || value.nextCursor === url.searchParams.get("cursor"))) return false;
+    return value.suppliers.length <= limit && new Set(value.suppliers.map(s => s.id)).size === value.suppliers.length
+      && value.suppliers.every(s => (management || s.active) && s.templates.every(t =>
+        (t.currentVersionId === null) === (t.format === null) && (management ? Object.hasOwn(t, "draftRevision")
+          : !Object.hasOwn(t, "draftRevision") && t.active && t.currentVersionId !== null)));
   }
-  if ("items" in value) return value.items.length <= limit && (value.nextCursor === null || value.nextCursor === value.items.map(i => "id" in i ? i.id : i.operationId).at(-1));
+  if ("items" in value) {
+    const ids = value.items.map(i => "id" in i ? i.id : i.operationId);
+    const after = url.searchParams.get("cursor");
+    return ids.length <= limit && new Set(ids).size === ids.length && (!after || !ids.includes(after))
+      && (value.nextCursor === null || value.nextCursor === ids.at(-1));
+  }
   if ("runId" in value && run(value)) {
     if (id && value.runId !== id) return false;
-    if (orders.createRun.input(body) && (value.shopId !== body.shopId || value.connectionRevision !== body.expectedConnectionRevision)) return false;
+    if (orders.createRun.input(body) && (value.shopId !== body.shopId || value.connectionRevision !== body.expectedConnectionRevision
+      || value.revision !== 1 || value.groups.length || value.issues.length)) return false;
+    if (orders.updateRun.input(body) && (value.issues.length || value.groups.length !== body.groups.length || value.groups.some((group, i) => {
+      const sent = body.groups[i];
+      return "grid" in group || group.groupId !== sent.groupId || group.supplierId !== sent.supplierId || group.versionId !== sent.versionId
+        || group.transactionIds.length !== sent.transactionIds.length || group.transactionIds.some((tx, j) => tx !== sent.transactionIds[j])
+        || group.edits.length !== sent.edits.length || group.edits.some((edit, j) => edit.position !== sent.edits[j].position
+          || edit.transactionId !== sent.edits[j].transactionId || edit.value !== sent.edits[j].value);
+    }))) return false;
     if (orders.updateRun.input(body) || orders.createRun.input(body)) {
       if (value.selection.length !== body.selection.length || !value.selection.every((s, i) => s.transactionId === body.selection[i].transactionId && s.receiptId === body.selection[i].receiptId)) return false;
     }
@@ -74,6 +86,8 @@ export async function validResult(name: Name, url: URL, body: unknown, status: n
   }
   if ("output" in value) return value.output.id === id;
   if ("definition" in value) return value.versionId === id;
+  if ((setup.putSupplier.input(body) || setup.putAssignment.input(body) || setup.putTemplate.input(body) || setup.saveDraft.input(body))
+    && (!("revision" in value) || value.revision !== body.expectedRevision + 1)) return false;
   if ("supplierId" in value) return value.supplierId === id && ("shopId" in value ? value.shopId === child : value.id === child);
   if ("id" in value) return value.id === id;
   return true;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { checkPreviewSize, closeUnseen, commitCsvGroup, failGroup, issueOperation, operationReceipt,
+import { checkPreviewSize, closeUnseen, commitGroup, failGroup, issueOperation, operationReceipt,
   operationStatus, reserveOperation, type Operation } from '../src/fulfillment/operations.js';
 import { gridDigest, planRefresh, runDigest } from '../src/fulfillment/runs.js';
 import type { Definition } from '../src/fulfillment/definitions.js';
@@ -71,11 +71,11 @@ test('ordered manifest rejects overlap, unknown fields, invalid protected cells 
   assert.throws(() => reserve({ ...request, connectionRevision: 7 }), { code: 'connection_changed' });
 });
 
-test('XLSX imports can save CSV, but unsupported targets block the entire new reservation, not replay', () => {
+test('XLSX imports can save CSV, but XLSX targets without a sheet block new reservations, not replay', () => {
   const { key, request, commit, reserve } = fixture();
   const imported = { ...request, source: 'xlsx' };
   const pending = reserve(imported);
-  const saved = commitCsvGroup(scope, pending, 'a', { ...commit, request: imported, attemptId: pending.groups[0]!.attemptId });
+  const saved = commitGroup(scope, pending, 'a', { ...commit, request: imported, attemptId: pending.groups[0]!.attemptId });
   assert.equal(saved.bytes?.toString(), 'Units,Design,\r\n5,"private, text",\r\n');
   const xlsx = { ...version, versionId: randomUUID(), definition: { ...definition, format: 'xlsx' as const } };
   const versions = new Map(current.versions).set(xlsx.versionId, xlsx);
@@ -87,7 +87,7 @@ test('XLSX imports can save CSV, but unsupported targets block the entire new re
   }
   const changed = { ...current, versions: new Map([[version.versionId, { ...version, definition: xlsx.definition }]]) };
   assert.equal(reserveOperation(scope, saved.operation, imported, 1000, () => changed), saved.operation);
-  assert.throws(() => commitCsvGroup(scope, pending, 'a', { ...commit, request: imported,
+  assert.throws(() => commitGroup(scope, pending, 'a', { ...commit, request: imported,
     attemptId: pending.groups[0]!.attemptId, current: changed }), { code: 'invalid_export' });
 });
 
@@ -110,7 +110,7 @@ test('aggregate limits count exact UTF-8 envelopes, wire whitespace, preview met
 
 test('lost commit response: replay before stale reads, immutable terminal receipts and no duplicate bytes', () => {
   const { request, pending, commit, reserve } = fixture();
-  const saved = commitCsvGroup(scope, pending, 'a', commit);
+  const saved = commitGroup(scope, pending, 'a', commit);
   assert.equal(saved.bytes?.toString(), 'Units,Design,\r\n5,"private, text",\r\n');
   assert.equal(operationStatus(scope, saved.operation).status, 202);
   const settled = failGroup(scope, saved.operation, 'b', 'closed');
@@ -118,7 +118,7 @@ test('lost commit response: replay before stale reads, immutable terminal receip
     { groupId: 'a', state: 'saved', outputId: commit.outputId }, { groupId: 'b', state: 'failed', code: 'closed' }] } });
   assert.equal(failGroup(scope, settled, 'a', 'closed'), settled);
   for (const groupId of ['a', 'b']) {
-    assert.deepEqual(commitCsvGroup(scope, settled, groupId, commit), { operation: settled, bytes: undefined });
+    assert.deepEqual(commitGroup(scope, settled, groupId, commit), { operation: settled, bytes: undefined });
   }
   const reordered = { groups: [Object.fromEntries(Object.entries(a).reverse()), b], ...Object.fromEntries(
     Object.entries(request).filter(([key]) => key !== 'groups').reverse()) };
@@ -132,23 +132,23 @@ test('lost commit response: replay before stale reads, immutable terminal receip
 test('close before commit fences late work; revision, membership, attempt and body are checked at commit', () => {
   const { pending, commit, request } = fixture();
   const closed = failGroup(scope, pending, 'a', 'closed');
-  assert.equal(commitCsvGroup(scope, closed, 'a', commit).bytes, undefined);
+  assert.equal(commitGroup(scope, closed, 'a', commit).bytes, undefined);
   assert.equal(failGroup(scope, closed, 'a', 'stale_preview'), closed);
-  const duplicate = commitCsvGroup(scope, pending, 'a', { ...commit, memberships: new Set([a.rows[0]!.transactionId]) });
+  const duplicate = commitGroup(scope, pending, 'a', { ...commit, memberships: new Set([a.rows[0]!.transactionId]) });
   assert.equal(duplicate.bytes, undefined);
   assert.match(JSON.stringify(operationReceipt(scope, duplicate.operation)), /already_exported/);
   for (const patch of [{ attemptId: randomUUID() }, { request: { ...request, groups: [b, a] } }]) {
-    assert.throws(() => commitCsvGroup(scope, pending, 'a', { ...commit, ...patch }), conflict);
+    assert.throws(() => commitGroup(scope, pending, 'a', { ...commit, ...patch }), conflict);
   }
   for (const patch of [{ routingRevision: 6 }, { templateRevision: 5 }, { assignmentRevision: 9 }]) {
     const versions = new Map([[binding.versionId, { ...version, ...patch }]]);
-    assert.throws(() => commitCsvGroup(scope, pending, 'a', { ...commit, current: { ...current, versions } }), stale);
+    assert.throws(() => commitGroup(scope, pending, 'a', { ...commit, current: { ...current, versions } }), stale);
   }
 });
 
 test('only a failed attempt permits one matching successor; successful siblings and subsets cannot retry', () => {
   const { pending, commit, request } = fixture();
-  const previous = failGroup(scope, commitCsvGroup(scope, pending, 'a', commit).operation, 'b', 'stale_preview');
+  const previous = failGroup(scope, commitGroup(scope, pending, 'a', commit).operation, 'b', 'stale_preview');
   const key = issueOperation(scope);
   function retry(item: typeof a, groupId: string, hasSuccessor = false, operation = previous) {
     const value = { ...request, operationId: key.operationId, groups: [{ ...item, retryOf: { operationId: previous.operationId, groupId } }] };
@@ -186,7 +186,7 @@ test('Etsy requires exact ordered preview and completed, unexpired refresh at co
   const op = reserveOperation(scope, key, value, 1000, load);
   const input = { ...commit, current: load(), request: value, etsyRows: a.rows, attemptId: op.groups[0]!.attemptId };
   const refresh = { ...planRefresh(preview, 7, 0).window, checked: 2 };
-  assert.throws(() => commitCsvGroup(scope, op, 'a', input), stale);
-  assert.throws(() => commitCsvGroup(scope, op, 'a', { ...input, refresh, now: 120000 }), stale);
-  assert.ok(commitCsvGroup(scope, op, 'a', { ...input, refresh }).bytes);
+  assert.throws(() => commitGroup(scope, op, 'a', input), stale);
+  assert.throws(() => commitGroup(scope, op, 'a', { ...input, refresh, now: 120000 }), stale);
+  assert.ok(commitGroup(scope, op, 'a', { ...input, refresh }).bytes);
 });

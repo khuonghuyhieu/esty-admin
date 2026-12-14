@@ -8,7 +8,7 @@ import { boundedJson, type Fetcher } from "../app-session/transport.ts";
 import { fulfillmentId, isFulfillment, type FulfillmentSchema } from "./contract.ts";
 import { pickerResponse } from "./picker-response.ts";
 import { purchasedField } from "./model.ts";
-import { endpoints, errorCode, matchRoute, validQuery, validResult } from "./dynamic-contract.ts";
+import { endpoints, matchRoute, validQuery, validResult } from "./dynamic-contract.ts";
 import { attachment, csv, DynamicFailure, readJson, requestLimit, serialize, xlsx } from "./dynamic-transport.ts";
 
 type Operation = { input?: FulfillmentSchema; output: FulfillmentSchema | "file" };
@@ -166,8 +166,7 @@ export async function handleFulfillmentRequest(request: Request,
       }
       const result = await readJson(upstream, signal);
       const status = upstream.status;
-      const code = errorCode(result, status);
-      if (code) return Response.json({ code, requestId }, { status, headers });
+      if (isAppError(result, status)) throw new SessionFailure(status, result.code, result.requestId, result.retryAfterSeconds);
       if (!await validResult(name, url, body, status, result)) throw new SessionFailure(503, "upstream_unavailable");
       signal.throwIfAborted();
       const json = JSON.stringify(result);

@@ -18,7 +18,7 @@ import { AppError } from '../src/app-foundation/application/errors.js';
 import { capabilities, capabilitiesFor, permits } from '../src/app-foundation/application/policy.js';
 import { displayName, record, revision } from '../src/app-foundation/application/validation.js';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
-import { bpReaderTransition, fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 
 function url(port: number) {
   return `postgresql://fixture:private-test-password@127.0.0.1:${port}/fixture`;
@@ -410,15 +410,15 @@ test('app-enabled local HTTP enforces both credential boundaries before DB and k
   assert.equal(app.get(PostgresProbe).pool.totalCount, 0);
 });
 
-test('hosted strict eight and distinct provisioning bridges preserve protected health across exact histories', async t => {
+test('hosted strict nine and distinct provisioning bridges preserve protected health across exact histories', async t => {
   const historical = await historicalTeamRuntime(t, true);
   const supplier = await historicalTeamRuntime(t, true, 6);
   const reader = await historicalTeamRuntime(t, true, 7);
-  const five = historical.names, six = supplier.names, seven = reader.names, eight = expectedMigrations;
-  for (const mode of ['strict', fulfillmentTransition.mode, supplierTransition.mode, bpReaderTransition.mode] as const) await t.test(mode, async t => {
+  const five = historical.names, six = supplier.names, seven = reader.names, eight = expectedMigrations.slice(0, 8), nine = expectedMigrations;
+  for (const mode of ['strict', fulfillmentTransition.mode, supplierTransition.mode, bpReaderTransition.mode, supplier79Transition.mode] as const) await t.test(mode, async t => {
   const runtime = mode === fulfillmentTransition.mode ? historical : mode === supplierTransition.mode ? supplier
-    : mode === bpReaderTransition.mode ? reader : undefined;
-  let history: readonly string[] = runtime?.names ?? eight;
+    : mode === bpReaderTransition.mode || mode === supplier79Transition.mode ? reader : undefined;
+  let history: readonly string[] = runtime?.names ?? nine;
   const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history));
   const values = {
     API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
@@ -459,15 +459,17 @@ test('hosted strict eight and distinct provisioning bridges preserve protected h
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.doesNotMatch(JSON.stringify([...response.headers]) + await response.text(), /sb_secret_|owned_health_canary/);
   }
-  for (const next of [five, six, seven, eight, [...eight, '1796860800003-extra'], [...seven, seven[6]!],
+  for (const next of [five, six, seven, eight, nine, [...seven, nine[8]!, nine[7]!], [...nine, '1796860800004-extra'],
+    [...eight, '1796860800003-extra'], [...seven, seven[6]!],
     [...six, eight[7]!, seven[6]!], [...seven, '1796860800002-extra'], [...five, seven[6]!],
     [...six, six[5]!], [...six, '1796860800001-extra'], [...five, '1796860800000-unapproved'],
     [six[1]!, six[0]!, ...six.slice(2)], [...five, five[4]!], five.slice(0, 4),
     [...five, seven[6]!, six[5]!]]) {
     history = next;
     const response = await fetch(origin + '/health/ready', { headers });
-    const ready = mode === 'strict' ? next === eight
+    const ready = mode === 'strict' ? next === nine
       : mode === bpReaderTransition.mode ? next === seven || next === eight
+      : mode === supplier79Transition.mode ? next === seven || next === nine
       : next === six || (mode === fulfillmentTransition.mode ? next === five : next === seven);
     assert.equal(response.status, ready ? 200 : 503);
     assert.deepEqual(await response.json(), ready ? { status: 'ready', database: 'up', migrations: 'current' }

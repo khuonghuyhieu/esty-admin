@@ -1,5 +1,194 @@
 // Generated from feature 001 OpenAPI. Run api:codegen; do not edit.
 export interface paths {
+    "/v1/app/fulfillment/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner only. Create an Etsy run for up to 20 distinct whole transaction lines. */
+        post: operations["createFulfillmentRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner only. Read the current actor’s run in the connected shop. */
+        get: operations["readFulfillmentRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Owner only. Replace selection and ordered groups. Assign each selected transaction exactly once, preserving order within groups. Edits bind version, transaction and position. */
+        patch: operations["updateFulfillmentRun"];
+        trace?: never;
+    };
+    "/v1/app/fulfillment/runs/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner only. Refresh up to four lines per call. A complete preview advances the revision; resolve issues before confirming. */
+        post: operations["previewFulfillmentRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/operation-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner only. Issue a key scoped to the current actor and shop before confirmation. */
+        post: operations["issueFulfillmentOperationKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner only. Newest first; pass nextCursor unchanged for this actor and shop. */
+        get: operations["listFulfillmentOperationPage"];
+        put?: never;
+        /** @description Owner only. Reserve the exact manifest and process up to four pending groups per call. At most 20 distinct lines overall. A terminal receipt can include failed groups. Recover unknown outcomes by key, not a new confirmation. */
+        post: operations["confirmFulfillmentOperationResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/operations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner only. Recover the issued, closed or reserved receipt for this actor and connected shop. */
+        get: operations["readFulfillmentOperationReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/operations/{id}/close-unseen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner only. Close an issued key only; return the existing receipt if already reserved or closed. */
+        post: operations["closeUnseenFulfillmentOperationReceipt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/operations/{id}/groups/{groupId}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner only. Close a pending group without changing terminal outcomes. */
+        post: operations["closeGroupFulfillmentOperationResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner only. List authorized legacy and dynamic originals newest first. Reuse nextCursor only in this shop. */
+        get: operations["listFulfillmentOutputPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/outputs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner only. Read the immutable rows and verified purchased-line membership. */
+        get: operations["readFulfillmentOutputDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/outputs/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner only. Download the original CSV or XLSX without regenerating it. */
+        get: operations["downloadFulfillmentOutputFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/fulfillment/directory": {
         parameters: {
             query?: never;
@@ -1154,6 +1343,209 @@ export interface components {
             digest: string;
             revision: number;
         };
+        FulfillmentRunEdit: {
+            /** Format: uuid */
+            versionId: string;
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            position: number;
+            value: string;
+        };
+        FulfillmentRunChoice: {
+            groupId: string;
+            /** Format: uuid */
+            supplierId: string;
+            /** Format: uuid */
+            versionId: string;
+            transactionIds: components["schemas"]["EtsyPositiveInt64"][];
+            edits: components["schemas"]["FulfillmentRunEdit"][];
+        };
+        FulfillmentRunProjectedGroup: {
+            groupId: string;
+            /** Format: uuid */
+            supplierId: string;
+            /** Format: uuid */
+            versionId: string;
+            transactionIds: components["schemas"]["EtsyPositiveInt64"][];
+            edits: components["schemas"]["FulfillmentRunEdit"][];
+            code: string;
+            supplierRevision: number;
+            assignmentRevision: number;
+            configurationRevision: number;
+            /** Format: uuid */
+            templateId: string;
+            templateRevision: number;
+            gridDigest: string;
+            headers: string[];
+            grid: string[][];
+        };
+        FulfillmentRunIssue: {
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            position: number;
+            /** @enum {string} */
+            code: "required" | "unresolved" | "invalid_choice" | "too_long" | "invalid_url" | "unsafe_text";
+        };
+        FulfillmentRunCreate: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            expectedConnectionRevision: number;
+            selection: components["schemas"]["FulfillmentSelection"][];
+        };
+        FulfillmentRunUpdate: {
+            expectedRevision: number;
+            selection: components["schemas"]["FulfillmentSelection"][];
+            groups: components["schemas"]["FulfillmentRunChoice"][];
+        };
+        FulfillmentRunPreviewRequest: {
+            expectedRevision: number;
+        };
+        FulfillmentRunRemaining: {
+            remaining: number;
+        };
+        FulfillmentRun: {
+            /** Format: uuid */
+            runId: string;
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            connectionRevision: number;
+            revision: number;
+            selection: components["schemas"]["FulfillmentSelection"][];
+            groups: (components["schemas"]["FulfillmentRunChoice"] | components["schemas"]["FulfillmentRunProjectedGroup"])[];
+            issues: components["schemas"]["FulfillmentRunIssue"][];
+        };
+        FulfillmentOperationKeyRequest: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+        };
+        FulfillmentOperationKey: {
+            /** Format: uuid */
+            operationId: string;
+        };
+        FulfillmentMembership: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            quantity: number;
+        };
+        FulfillmentFinalRow: {
+            receiptId: components["schemas"]["EtsyPositiveInt64"];
+            transactionId: components["schemas"]["EtsyPositiveInt64"];
+            quantity: number;
+            cells: string[];
+        };
+        FulfillmentOperationFileGroup: {
+            groupId: string;
+            gridDigest: string;
+            /** Format: uuid */
+            supplierId: string;
+            supplierRevision: number;
+            assignmentRevision: number;
+            configurationRevision: number;
+            /** Format: uuid */
+            versionId: string;
+            rows: components["schemas"]["FulfillmentFinalRow"][];
+            retryOf?: {
+                /** Format: uuid */
+                operationId: string;
+                groupId: string;
+            };
+        };
+        FulfillmentOperationEtsyGroup: {
+            groupId: string;
+            gridDigest: string;
+            retryOf?: {
+                /** Format: uuid */
+                operationId: string;
+                groupId: string;
+            };
+        };
+        FulfillmentOperationConfirm: {
+            /** Format: uuid */
+            operationId: string;
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            connectionRevision: number;
+            /** @enum {string} */
+            source: "csv" | "xlsx";
+            groups: components["schemas"]["FulfillmentOperationFileGroup"][];
+        } | {
+            /** Format: uuid */
+            operationId: string;
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+            connectionRevision: number;
+            /** @enum {string} */
+            source: "etsy";
+            /** Format: uuid */
+            runId: string;
+            expectedRevision: number;
+            groups: components["schemas"]["FulfillmentOperationEtsyGroup"][];
+        };
+        FulfillmentOperationGroup: {
+            groupId: string;
+            /** @enum {string} */
+            state: "pending";
+        } | {
+            groupId: string;
+            /** @enum {string} */
+            state: "saved";
+            /** Format: uuid */
+            outputId: string;
+        } | {
+            groupId: string;
+            /** @enum {string} */
+            state: "failed";
+            /** @enum {string} */
+            code: "closed" | "stale_preview" | "connection_changed" | "already_exported" | "invalid_export" | "too_large";
+        };
+        FulfillmentOperationResult: {
+            /** Format: uuid */
+            operationId: string;
+            groups: components["schemas"]["FulfillmentOperationGroup"][];
+        };
+        FulfillmentOperationReceipt: {
+            /** Format: uuid */
+            operationId: string;
+            /** @enum {string} */
+            state: "issued" | "closed";
+        } | components["schemas"]["FulfillmentOperationResult"];
+        FulfillmentOperationPage: {
+            items: components["schemas"]["FulfillmentOperationReceipt"][];
+            nextCursor: string | null;
+        };
+        FulfillmentCloseUnseen: {
+            shopId: components["schemas"]["EtsyPositiveInt64"];
+        };
+        FulfillmentCloseGroup: {
+            /** @enum {string} */
+            expectedState: "pending";
+        };
+        FulfillmentOutputSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            exportedAt: string;
+            supplier: string;
+            lineCount: number;
+            sha256: string;
+            /** @enum {string} */
+            kind: "legacy";
+            versionId: null;
+        } | {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            exportedAt: string;
+            supplier: string;
+            lineCount: number;
+            sha256: string;
+            /** @enum {string} */
+            kind: "output";
+            /** Format: uuid */
+            versionId: string;
+        };
+        FulfillmentOutputPage: {
+            items: components["schemas"]["FulfillmentOutputSummary"][];
+            nextCursor: string | null;
+        };
+        FulfillmentOutputDetail: {
+            output: components["schemas"]["FulfillmentOutputSummary"];
+            rows: components["schemas"]["FulfillmentFinalRow"][];
+            membership: components["schemas"]["FulfillmentMembership"][];
+        };
         /** @enum {string} */
         FulfillmentField: "A" | "C" | "D" | "E" | "F" | "G" | "H" | "J" | "K" | "L" | "M" | "O" | "Q" | "AO" | "AS";
         FulfillmentBpLayout: {
@@ -2173,6 +2565,587 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    createFulfillmentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentRunCreate"];
+            };
+        };
+        responses: {
+            /** @description Create an Etsy run for up to 20 distinct whole transaction lines. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentRun"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    readFulfillmentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read the current actor’s run in the connected shop. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentRun"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    updateFulfillmentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentRunUpdate"];
+            };
+        };
+        responses: {
+            /** @description Replace selection and ordered groups. Assign each selected transaction exactly once, preserving order within groups. Edits bind version, transaction and position. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentRun"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    previewFulfillmentRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentRunPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Refresh up to four lines per call. A complete preview advances the revision; resolve issues before confirming. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentRun"];
+                };
+            };
+            /** @description Continue the same preview revision until complete. */
+            202: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentRunRemaining"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            /** @description upstream_rate_limited; retryAfterSeconds is optional. */
+            429: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    issueFulfillmentOperationKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentOperationKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Issue a key scoped to the current actor and shop before confirmation. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOperationKey"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    listFulfillmentOperationPage: {
+        parameters: {
+            query: {
+                shopId: components["schemas"]["EtsyPositiveInt64"];
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first; pass nextCursor unchanged for this actor and shop. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOperationPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    confirmFulfillmentOperationResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentOperationConfirm"];
+            };
+        };
+        responses: {
+            /** @description Reserve the exact manifest and process up to four pending groups per call. At most 20 distinct lines overall. A terminal receipt can include failed groups. Recover unknown outcomes by key, not a new confirmation. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOperationResult"];
+                };
+            };
+            /** @description Pending groups remain. Continue with the identical operation manifest. */
+            202: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOperationResult"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            /** @description upstream_rate_limited; retryAfterSeconds is optional. */
+            429: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    readFulfillmentOperationReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recover the issued, closed or reserved receipt for this actor and connected shop. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOperationReceipt"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    closeUnseenFulfillmentOperationReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentCloseUnseen"];
+            };
+        };
+        responses: {
+            /** @description Close an issued key only; return the existing receipt if already reserved or closed. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOperationReceipt"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    closeGroupFulfillmentOperationResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentCloseGroup"];
+            };
+        };
+        responses: {
+            /** @description Close a pending group without changing terminal outcomes. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOperationResult"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    listFulfillmentOutputPage: {
+        parameters: {
+            query: {
+                shopId: components["schemas"]["EtsyPositiveInt64"];
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List authorized legacy and dynamic originals newest first. Reuse nextCursor only in this shop. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOutputPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    readFulfillmentOutputDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read the immutable rows and verified purchased-line membership. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentOutputDetail"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    downloadFulfillmentOutputFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Original bytes, at most 2 MiB. Check size, SHA-256, media type and filename before saving. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    "Content-Disposition": string;
+                    "Content-Length": number;
+                    "X-Content-SHA256": string;
+                    "X-Content-Type-Options": "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
     getFulfillmentDirectory: {
         parameters: {
             query: {

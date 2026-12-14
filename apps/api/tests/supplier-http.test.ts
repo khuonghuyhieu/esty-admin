@@ -18,7 +18,7 @@ import { fulfillmentIngress } from '../src/fulfillment/ingress.js';
 import { previewAccess } from '../src/platform/preview-access.js';
 import { managementFixture } from './management-fixture.js';
 
-test('Owner supplier HTTP lifecycle on disposable PG17:55448 and Nest:4318', async t => {
+test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposable PG17:55448 and Nest:4318', async t => {
   const {admin,workspace,repo,owner,member,other} = await managementFixture(t);
   const key = randomBytes(32).toString('hex');
   const identities = new Map<string,typeof owner>([owner,member,other].map(actor => [actor.sessionId,actor]));
@@ -155,12 +155,10 @@ test('Owner supplier HTTP lifecycle on disposable PG17:55448 and Nest:4318', asy
       if (baseVersionId) assert.equal((await json('versions/'+baseVersionId)).definition.format,'csv');
       baseVersionId = published.versionId;
     }
-    await admin.query('REVOKE SELECT ON supplier_template_drafts FROM app_runtime');
     const orders = await findSupplier(directory);
     assert.equal(orders.templates[0].currentVersionId,baseVersionId);
     assert.equal(Object.hasOwn(orders.templates[0],'draftRevision'),false);
-    await json(management,'GET',undefined,503);
-    await admin.query('GRANT SELECT ON supplier_template_drafts TO app_runtime');
+    assert.equal((await findSupplier(management)).templates[0].draftRevision,0);
     await json(template,'PUT',{expectedRevision:3,name:'Orders',active:false});
     assert.deepEqual((await findSupplier(directory)).templates,[]);
     assert.equal((await findSupplier(management)).templates[0].active,false);
