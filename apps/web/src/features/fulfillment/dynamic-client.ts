@@ -66,7 +66,7 @@ export function dynamicClient(generation: string, lifetime: AbortSignal): Dynami
           ...(file.receipt ? { receipt: file.receipt } : {}) } as DynamicResult<K>;
       }
       const result = await readJson(response, signal);
-      if (!response.ok) throw new DynamicFailure(errorCode(result, response.status, true));
+      if (!response.ok) throw new DynamicFailure(errorCode(result, response.status));
       if (!await validResult(name, url, body, response.status, result)) throw new DynamicFailure();
       signal.throwIfAborted();
       return result as DynamicResult<K>;

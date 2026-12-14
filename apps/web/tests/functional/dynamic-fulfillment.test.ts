@@ -57,6 +57,46 @@ test("directory separates management data, checks scope and never forwards brows
   assert.equal((await forward(request(`versions/${id}`), { ...version, configurationRevision: 3 })).status, 200);
 });
 
+test("directory cursors are opaque base64url; Orders cursors are scoped last UUIDs", async () => {
+  const cursor = Buffer.from(`${id}:${hash("scope")}`).toString("base64url");
+  const supplier = { id, name: "Studio", code: "ART", active: true, revision: 1, builtinBp: false,
+    assignment: { enabled: false, revision: 0 }, templates: [] };
+  const page = { suppliers: [supplier], nextCursor: cursor };
+  const path = "directory?shopId=71&limit=1";
+  assert.deepEqual(await (await forward(request(path), page)).json(), page);
+  assert.equal((await forward(request(`${path}&cursor=${cursor}`), page)).status, 503);
+  for (const malformed of [id, cursor.slice(1), cursor + "A", cursor.slice(1) + "!"]) {
+    assert.equal((await forward(request(`${path}&cursor=${malformed}`), page)).status, 400);
+    assert.equal((await forward(request(path), { ...page, nextCursor: malformed })).status, 503);
+  }
+  const items = [{ operationId: id, state: "issued" }];
+  const operations = "operations?shopId=71&limit=1";
+  assert.equal((await forward(request(operations), { items, nextCursor: id })).status, 200);
+  assert.equal((await forward(request(operations), { items, nextCursor: other })).status, 503);
+  assert.equal((await forward(request(`${operations}&cursor=${id}`), { items, nextCursor: null })).status, 503);
+  assert.equal((await forward(request(`${operations}&cursor=${cursor}`), { items, nextCursor: null })).status, 400);
+  const legacy = { kind: "legacy", id, supplier: "BurgerPrints", exportedAt: "2026-01-01T00:00:00Z", lineCount: 1, sha256: gridDigest, versionId: null };
+  for (const [entry, status] of [[legacy, 200], [{ ...legacy, versionId: id }, 503], [{ ...legacy, kind: "output" }, 503]] as const) {
+    assert.equal((await forward(request("outputs?shopId=71"), { items: [entry], nextCursor: null })).status, status);
+  }
+});
+
+test("Nest failures preserve only valid status, request ID and bounded retry metadata", async () => {
+  for (const [code, status] of [["invalid_export", 400], ["too_large", 413], ["upstream_rate_limited", 429], ["forbidden", 403], ["connection_busy", 409]] as const) {
+    const body = { code, requestId: id, ...(status === 429 ? { retryAfterSeconds: 86400 } : {}) };
+    const response = await forward(request(`operations/${id}`), body, status);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("x-request-id"), id);
+    assert.equal(response.headers.get("retry-after"), status === 429 ? "86400" : null);
+    assert.deepEqual(await response.json(), body);
+  }
+  for (const retryAfterSeconds of [0, 86401, "private"]) {
+    const response = await forward(request(`operations/${id}`), { code: "upstream_rate_limited", requestId: id, retryAfterSeconds }, 429);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.has("retry-after"), false);
+  }
+});
+
 test("malformed routes, nested keys, overlapping groups and session failures never reach Nest", async () => {
   let calls = 0;
   const bad = [request("directory"), request("directory?shopId=71&shopId=71"), request("outputs?shopId=71&limit=101"), request("operations?shopId=71&cursor=oops"),
@@ -93,6 +133,14 @@ test("setup writes strip generation and require resource-bound receipts", async 
 });
 
 test("run preview verifies ordered grid hash and status; pending close cannot claim cancellation", async () => {
+  const update = () => request(`runs/${id}`, "PATCH", { expectedRevision: 1, selection, groups: [group] });
+  assert.equal((await forward(update(), run)).status, 200);
+  assert.equal((await forward(update(), { ...run, groups: [{ ...group, versionId: other }] })).status, 503);
+  const create = (expectedConnectionRevision: number) => request("runs", "POST", { shopId, expectedConnectionRevision, selection });
+  const initial = { ...run, revision: 1, groups: [] };
+  assert.equal((await forward(create(1), initial)).status, 200);
+  assert.equal((await forward(create(2147483647), initial)).status, 400);
+  assert.equal((await forward(create(1), { ...initial, shopId: "72" })).status, 503);
   const preview = { ...run, revision: 3, groups: [{ ...group, ...bindings, code: "ART", templateId: other, templateRevision: 1, headers: ["SKU"], grid, gridDigest }] };
   const input = () => request(`runs/${id}/preview`, "POST", { expectedRevision: 2 });
   assert.equal((await forward(input(), { remaining: 1 }, 202)).status, 202);
@@ -124,11 +172,18 @@ test("attachments verify size, hash, MIME, exact names, receipt and cancellation
   assert.equal(await response.text(), data.toString());
   assert.equal((await forward(sample(), file(data, "sample.csv", csv))).status, 503);
   const path = `outputs/${id}/file`, filename = `ART-${id}.xlsx`;
+  assert.equal((await forward(request(path), file(data, filename, xlsx))).status, 503);
+  assert.equal((await forward(request(path), file(data, `burgerprints-${id}.csv`, "text/csv"))).status, 200);
+  for (const invalid of [Buffer.from([0xff]), Buffer.from([0])]) {
+    assert.equal((await forward(request(path), file(invalid, `ART-${id}.csv`, csv))).status, 503);
+  }
+  const workbook = Buffer.from([0x50, 0x4b, 3, 4, 1]);
   for (const extra of [{ "content-type": csv }, { "x-content-sha256": hash("wrong") }, { "content-length": "1" }, { "content-disposition": "attachment; filename=private" }]) {
-    assert.equal((await forward(request(path), file(data, filename, xlsx, extra))).status, 503);
+    assert.equal((await forward(request(path), file(workbook, filename, xlsx, extra))).status, 503);
   }
   for (const delta of [0, 1]) {
     const bytes = Buffer.alloc(responseLimit + delta, 65);
+    bytes.writeUInt32BE(0x504b0304);
     const result = await forward(request(path), file(bytes, filename, xlsx, { "content-length": String(responseLimit) }));
     assert.equal(result.status, delta ? 503 : 200);
     if (!delta) assert.equal((await result.arrayBuffer()).byteLength, responseLimit);
