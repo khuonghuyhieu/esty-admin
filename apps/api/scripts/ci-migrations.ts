@@ -70,10 +70,10 @@ export function routinePacket(value: unknown, digest: string, artifact: Verified
   const packet = JSON.parse(canonical(value)) as RoutineMigrationPacket;
   const target = manifestDigest(packet.migrations);
   if (target === supplierTransition.targetDigest && manifestDigest(packet.previous) !== supplierTransition.beforeDigest) refuse();
-  if (target === bpReaderTransition.targetDigest && manifestDigest(packet.previous) !== bpReaderTransition.beforeDigest) refuse();
+  if (target === bpReaderTransition.targetDigest) refuse();
   if (target === supplier79Transition.targetDigest && manifestDigest(packet.previous) !== supplier79Transition.beforeDigest) refuse();
   if (packet.target === retainedActivation.target && packet.migrations.length >= 8
-    && target !== bpReaderTransition.targetDigest && target !== supplier79Transition.targetDigest) refuse();
+    && target !== supplier79Transition.targetDigest) refuse();
   verifyRoutineArtifact(artifact, run, { digest: target });
   return packet;
 }

@@ -51,7 +51,7 @@ export function assertFulfillmentBridgeManifest(): void {
 export function assertProvisioningManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
   const digest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
   if (digest !== fulfillmentTransition.beforeDigest && digest !== fulfillmentTransition.targetDigest
-    && digest !== supplierTransition.targetDigest) {
+    && digest !== supplierTransition.targetDigest && digest !== supplier79Transition.targetDigest) {
     throw new Error('The exact provisioning migration identity differs.');
   }
 }

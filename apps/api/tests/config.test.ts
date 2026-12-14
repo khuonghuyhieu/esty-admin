@@ -373,7 +373,7 @@ test('Team transition manifest refuses checksum, order, missing and additional m
   ]) assert.throws(() => assertTeamTransitionManifest(manifest));
 });
 
-test('current strict seven provisioning requires exact registered authority without reviving historical bridges', () => {
+test('current strict nine provisioning requires exact registered authority without reviving historical bridges', () => {
   assertProvisioningManifest(migrationManifest);
   const historical=migrationManifest.slice(0,5), names=migrationManifest.map(row=>row.name);
   assertProvisioningManifest(historical);
@@ -500,18 +500,22 @@ for (const transition of [bpReaderTransition, supplier79Transition]) test(`${tra
     APP_SCHEMA_MODE: transition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_reader_canary' };
   const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
-  assert.equal(parseConfig(bound).schemaMode, transition.mode);
+  const seven = await historicalTeamRuntime(t, false, 7);
+  assert.equal(seven.parseConfig(bound).schemaMode, transition.mode);
+  assert.throws(() => parseConfig(bound), /exact seven-entry/);
   const six = await historicalTeamRuntime(t, false, 6);
   assert.throws(() => six.parseConfig(bound), /exact seven-entry/);
   for (const patch of [{ APP_SCHEMA_MODE: 'strict' }, { APP_ACCOUNT_PROVISIONING_MODE: undefined },
     { APP_ACCOUNT_PROVISIONING_KEY: undefined }, { APP_ACTIVATION_CONFIG_DIGEST: undefined },
     { VERCEL_ENV: 'preview' }, { API_RUNTIME: 'local' }, { APP_FOUNDATION_ENABLED: 'false' }]) {
-    assert.throws(() => parseConfig({ ...bound, ...patch }));
+    assert.throws(() => seven.parseConfig({ ...bound, ...patch }));
   }
-  const eight = [...migrationManifest, bpReaderTransition.migration];
+  const strict = { ...values, APP_SCHEMA_MODE: 'strict' };
+  assert.equal(parseConfig({ ...strict, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(strict) }).schemaMode, 'strict');
+  const eight = migrationManifest.slice(0, 8);
   assert.throws(() => assertProvisioningManifest(eight));
+  assert.throws(() => assertProvisioningManifest([...eight.slice(0,7), { ...bpReaderTransition.migration, sha256: '0'.repeat(64) }]));
   assert.equal(readyHistory(eight, eight.map(row => row.name), transition.mode), false);
-  assert.throws(() => assertProvisioningManifest([...migrationManifest, ...supplier79Transition.migrations]));
 });
 
 test('supplier bridge requires exact packaged six, production provisioning and a distinct configuration commitment', async t => {

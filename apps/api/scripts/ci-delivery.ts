@@ -150,7 +150,7 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   if (transition && !provisioning) releaseRefusal();
   if (data.target === retainedActivation.target && schema.target.length >= 7
     && schema.targetDigest !== supplierTransition.targetDigest
-    && !(registeredMigration && (transition === bpReaderTransition || transition === supplier79Transition))) releaseRefusal();
+    && schema.targetDigest !== supplier79Transition.targetDigest) releaseRefusal();
   if (compatibility && (!provisioning || !currentProvisioning || !transitions.some(entry =>
     entry.compatibility === data.schemaCompatibility && entry.beforeDigest === schema.targetDigest))) releaseRefusal();
   if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
@@ -674,11 +674,13 @@ export async function deliver(input: { artifact: VerifiedArtifact; run: RunIdent
   signal: AbortSignal; receipt(event: Record<string, unknown>): void; pause?: () => Promise<void>;
   diagnostics?: ReleaseDiagnostics }): Promise<string> {
   const { artifact, run, provider, cli, signal, diagnostics } = input;
+  if (input.schema.digest === bpReaderTransition.targetDigest) releaseRefusal();
   if (input.schema.digest === supplier79Transition.targetDigest) {
-    throw new Error('Strict nine delivery requires a separately approved release.');
-  }
-  if (input.schema.digest === bpReaderTransition.targetDigest) {
-    throw new Error('Strict eight delivery requires a separately approved release.');
+    const request = input.schema.request;
+    if (!request || request.accountProvisioning !== 'hosted-v1' || request.schemaCompatibility
+      || request.schema.targetDigest !== input.schema.digest || request.configDigest !== input.schema.configDigest
+      || request.artifactDigest !== artifact.digest) releaseRefusal();
+    validateReleaseRequest(request, { version: 1, requestDigest: input.schema.requestDigest });
   }
   const receipt = (event: Record<string, unknown>) => diagnostics ? diagnostics.observe(() => input.receipt(event)) : input.receipt(event);
   const configDigest = input.schema.configDigest;

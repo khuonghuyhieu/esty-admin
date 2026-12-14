@@ -241,14 +241,15 @@ function assertFixturePath(path: string, records: Record<string, unknown>): void
   if (!Object.hasOwn(records, path)) throw new Error('Unexpected synthetic GitHub request; no network fallback.');
 }
 
-async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six' | 'seven') {
+async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six' | 'seven' | 'nine') {
   const currentSource = fileURLToPath(new URL('../../../../', import.meta.url));
   let sourceRoot = currentSource;
   const migration = await readFile(new URL('../../migrations/1792972800000-foundation.mjs', import.meta.url), 'utf8');
   const base = await artifactFixture('release', migration), bundle = join(base.root, 'bundle'), transfer = join(base.root, 'transfer');
   // These retained modes exercise the archived Team4→5 approval, not the current application schema.
   const migrations = strict === 'bridge' || strict === 'team' ? migrationManifest.slice(0, 5)
-    : strict === 'six' ? migrationManifest.slice(0, 6) : strict === 'seven' ? [...migrationManifest]
+    : strict === 'six' ? migrationManifest.slice(0, 6) : strict === 'seven' ? migrationManifest.slice(0, 7)
+    : strict === 'nine' ? [...migrationManifest]
     : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations;
   if (strict === 'bridge' || strict === 'team') assertTeamTransitionManifest(migrations);
   await mkdir(bundle); await mkdir(transfer, { mode: 0o700 });
@@ -318,12 +319,13 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
   return { ...metadata, ...base, selection };
 }
 
-export async function dispatchMainFixture(provisioning: boolean | 'seven' = false, compatibility?: ReleaseRequest['schemaCompatibility']) {
+export async function dispatchMainFixture(provisioning: boolean | 'seven' | 'nine' = false, compatibility?: ReleaseRequest['schemaCompatibility']) {
   const transition = transitions.find(entry => entry.compatibility === compatibility);
   const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture',
     APP_SCHEMA_MODE: transition?.mode ?? 'strict' } : routineRuntime;
-  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'seven' || transition?.beforeDigest === bpReaderTransition.beforeDigest ? 'seven'
+  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'nine' ? 'nine'
+    : provisioning === 'seven' || transition?.beforeDigest === bpReaderTransition.beforeDigest ? 'seven'
     : transition === supplierTransition ? 'six' : provisioning ? 'team' : false) };
   Object.assign(f.env, { BE_DELIVERY_CONFIG_SHA256: runtimeConfigDigest(runtime),
     BE_DELIVERY_SCHEMA_SHA256: f.artifact.manifest.migrationDigest, GITHUB_EVENT_PATH: join(f.root, 'event.json') });
@@ -479,11 +481,12 @@ export async function artifactFixture(mode: SourceIdentity['mode'] = 'release', 
     build: { node: artifactTarget.node, nodeSha256: sha256('synthetic-node'), npm: '11.19.1', platform: 'linux', arch: 'x64', tools, builderConfigDigest: sha256(canonical(builderConfig(config))), metadata: artifactTarget } });
   return { artifact, root, raw, operator, config, dispose: () => removeArtifactTree(root) };
 }
-export async function routineMigrationFixture(extra = 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer PRIMARY KEY)"); }\n') {
+export async function routineMigrationFixture(extra = 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer PRIMARY KEY)"); }\n',
+  previous: readonly (typeof migrationManifest)[number][] = migrationManifest) {
   const base = await artifactFixture();
   const files = base.artifact.manifest.source.files.filter(file => !file.path.startsWith('apps/api/migrations/'));
-  const next = `${Number(migrationManifest.at(-1)!.name.slice(0, 13)) + 1}-routine-delivery`;
-  const migrations = [...migrationManifest, { name: next, sha256: sha256(extra) }];
+  const next = `${Number(previous.at(-1)!.name.slice(0, 13)) + 1}-routine-delivery`;
+  const migrations = [...previous, { name: next, sha256: sha256(extra) }];
   for (const entry of migrations) {
     const path = `apps/api/migrations/${entry.name}.mjs`;
     const bytes = entry.name === next ? Buffer.from(extra) : await readFile(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url));
