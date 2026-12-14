@@ -24,6 +24,24 @@ node apps/api/scripts/fulfillment-local-check.mjs
 
 The fulfillment runner requires an available local Unix Docker socket (set `DOCKER_HOST` when using an isolated empty HOME), existing `postgres:17-alpine`, and free loopback55442/4312. It creates/removes only its ownership-labelled tmpfs fixture; never substitute a host/shared/production database. The existing development `artifact:build` procedure remains required for native packaging proof. Review/CI publication, PR merge and production migration are separate coordinator/owner gates; no release command is authorized by these local checks.
 
+### Local supplier tests
+
+Use the same Node 24 and local Docker prerequisites above. From the repository root, build the API once and run each desired lane separately. Maintenance runs the migration, reader-access and writer suites serially on 55442/4312. Release and operation-store each require exclusive use of 55446/4316 and start a fresh fixture. No web build is needed for these lanes.
+
+```sh
+npm run build --workspace=@esty-admin/api
+node apps/api/scripts/fulfillment-local-check.mjs --supplier-maintenance
+node apps/api/scripts/fulfillment-local-check.mjs --supplier-release
+node apps/api/scripts/fulfillment-local-check.mjs --fulfillment-operation-store
+```
+
+For the optional Next.js BFF journey only, use the integrated supplier API and `apps/api/tests/supplier-bff.test.mjs` after the API build. Leave PostgreSQL 55449 and Nest 4319 free. This lane uses synthetic sessions and a local production web build, not hosted services.
+
+```sh
+NEXT_TELEMETRY_DISABLED=1 SITE_MODE=draft npm run build --workspace=@esty-admin/web
+node apps/api/scripts/etsy-local-check.mjs --supplier-bff
+```
+
 ## Fulfillment five-to-six local verification and release order
 
 The independent `feat/bp-fulfillment-schema-bridge` increment starts at `7fe89160ea1c6b02154f449b89ffe0485449841a`. It still packages **five** migrations. Its explicit `fulfillment-schema-bridge` admits only exact ordered five or the approved `1796860800000-burgerprints-fulfillment` sixth entry; ordinary readiness remains strict. [Bounded design, exact identities, actual results and limits](specs/001-connectivity-foundation/plan.md#fulfillment-exact-five-to-six-release-predecessor). Source/local freeze is READY_FOR_REVIEW, not independent review or production approval.
