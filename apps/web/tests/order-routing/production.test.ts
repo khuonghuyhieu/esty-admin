@@ -63,9 +63,13 @@ test("production Orders pages → Next session and fulfillment BFF → loopback 
           await expect(button("Create supplier files")).toHaveCount(0);
           await button("Create export").click();
         }
+        await expect(button("Load items")).toBeEnabled();
         await expect(page.getByRole("radio", { name: "BurgerPrints CSV" })).toBeChecked();
-        await page.getByRole("radio", { name: "Supplier files" }).check();
+        // Switching editors replaces the radio node. Assert the new editor's selection.
+        const supplier = page.getByRole("radio", { name: "Supplier files" });
+        await supplier.click();
         await expect(page.getByText("Connected Etsy shop 12001")).toBeVisible();
+        await expect(supplier).toBeChecked();
         await page.screenshot({ path: `/tmp/013-step1-${width}.png` });
         const privateRequests: string[] = [];
         if (source === "etsy") {
@@ -96,6 +100,11 @@ test("production Orders pages → Next session and fulfillment BFF → loopback 
         }
         await page.getByRole("button", { name: /Review groups/ }).click();
         await expect(page.getByRole("checkbox", { name: /Confirm all 2 groups/ })).toBeVisible();
+        if (source === "etsy") {
+          const studio = page.getByRole("table", { name: "Studio / Print sheet" });
+          await expect(studio.getByRole("columnheader")).toHaveText(["", "Item", "SKU", "Units"]);
+          await expect(studio.getByRole("cell")).toHaveText(["", fixture.legacy.orders[0].items[1].transactionId, "Corrected", "5"]);
+        }
         await fits();
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: `/tmp/013-production-${width}.png` });
@@ -155,7 +164,10 @@ test("production Orders pages → Next session and fulfillment BFF → loopback 
     page.setDefaultTimeout(6000);
     const button = (name: string) => page.getByRole("button", { name });
     await page.goto(`${origin}/fulfillment/new`);
-    await page.getByRole("radio", { name: "Supplier files" }).check();
+    await expect(button("Load items")).toBeEnabled();
+    const supplier = page.getByRole("radio", { name: "Supplier files" });
+    await supplier.click();
+    await expect(supplier).toBeChecked();
     await button("Load items").click();
     await page.getByRole("checkbox", { name: /Synthetic sibling tote/ }).check();
     await button("Assign suppliers").click();
