@@ -481,11 +481,12 @@ export async function artifactFixture(mode: SourceIdentity['mode'] = 'release', 
     build: { node: artifactTarget.node, nodeSha256: sha256('synthetic-node'), npm: '11.19.1', platform: 'linux', arch: 'x64', tools, builderConfigDigest: sha256(canonical(builderConfig(config))), metadata: artifactTarget } });
   return { artifact, root, raw, operator, config, dispose: () => removeArtifactTree(root) };
 }
-export async function routineMigrationFixture(extra = 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer PRIMARY KEY)"); }\n') {
+export async function routineMigrationFixture(extra = 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer PRIMARY KEY)"); }\n',
+  previous: readonly (typeof migrationManifest)[number][] = migrationManifest) {
   const base = await artifactFixture();
   const files = base.artifact.manifest.source.files.filter(file => !file.path.startsWith('apps/api/migrations/'));
-  const next = `${Number(migrationManifest.at(-1)!.name.slice(0, 13)) + 1}-routine-delivery`;
-  const migrations = [...migrationManifest, { name: next, sha256: sha256(extra) }];
+  const next = `${Number(previous.at(-1)!.name.slice(0, 13)) + 1}-routine-delivery`;
+  const migrations = [...previous, { name: next, sha256: sha256(extra) }];
   for (const entry of migrations) {
     const path = `apps/api/migrations/${entry.name}.mjs`;
     const bytes = entry.name === next ? Buffer.from(extra) : await readFile(new URL(`../../migrations/${entry.name}.mjs`, import.meta.url));
