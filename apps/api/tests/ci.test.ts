@@ -78,7 +78,7 @@ import { observeBridgeHttpHistory, validateBridgeHttpObservation } from '../scri
 import type { BridgeHttpObservation } from '../scripts/bridge-history-proof.js';
 import type { HistoricalItem, HistoricalIo } from '../scripts/historical-release.js';
 import { officialCli } from '../scripts/ci-delivery.js';
-import { bpReaderTransition, fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 
 test('Team bridge automatically selects authenticated CI bytes while retaining packaged five and live four', async t => {
   const f = await bridgeInstallFixture(); t.after(f.dispose);
@@ -1664,7 +1664,7 @@ for (const packaged of [true, 'seven'] as const) test(`hosted-v1 strict ${packag
     'New privileged runtime source cannot enter the fixed historical bridge route');
 });
 
-for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTransition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
+for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
   const f = await dispatchMainFixture(true, transition.compatibility); t.after(f.dispose);
   const request = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
   const bytes = canonical(request) + '\n';
@@ -1678,6 +1678,7 @@ for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTra
   assert.equal(accepted.request.bridge, undefined);
   for (const patch of [{ BE_SCHEMA_COMPATIBILITY: '' }, { BE_SCHEMA_COMPATIBILITY: 'team-schema-bridge' },
     { BE_SCHEMA_COMPATIBILITY: transition === supplierTransition ? fulfillmentTransition.compatibility : supplierTransition.compatibility },
+    { BE_SCHEMA_COMPATIBILITY: transition === bpReaderTransition ? supplier79Transition.compatibility : bpReaderTransition.compatibility },
     { BE_ACCOUNT_PROVISIONING_MODE: '' }, { BE_DELIVERY_SCHEMA_SHA256: transition.targetDigest },
     { BE_DELIVERY_CONFIG_SHA256: '0'.repeat(64) }, { GITHUB_SHA: '0'.repeat(40) },
     { BE_RELEASE_REQUEST_SHA256: '0'.repeat(64) }, { GITHUB_JOB: 'routine_candidate' }]) {
@@ -1685,6 +1686,32 @@ for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTra
   }
   const legacy = await bridgeInstallFixture(); t.after(legacy.dispose);
   assert.throws(() => routineContext({ ...legacy.env, BE_SCHEMA_COMPATIBILITY: transition.compatibility }, legacy.event));
+});
+
+test('combined maintenance binds seven directly to both ordered migrations and rejects routine nine', () => {
+  const before = [...migrationManifest], target = [...before, ...supplier79Transition.migrations];
+  const schema = { before, target, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(target) };
+  const request = { ...releaseRequest('versioned-migration'), schema };
+  assert.equal(validateReleaseRequest(request, releaseApproval(request)).schema.targetDigest, supplier79Transition.targetDigest);
+  for (const altered of [[...before, target[8]!, target[7]!], [...before, target[8]!],
+    ...[7, 8].flatMap(index => [{ sha256: 'f'.repeat(64) }, { name: `${target[index]!.name}-other` }]
+      .map(patch => target.map((entry, i) => i === index ? { ...entry, ...patch } : entry)))]) {
+    const changed = { ...request, schema: { ...schema, target: altered, targetDigest: manifestDigest(altered) } };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  for (const patch of [{ schema: { ...schema, before: target.slice(0, 8), beforeDigest: bpReaderTransition.targetDigest } },
+    { accountProvisioning: undefined }, { schemaCompatibility: supplier79Transition.compatibility },
+    { mode: 'current-schema-only', migration: null, schema: { ...schema, before: target, beforeDigest: schema.targetDigest } }]) {
+    const changed = { ...request, ...patch };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  const f = routineMetadataFixture(), env = { ...f.env, BE_DELIVERY_MODE: 'versioned-migration',
+    BE_DELIVERY_SCHEMA_SHA256: schema.targetDigest, BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    BE_RELEASE_TARGET: retainedActivation.target, BE_MIGRATION_PACKET_SHA256: 'a'.repeat(64) };
+  const event = { ...f.event, inputs: { ...f.event.inputs, mode: 'versioned-migration' } };
+  assert.equal(routineContext(env, event).schemaDigest, supplier79Transition.targetDigest);
+  for (const patch of [{ BE_ACCOUNT_PROVISIONING_MODE: '' }, { BE_SCHEMA_COMPATIBILITY: supplier79Transition.compatibility },
+    { BE_MIGRATION_PACKET_SHA256: '' }]) assert.throws(() => routineContext({ ...env, ...patch }, event));
 });
 
 test('BP reader maintenance pins one exact successor without granting strict eight delivery', () => {
@@ -2216,6 +2243,13 @@ test('routine committed continuation rejects unknown, incomplete or changed migr
     before: packet.previous.map(item => item.name), after: packet.migrations.map(item => item.name),
     attempted: packet.migrations.slice(packet.previous.length).map(item => ({ ...item, outcome: 'applied_committed' })), reporting: 'written' };
   assert.equal(confirmedMigration(report, packet), true);
+  const combined = { ...packet, previous: [...migrationManifest], migrations: [...migrationManifest, ...supplier79Transition.migrations] };
+  const committed: MigrationReport = { ...report, before: combined.previous.map(entry => entry.name),
+    after: combined.migrations.map(entry => entry.name), manifest_digest: supplier79Transition.targetDigest,
+    attempted: supplier79Transition.migrations.map(entry => ({ ...entry, outcome: 'applied_committed' })) };
+  assert.equal(confirmedMigration(committed, combined), true);
+  assert.equal(confirmedMigration({ ...committed, attempted: committed.attempted.slice(0, 1) }, combined), false);
+  assert.equal(confirmedMigration({ ...committed, attempted: [...committed.attempted].reverse() }, combined), false);
   for (const change of [{ database_outcome: 'unknown' }, { database_outcome: 'rolled_back' }, { reporting: 'failed' },
     { before: [] }, { after: [] }, { attempted: [] }, { source_revision: 'f'.repeat(40) }]) {
     const directory = await mkdtemp(join(realpathSync(tmpdir()), 'esty-routine-outcome-'));

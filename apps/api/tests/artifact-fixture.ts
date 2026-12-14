@@ -323,7 +323,7 @@ export async function dispatchMainFixture(provisioning: boolean | 'seven' = fals
   const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture',
     APP_SCHEMA_MODE: transition?.mode ?? 'strict' } : routineRuntime;
-  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'seven' || transition === bpReaderTransition ? 'seven'
+  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'seven' || transition?.beforeDigest === bpReaderTransition.beforeDigest ? 'seven'
     : transition === supplierTransition ? 'six' : provisioning ? 'team' : false) };
   Object.assign(f.env, { BE_DELIVERY_CONFIG_SHA256: runtimeConfigDigest(runtime),
     BE_DELIVERY_SCHEMA_SHA256: f.artifact.manifest.migrationDigest, GITHUB_EVENT_PATH: join(f.root, 'event.json') });
