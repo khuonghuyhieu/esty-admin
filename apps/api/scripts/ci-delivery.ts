@@ -35,7 +35,7 @@ import { bridgeBeforeDigest, bridgePackagedDigest, bridgeProposal, bridgeHash, b
   validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution, assertBridgeRuntimeSource } from './team-bridge-policy.mjs';
 import { runBridgePhase, bridgePhaseContext } from './team-bridge-install.js';
 import type { BridgeProposal } from './team-bridge-install.js';
-import { fulfillmentTransition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 export interface ReleaseRequest {
   version: 1;
@@ -149,7 +149,8 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
     || data.target !== retainedActivation.target)) releaseRefusal();
   if (transition && !provisioning) releaseRefusal();
   if (data.target === retainedActivation.target && schema.target.length >= 7
-    && schema.targetDigest !== supplierTransition.targetDigest) releaseRefusal();
+    && schema.targetDigest !== supplierTransition.targetDigest
+    && !(registeredMigration && transition === bpReaderTransition)) releaseRefusal();
   if (compatibility && (!provisioning || !currentProvisioning || !transitions.some(entry =>
     entry.compatibility === data.schemaCompatibility && entry.beforeDigest === schema.targetDigest))) releaseRefusal();
   if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
@@ -673,6 +674,9 @@ export async function deliver(input: { artifact: VerifiedArtifact; run: RunIdent
   signal: AbortSignal; receipt(event: Record<string, unknown>): void; pause?: () => Promise<void>;
   diagnostics?: ReleaseDiagnostics }): Promise<string> {
   const { artifact, run, provider, cli, signal, diagnostics } = input;
+  if (input.schema.digest === bpReaderTransition.targetDigest) {
+    throw new Error('Strict eight delivery requires a separately approved release.');
+  }
   const receipt = (event: Record<string, unknown>) => diagnostics ? diagnostics.observe(() => input.receipt(event)) : input.receipt(event);
   const configDigest = input.schema.configDigest;
   diagnostics?.trace?.check('request.configuration-approval', typeof configDigest === 'string' && releaseHex.test(configDigest), 'independent-runtime-digest-required');

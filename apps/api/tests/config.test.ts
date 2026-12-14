@@ -12,7 +12,7 @@ import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDi
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
 import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
 import { assertAppManifest, assertTeamTransitionManifest, assertProvisioningManifest, readyHistory } from '../src/config/schema-transition.js';
-import { fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
@@ -495,6 +495,24 @@ test('hosted Team authority binds the raw secret and explicit strict-current pro
     APP_ACCOUNT_PROVISIONING_KEY: values.APP_ACCOUNT_PROVISIONING_KEY }), ConfigurationError);
   assert.throws(() => parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }), ConfigurationError);
 });
+test('BP reader bridge requires attested hosted-v1 on seven and never enables strict eight', async t => {
+  const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production',
+    APP_SCHEMA_MODE: bpReaderTransition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_reader_canary' };
+  const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
+  assert.equal(parseConfig(bound).schemaMode, bpReaderTransition.mode);
+  const six = await historicalTeamRuntime(t, false, 6);
+  assert.throws(() => six.parseConfig(bound), /exact seven-entry/);
+  for (const patch of [{ APP_SCHEMA_MODE: 'strict' }, { APP_ACCOUNT_PROVISIONING_MODE: undefined },
+    { APP_ACCOUNT_PROVISIONING_KEY: undefined }, { APP_ACTIVATION_CONFIG_DIGEST: undefined },
+    { VERCEL_ENV: 'preview' }, { API_RUNTIME: 'local' }, { APP_FOUNDATION_ENABLED: 'false' }]) {
+    assert.throws(() => parseConfig({ ...bound, ...patch }));
+  }
+  const eight = [...migrationManifest, bpReaderTransition.migration];
+  assert.throws(() => assertProvisioningManifest(eight));
+  assert.equal(readyHistory(eight, eight.map(row => row.name), bpReaderTransition.mode), false);
+});
+
 test('supplier bridge requires exact packaged six, production provisioning and a distinct configuration commitment', async t => {
   const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production',
     APP_SCHEMA_MODE: supplierTransition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',

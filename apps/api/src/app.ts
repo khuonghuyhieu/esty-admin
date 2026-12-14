@@ -65,7 +65,7 @@ export function configureApplication(app: INestApplication, config: ApiConfig): 
   if (config.etsy && config.appFoundation) app.use(etsyBodyLimit);
   if (config.etsy && config.appFoundation) app.use(fulfillmentIngress);
   const schemaProof = config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge'
-    || config.schemaMode === 'supplier-schema-bridge';
+    || config.schemaMode === 'supplier-schema-bridge' || config.schemaMode === 'bp-reader-schema-bridge';
   if (config.activationConfigDigest || schemaProof) {
     app.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
       if (request.url === '/health/live' || request.url === '/health/ready') {
