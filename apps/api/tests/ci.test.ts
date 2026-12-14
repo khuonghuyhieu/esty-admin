@@ -78,7 +78,7 @@ import { observeBridgeHttpHistory, validateBridgeHttpObservation } from '../scri
 import type { BridgeHttpObservation } from '../scripts/bridge-history-proof.js';
 import type { HistoricalItem, HistoricalIo } from '../scripts/historical-release.js';
 import { officialCli } from '../scripts/ci-delivery.js';
-import { fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 
 test('Team bridge automatically selects authenticated CI bytes while retaining packaged five and live four', async t => {
   const f = await bridgeInstallFixture(); t.after(f.dispose);
@@ -1664,7 +1664,7 @@ for (const packaged of [true, 'seven'] as const) test(`hosted-v1 strict ${packag
     'New privileged runtime source cannot enter the fixed historical bridge route');
 });
 
-for (const transition of [fulfillmentTransition, supplierTransition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
+for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTransition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
   const f = await dispatchMainFixture(true, transition.compatibility); t.after(f.dispose);
   const request = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
   const bytes = canonical(request) + '\n';
@@ -1685,6 +1685,33 @@ for (const transition of [fulfillmentTransition, supplierTransition]) test(`${tr
   }
   const legacy = await bridgeInstallFixture(); t.after(legacy.dispose);
   assert.throws(() => routineContext({ ...legacy.env, BE_SCHEMA_COMPATIBILITY: transition.compatibility }, legacy.event));
+});
+
+test('BP reader maintenance pins one exact successor without granting strict eight delivery', () => {
+  const before = [...migrationManifest], target = [...before, bpReaderTransition.migration];
+  const schema = { before, target, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(target) };
+  const request = { ...releaseRequest('versioned-migration'), schema };
+  assert.equal(validateReleaseRequest(request, releaseApproval(request)).schema.targetDigest, bpReaderTransition.targetDigest);
+  for (const altered of [[...before, { ...bpReaderTransition.migration, sha256: 'f'.repeat(64) }],
+    [...before, { ...bpReaderTransition.migration, name: '1796860800002-other' }],
+    [...target, { name: '1796860800003-extra', sha256: 'a'.repeat(64) }],
+    [...before.slice(0, 6), bpReaderTransition.migration, before[6]!]]) {
+    const changed = { ...request, schema: { ...schema, target: altered, targetDigest: manifestDigest(altered) } };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  for (const patch of [{ schema: { ...schema, before: before.slice(0, 6), beforeDigest: supplierTransition.beforeDigest } },
+    { schemaCompatibility: bpReaderTransition.compatibility }, { accountProvisioning: undefined },
+    { mode: 'current-schema-only', migration: null, schema: { ...schema, before: target, beforeDigest: schema.targetDigest } }]) {
+    const changed = { ...request, ...patch };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  const f = routineMetadataFixture(), env = { ...f.env, BE_DELIVERY_MODE: 'versioned-migration',
+    BE_DELIVERY_SCHEMA_SHA256: schema.targetDigest, BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    BE_RELEASE_TARGET: retainedActivation.target, BE_MIGRATION_PACKET_SHA256: 'a'.repeat(64) };
+  const event = { ...f.event, inputs: { ...f.event.inputs, mode: 'versioned-migration' } };
+  assert.equal(routineContext(env, event).schemaDigest, bpReaderTransition.targetDigest);
+  for (const patch of [{ BE_ACCOUNT_PROVISIONING_MODE: '' }, { BE_SCHEMA_COMPATIBILITY: bpReaderTransition.compatibility },
+    { BE_MIGRATION_PACKET_SHA256: '' }]) assert.throws(() => routineContext({ ...env, ...patch }, event));
 });
 
 test('supplier maintenance binds exact six to frozen seven; strict seven cannot carry installation authority', () => {
@@ -2141,6 +2168,8 @@ test('routine migration approval rejects initial activation, altered prior check
   const f = await routineMigrationFixture(); t.after(f.dispose);
   const packet = migrationPacketFor(f.artifact);
   assert.deepEqual(routinePacket(packet, sha256(canonical(packet)), f.artifact, run), packet);
+  const unregistered = { ...packet, target: retainedActivation.target };
+  assert.throws(() => routinePacket(unregistered, sha256(canonical(unregistered)), f.artifact, run));
   for (const changed of [{ ...packet, previous: packet.previous.slice(0, 1) },
     { ...packet, previous: packet.migrations }, { ...packet, previous: [...packet.previous].reverse() },
     { ...packet, previous: packet.previous.map((item, index) => index ? item : { ...item, sha256: 'f'.repeat(64) }) },
