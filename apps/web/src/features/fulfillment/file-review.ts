@@ -6,9 +6,7 @@ export type FileExportRequest = components["schemas"]["FulfillmentFileExportRequ
 
 
 export function fileCellIssue(field: Field, value: string): string | null {
-  const issue = exportCellIssue(field === "A" ? "AS" : field, value);
-  if (!issue && (field === "O" || field === "Q") && !value.startsWith("https://")) return "Start the URL with lowercase https:// and no leading spaces.";
-  return issue;
+  return exportCellIssue(field === "A" ? "AS" : field, value);
 }
 
 export function fileReviewRows(items: FileItem[], config: Configuration, edits: Record<string, string | null>): PreviewRow[] {

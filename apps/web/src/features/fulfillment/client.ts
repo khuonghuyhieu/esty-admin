@@ -3,6 +3,7 @@ import type { Batch, CatalogPreview, Configuration, Draft, Edit, ItemPage, Selec
 import { batchView, draftView, mappingIssues, parseCatalog, previewRow } from "./adapter";
 import type { PickerResponse } from "./picker-response";
 import { utcSaleDate } from "./picker-filter";
+import { csvColumns } from "./csv-columns";
 type Schemas = components["schemas"];
 
 export class FulfillmentFailure extends Error {
@@ -84,6 +85,8 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
   }
   return {
     configuration,
+    columns: async () => csvColumns(await request<Schemas["FulfillmentBpLayout"]>("suppliers/bp/layout")),
+    readDraft: (id: string) => request<Schemas["FulfillmentDraft"]>(`drafts/${encodeURIComponent(id)}`),
     readAssignment,
     catalogPage: (offset: number) => request<Schemas["FulfillmentCatalog"]>(`suppliers/bp/catalog?offset=${offset}&limit=100`),
     saveConfiguration: async (config: Configuration, section: "assignment" | "rules" | "artwork") => {

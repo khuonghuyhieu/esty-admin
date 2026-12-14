@@ -4,6 +4,10 @@ import type { PickerResponse } from "../../src/features/fulfillment/picker-respo
 
 type S = components["schemas"];
 export const csvHeader = "Name,Email,Lineitem quantity,Lineitem name,Lineitem sku,Reference Sku,Shipping Name,Shipping Address1,Shipping Address2,Shipping City,Shipping Zip,Shipping Province,Shipping Country,Shipping Phone,Design front url,Design back url,Mockup front url,Mockup back url,Design left sleeve,Design right sleeve,Design front oversize,Design back oversize,Design neck,Design pouch pocket,Design hood,Design left hem,Design right hem,Design Yoke,Mockup left sleeve,Mockup right sleeve,Mockup front oversize,Mockup back oversize,Mockup neck,Mockup pouch pocket,Mockup hood,Mockup Left Hem,Mockup Right Hem,Mockup Yoke,Unit Amount,Currency,Shipping method,IOSS Number,Store name,Shipping label file,Reference item id,Production Service,Additional Services,Design Left Front Leg,Design Left Back Leg,Design Right Front Leg,Design Right Back Leg,Mockup Front Legs,Mockup Back Legs,Design Visor,Design Left Side,Design Right Side,Mockup Visor,Mockup Left Side,Mockup Right Side,Design Front Layer,Design Background Layer,Mockup Front Layer,Mockup Background Layer";
+export const layout = {
+  supplier: "bp", version: 1, format: "csv", headers: csvHeader.split(","),
+  positions: { A: 1, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8, J: 10, K: 11, L: 12, M: 13, O: 15, Q: 17, AO: 41, AS: 45 },
+};
 // Frozen #60 records, already escaped. Do not derive these from preview cells or field positions.
 const apiTail = 'SYNTH-NATURAL-M,Tee-Studio_01-BP,Synthetic Recipient,"12 Test Lane, Unit 02",,Sampleville,00123,CA,US,,https://assets.example.test/artwork-01.png,,https://assets.example.test/purchased-mockup.jpg';
 export const apiGolden = Buffer.from([
@@ -37,7 +41,7 @@ export class FulfillmentFixture {
   orders: S["FulfillmentPickerOrder"][] = Array.from({ length: 7 }, (_, i) => ({ receiptId: String(BigInt("9007199254741000") + BigInt(i)), status: i === 2 ? "cancelled" : "open", isPaid: i % 2 === 0, isShipped: i === 1,
     createdAt: String(1709251200 - i * 86400),
     items: Array.from({ length: i === 0 ? 2 : 1 }, (_, j) => ({ receiptId: String(BigInt("9007199254741000") + BigInt(i)), transactionId: String(BigInt("9107199254741000") + BigInt(i * 10 + j)),
-      title: j === 1 ? "Synthetic sibling tote" : `Synthetic studio tee ${i + 1}`, sku: i === 2 ? "NO-SUFFIX" : "Tee-Studio_01-BP", quantity: "1", variants, previousBatchId: i === 6 ? id(500) : null })) }));
+      title: j === 1 ? "Synthetic sibling tote" : `Synthetic studio tee ${i + 1}`, sku: i === 2 ? "NO-SUFFIX" : "Tee-Studio_01-BP", quantity: j === 1 ? "2" : "1", variants, previousBatchId: i === 6 ? id(500) : null })) }));
   drafts = new Map<string, S["FulfillmentDraft"]>();
   batches = new Map<string, { detail: S["FulfillmentBatchDetail"]; csv: string }>();
   imports = new Map<string, S["FulfillmentCatalogImportRequest"]>();
@@ -81,8 +85,10 @@ export class FulfillmentFixture {
     const row: S["FulfillmentPreviewRow"] = { receiptId: item.receiptId, transactionId: item.transactionId, additionalAddress: item.receiptId === this.orders[0].receiptId ? "Unit 02" : "", issues: [], cells: {} as S["FulfillmentPreviewRow"]["cells"] };
     for (const field of fields) {
       const edit = edits.find(edit => edit.receiptId === item.receiptId && edit.field === field.key && (field.shared ? edit.transactionId === null : edit.transactionId === item.transactionId));
-      const value = edit?.value ?? values[field.key];
-      row.cells[field.key] = { value, source: edit?.value !== undefined && edit.value !== null ? "manual" : field.key === "E" || field.key === "O" ? "configuration" : "etsy" };
+      const purchased = ["A", "C", "AS"].includes(field.key);
+      const value = purchased ? values[field.key] : edit?.value ?? values[field.key];
+      if (purchased && edit?.value != null && edit.value !== value) row.issues.push({ field: field.key, code: "invalid_value" });
+      row.cells[field.key] = { value, source: !purchased && edit?.value != null ? "manual" : field.key === "E" || field.key === "O" ? "configuration" : "etsy" };
       if (!value) row.issues.push({ field: field.key, code: field.key === "E" ? "missing_variant_rule" : field.key === "O" ? "missing_artwork" : "missing_etsy_shipping" });
       if (field.key === "H" && row.additionalAddress && !edit) row.issues.push({ field: "H", code: "additional_address" });
       if (field.key === "C" && !/^[1-9]\d*$/.test(value)) row.issues.push({ field: "C", code: "invalid_value" });
@@ -103,6 +109,7 @@ export class FulfillmentFixture {
     if (this.deny) return error("forbidden", 403);
     const body = input ?? {};
     if (parsed.pathname === "/api/app/integrations/etsy") return ok({ connectionId: id(1), state: "active", revision: 1, shopId: "12001", etsyUserId: "12002", verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null } satisfies S["EtsyConnection"]);
+    if (path === "suppliers/bp/layout" && method === "GET" && !parsed.search) return ok(layout);
     if (path === "suppliers/bp/assignment") {
       if (method === "PUT") { if (body.expectedRevision !== this.assignment.revision) return error("revision_conflict"); this.assignment = { ...this.assignment, shopId: body.shopId as string, enabled: body.enabled as boolean }; this.bumpRevision(); }
       return ok(this.assignment);
