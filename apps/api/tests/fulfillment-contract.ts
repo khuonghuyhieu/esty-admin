@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { Schema } from '../src/fulfillment/configuration.js';
+import test from 'node:test';
+import { selectedReceipt } from '../src/fulfillment/etsy-source.js';
+import { projectItem } from '../src/fulfillment/preview.js';
+import { serializeCsv } from '../src/fulfillment/export.js';
+import { bpArtwork, bpGoldenCsv, bpReceipt, bpRules } from './fulfillment-fixture.js';
+
+test('BP Etsy export preserves the corrected receipt and both exact transaction IDs byte for byte', () => {
+  const receipt = bpReceipt();
+  const { items, shipping } = selectedReceipt(receipt, receipt.receipt_id, '71');
+  const config = {
+    assignment: { supplier: 'bp' as const, shopId: '71', enabled: true, revision: 1 },
+    rules: bpRules, artwork: bpArtwork, catalog: [],
+  };
+  const rows = items.map(item => projectItem({
+    receiptId: receipt.receipt_id, transactionId: item.transaction_id, item, shipping,
+    mockup: 'https://assets.example.invalid/purchased.png',
+  }, config, [{ receiptId: receipt.receipt_id, transactionId: null, field: 'K', value: '02108' }]).row);
+  assert.deepEqual(serializeCsv(rows), bpGoldenCsv);
+});
 
 interface Definition { $ref?:string; type?:string; nullable?:boolean; required?:string[]; properties?:Record<string,Definition>;
   additionalProperties?:boolean; items?:Definition; anyOf?:Definition[]; oneOf?:Definition[]; enum?:unknown[]; const?:unknown;
