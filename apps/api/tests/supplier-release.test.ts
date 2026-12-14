@@ -1,0 +1,154 @@
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { runner } from 'node-pg-migrate';
+import { Pool } from 'pg';
+import { migrationsDirectory, runMigrations } from '../scripts/migrations.js';
+import { expectedMigrations } from '../src/generated/migrations.js';
+import { AuthVerifier } from '../src/app-foundation/adapters/auth-verifier.js';
+import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
+import { AppError } from '../src/app-foundation/application/errors.js';
+import { AppAuthGuard } from '../src/app-foundation/transport/auth-guard.js';
+import { AppErrorFilter } from '../src/app-foundation/transport/error-filter.js';
+import { EtsyService } from '../src/etsy/service.js';
+import { OrdersController } from '../src/fulfillment/orders.controller.js';
+import { OrdersService } from '../src/fulfillment/orders.service.js';
+import { FulfillmentRepository } from '../src/fulfillment/repository.js';
+import { SupplierController } from '../src/fulfillment/supplier-controller.js';
+import { readOwnedEtsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
+import { ordersHttp } from './fulfillment-orders-http.js';
+
+test('seven to nine: setup and Orders share only shipped app_runtime privileges',
+  { skip: !process.env.BP_TEST_FIXTURE_DIRECTORY }, async t => {
+  assert.equal((await readOwnedEtsyFixture()).port, 55446);
+  const { client: admin, database } = await strictDatabaseFixture(t);
+  assert.match((await admin.query('SHOW server_version')).rows[0].server_version, /^17\./);
+  const password = randomUUID(), workspace = randomUUID(), remainingOwner = randomUUID();
+  const owner = { userId: randomUUID(), sessionId: randomUUID(), email: 'owner@example.invalid' };
+  await admin.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}'; CREATE ROLE app_operator LOGIN NOINHERIT`);
+  const seven = expectedMigrations.slice(0, 7);
+  const baseline = await runner({ dbClient: admin, dir: migrationsDirectory, direction: 'up', count: 7,
+    migrationsTable: 'foundation_migrations', schema: 'public', verbose: false });
+  assert.deepEqual(baseline.map(m => m.name), seven);
+  await admin.query(`SET search_path=app_private,public;
+    CREATE SCHEMA auth; CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,not_after timestamptz);
+    BEGIN;
+    INSERT INTO profiles(user_id,display_name) VALUES ('${owner.userId}','Owner'),('${remainingOwner}','Remaining owner');
+    INSERT INTO workspaces(id,bootstrap_request_id,bootstrap_fingerprint,display_name)
+      VALUES ('${workspace}',gen_random_uuid(),repeat('a',64),'Synthetic');
+    INSERT INTO memberships(workspace_id,user_id,role_code,status) VALUES
+      ('${workspace}','${owner.userId}','owner','active'),('${workspace}','${remainingOwner}','owner','active');
+    INSERT INTO auth.sessions(id,user_id) VALUES ('${owner.sessionId}','${owner.userId}');
+    INSERT INTO etsy_connections(id,workspace_id,app_ref,intended_shop_id,etsy_user_id,shop_id,state,revision,next_version,active_version)
+      VALUES(gen_random_uuid(),'${workspace}','synthetic_bp',8,7,8,'active',1,2,1);
+    INSERT INTO bp_assignments VALUES ('${workspace}',8,true,1);
+    COMMIT`);
+  const pool = new Pool({ ...database, user: 'app_runtime', password, max: 3 });
+  try {
+    assert.equal((await pool.query('SELECT current_user')).rows[0].current_user, 'app_runtime');
+    await assert.rejects(pool.query('SELECT id FROM app_private.supplier_operations'), { code: '42501' });
+    const report = await runMigrations(database, { expectedBefore: seven });
+    assert.equal(report.result, 'success', JSON.stringify(report));
+    assert.deepEqual(report.before, seven);
+    assert.deepEqual(report.attempted.map(m => m.name), ['1796860800002-bp-bootstrap-reader', '1796860800003-supplier-writers']);
+    assert.deepEqual(report.after, expectedMigrations);
+    const replay = await runMigrations(database);
+    assert.equal(replay.result, 'success');
+    assert.deepEqual(replay.attempted, []);
+    for (const sql of ['UPDATE app_private.suppliers SET builtin_bp=true', 'UPDATE app_private.supplier_versions SET definition=NULL',
+      'UPDATE app_private.supplier_test_receipts SET revision=2', 'DELETE FROM app_private.supplier_runs',
+      'SELECT layout FROM app_private.supplier_outputs', 'UPDATE app_private.supplier_outputs SET bytes=NULL',
+      'UPDATE app_private.bp_export_memberships SET quantity=2']) {
+      await assert.rejects(pool.query(sql), { code: '42501' }, sql);
+    }
+    const repo = new FulfillmentRepository(workspace, new AppDatabase(pool));
+    const item = { transaction_id: '301', quantity: '3' };
+    const selection = [{ receiptId: '9301', transactionId: item.transaction_id }];
+    const source = { async fulfillmentRead() {
+      return { revision: 1, items: [{ ...selection[0], item, shipping: {}, mockup: '' }],
+        receipts: [['9301', { items: [item] }]], currentGrant: async () => true };
+    } };
+    @Module({ controllers: [SupplierController, OrdersController], providers: [OrdersService, AppAuthGuard,
+      { provide: FulfillmentRepository, useValue: repo }, { provide: EtsyService, useValue: source },
+      { provide: AuthVerifier, useValue: { verify(token: string) {
+        if (token !== owner.sessionId) throw new AppError('unauthenticated');
+        return owner;
+      } } }] })
+    class Harness {}
+    const app = await NestFactory.create(Harness, { logger: false, abortOnError: false });
+    app.useGlobalFilters(new AppErrorFilter());
+    const base = 'http://127.0.0.1:4316/v1/app/fulfillment/';
+    const supplierId = randomUUID(), supplier = `directory/${supplierId}`;
+    const definition = { language: 1, format: 'csv', headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [],
+      omissions: [], lookups: {}, columns: [{ position: 1, label: 'Units', map: { op: 'source', field: 'quantity' } }] };
+    async function request(path: string, method = 'GET', body?: unknown, status = 200) {
+      const response = await fetch(base + path, { method, body: JSON.stringify(body),
+        headers: { 'x-app-access-token': owner.sessionId, 'content-type': 'application/json' } });
+      assert.equal(response.status, status, `${method} ${path}`);
+      return response;
+    }
+    async function json(...args: Parameters<typeof request>) {
+      const response = await request(...args);
+      return JSON.parse(await response.text());
+    }
+    async function publish(manual: boolean) {
+      const templateId = randomUUID();
+      await json(`${supplier}/templates/${templateId}`, 'PUT', { expectedRevision: 0, name: manual ? 'Notes' : 'Units', active: true });
+      const layout = manual ? { ...definition, columns: [...definition.columns,
+        { position: 2, label: 'Note', map: { op: 'manual' }, required: true }] } : definition;
+      const draft = await json(`templates/${templateId}/draft`, 'PUT', { expectedRevision: 0, baseVersionId: null,
+        definition: layout, mappingsConfirmed: true });
+      const path = `template-drafts/${draft.draftId}`;
+      const sample = await request(`${path}/test`, 'POST', { expectedRevision: 1, sample: 'synthetic-order',
+        ...(manual ? { sampleValues: { manual: { 2: 'Sample' } } } : {}) });
+      assert.equal(await sample.text(), manual ? 'Units,Note\r\n2,Sample\r\n' : 'Units\r\n2\r\n');
+      const consent = { expectedRevision: 1, expectedCurrentVersionId: null, testReceipt: sample.headers.get('x-test-receipt'),
+        acknowledgeDownload: true, acceptDiff: true };
+      const { versionId } = await json(`${path}/publish`, 'POST', consent);
+      await json(`${path}/publish`, 'POST', consent, 409);
+      const version = await json(`versions/${versionId}`);
+      assert.deepEqual(version.definition, layout);
+      assert.equal(version.digest, draft.digest);
+      return versionId as string;
+    }
+    let units: string;
+    try {
+      await app.listen(4316, '127.0.0.1');
+      const directory = 'directory?shopId=8';
+      assert.equal((await fetch(base + directory)).status, 401);
+      const bp = (await json(directory)).suppliers[0];
+      assert.equal(bp.builtinBp, true);
+      assert.equal((await json(`versions/${bp.templates[0].currentVersionId}`)).definition.renderer, 'bp-v1');
+      await json(supplier, 'PUT', { expectedRevision: 0, name: 'Studio', code: 'ART', active: true });
+      await json(`${supplier}/shops/8`, 'PUT', { expectedRevision: 0, enabled: true });
+      units = await publish(false);
+      const versionId = await publish(true);
+      for (const suffix of ['', '&view=management']) {
+        const custom = (await json(directory + suffix)).suppliers.find((s: { id: string }) => s.id === supplierId);
+        assert.deepEqual(custom.templates.map((v: { currentVersionId: string }) => v.currentVersionId).sort(), [units, versionId].sort());
+        assert.equal(Object.hasOwn(custom.templates[0], 'draftRevision'), !!suffix);
+      }
+      const { runId } = await json('runs', 'POST', { shopId: '8', expectedConnectionRevision: 1, selection });
+      const path = `runs/${runId}`;
+      const patch = { expectedRevision: 1, selection, groups: [{ supplierId, versionId, groupId: 'notes', transactionIds: ['301'],
+        edits: [{ versionId, transactionId: '301', position: 2, value: 'Edited' }] }] };
+      await json(path, 'PATCH', patch);
+      await json(path, 'PATCH', patch, 409);
+      const preview = await json(`${path}/preview`, 'POST', { expectedRevision: 2 });
+      assert.deepEqual(preview.groups[0].grid, [['3', 'Edited']]);
+      const key = await json('operation-keys', 'POST', { shopId: '8' });
+      const save = { ...key, shopId: '8', connectionRevision: 1, source: 'etsy', runId, expectedRevision: preview.revision,
+        groups: [{ groupId: 'notes', gridDigest: preview.groups[0].gridDigest }] };
+      const result = await json('operations', 'POST', save);
+      assert.equal(result.groups[0].state, 'saved');
+      assert.deepEqual(await json('operations', 'POST', save), result);
+      assert.equal(await (await request(`outputs/${result.groups[0].outputId}/file`)).text(), 'Units,Note\r\n3,Edited\r\n');
+    } finally { await app.close(); }
+    // Exercise mixed outcomes, XLSX, BP and legacy originals, replay and revoked Owner access on the same runtime pool.
+    const binding = { supplierId, versionId: units, supplierRevision: 1, assignmentRevision: 1, configurationRevision: 1 };
+    await ordersHttp(admin, repo, owner, binding, definition);
+  } finally { await pool.end(); }
+});
