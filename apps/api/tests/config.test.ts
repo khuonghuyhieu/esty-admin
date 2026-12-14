@@ -373,7 +373,7 @@ test('Team transition manifest refuses checksum, order, missing and additional m
   ]) assert.throws(() => assertTeamTransitionManifest(manifest));
 });
 
-test('current strict six provisioning requires exact registered authority without reviving historical bridges', () => {
+test('current strict seven provisioning requires exact registered authority without reviving historical bridges', () => {
   assertProvisioningManifest(migrationManifest);
   const historical=migrationManifest.slice(0,5), names=migrationManifest.map(row=>row.name);
   assertProvisioningManifest(historical);
@@ -500,19 +500,27 @@ test('supplier bridge requires exact packaged six, production provisioning and a
     APP_SCHEMA_MODE: supplierTransition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_supplier_canary' };
   const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
-  assert.equal(parseConfig(bound).schemaMode, supplierTransition.mode);
+  assert.throws(() => parseConfig(bound), /exact six-entry/);
+  const six = await historicalTeamRuntime(t, false, 6);
+  assert.equal(six.parseConfig(bound).schemaMode, supplierTransition.mode);
   const historical = await historicalTeamRuntime(t);
   assert.throws(() => historical.parseConfig(bound), /exact six-entry/);
   for (const patch of [{ APP_SCHEMA_MODE: 'strict' }, { APP_ACCOUNT_PROVISIONING_MODE: undefined },
     { APP_ACCOUNT_PROVISIONING_KEY: undefined }, { APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_other' },
     { APP_ACTIVATION_CONFIG_DIGEST: undefined }, { VERCEL_ENV: 'preview' }, { API_RUNTIME: 'local' },
     { APP_FOUNDATION_ENABLED: 'false' }, { APP_AUTH_ADMIN_KEY: 'sb_secret_other' }]) {
-    assert.throws(() => parseConfig({ ...bound, ...patch }));
+    assert.throws(() => six.parseConfig({ ...bound, ...patch }));
   }
-  const seven = [...migrationManifest, supplierTransition.migration];
-  assert.throws(() => assertProvisioningManifest(seven));
-  assert.equal(readyHistory(seven, seven.map(row => row.name), supplierTransition.mode), false);
-  assert.equal(readyHistory(seven, migrationManifest.map(row => row.name), 'strict'), false);
+  const strict = { ...values, APP_SCHEMA_MODE: 'strict' };
+  const config = parseConfig({ ...strict, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(strict) });
+  assert.equal(config.accountProvisioning, 'hosted-v1');
+  assert.equal(config.schemaMode, 'strict');
+  assert.throws(() => parseConfig({ ...bound, APP_SCHEMA_MODE: 'strict' }));
+  const names = migrationManifest.map(row => row.name);
+  assert.equal(readyHistory(migrationManifest, names, supplierTransition.mode), false);
+  assert.equal(readyHistory(migrationManifest.slice(0,6), names, 'strict'), false);
+  assert.throws(() => assertProvisioningManifest([...migrationManifest.slice(0,6),
+    { ...supplierTransition.migration, sha256: 'f'.repeat(64) }]));
 });
 
 test('fulfillment bridge preserves raw-key production authority and admits only the registered history pair', async t => {

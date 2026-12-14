@@ -12,6 +12,7 @@ import { parseEtsyConfig } from '../src/config/config.js';
 import { EtsyCredentials } from '../src/etsy/credentials.js';
 import { EtsyProvider, ETSY_READ_SCOPE, type EtsyTokens } from '../src/etsy/provider.js';
 import { etsyFixture } from './etsy-fixture.js';
+import { supplierUpgrade } from './supplier-upgrade.js';
 import { bpReceipt, bpRules, bpArtwork, bpVariants } from './fulfillment-fixture.js';
 import { rulesInput, artworkInput, resolveMapping, fields, receiptFields, type Schema } from '../src/fulfillment/configuration.js';
 import { fieldIssue, projectItem } from '../src/fulfillment/preview.js';
@@ -214,6 +215,7 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
   skip:!process.env.BP_TEST_FIXTURE_DIRECTORY,timeout:120000,
 },async t => {
   const f = await etsyFixture(t,config), connection = randomUUID();
+  await t.test('populated BP upgrade preserves originals and fences mixed claims', supplierUpgrade);
   const tokens = {accessToken:'7.synthetic',refreshToken:'synthetic-refresh',tokenType:'Bearer',scope:'shops_r listings_r transactions_r',expiresAt:Date.now()+3600000};
   const envelope = new EtsyCredentials(config).seal(JSON.stringify(tokens),`${f.workspace}/${connection}/1/credential`);
   await f.admin.query(`INSERT INTO app_private.etsy_connections(id,workspace_id,app_ref,intended_shop_id,etsy_user_id,shop_id,state,revision,next_version,active_version)
