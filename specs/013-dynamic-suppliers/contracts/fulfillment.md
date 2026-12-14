@@ -1,0 +1,85 @@
+# Proposed fulfillment contract (not live)
+
+Append the paths below to Nest `/v1/app/fulfillment` and same-origin Next `/api/app/fulfillment`. Preserve existing BP routes and schemas. Add explicit method, path, query, body, status and response validators to both boundaries; reject unknown keys and methods. Use existing session generation, same-origin and CSRF checks, Owner permission, shop scope, cancellation and private no-store responses. Do not log bodies, filenames from uploads, URLs, addresses or sheet cells. No arbitrary fetches. Examples are synthetic; opaque resource IDs are UUIDs, revisions positive integers (zero means create), Etsy IDs decimal strings.
+
+## Setup
+
+- `GET /directory?shopId=71` returns authorized suppliers with id, code, name, active, revision, assignment status/revision and templates (id, name, active, currentVersionId, format). Include inactive entries for management only. `GET /versions/{id}` returns the authorized normalized definition, digest and revisions. A disabled supplier or assignment is never selectable. Current active versions apply regardless of source or product. No BP configuration prerequisite for a new supplier.
+- `PUT /directory/{supplierId}` with `{"expectedRevision":0,"name":"Studio","code":"ART","active":true}` returns the supplier and revision. `PUT /directory/{supplierId}/shops/71` with `{"expectedRevision":0,"enabled":true}` returns assignment and revision. Verify connected shop; BP assignment updates use the same legacy revision. Disable, never erase, referenced settings.
+- `PUT /directory/{supplierId}/templates/{templateId}` accepts `{expectedRevision,name,active}` and returns template metadata. An empty template cannot route items. `PUT /templates/{templateId}/draft` accepts `{expectedRevision,baseVersionId,definition}` (`baseVersionId:null` initially). Return `{draftId,revision,digest,issues,diff}`. Diff by position covers added, removed, renamed, reordered and blank columns, format, choices, rules, mappings and exclusions. Detect uncertain renames as removal/addition; require confirmation, never carry mappings by label alone.
+- `POST /template-drafts/{id}/test` with `{"expectedRevision":2,"sample":"synthetic-order"}` evaluates built-in fictitious facts plus Owner-entered synthetic manual/lookup examples only. Optional `sampleValues` supplies allowlisted synthetic fields. Return the bounded sample attachment and `X-Test-Receipt` UUID, never an operation. `POST /template-drafts/{id}/publish` accepts `{expectedRevision,expectedCurrentVersionId,testReceipt,acknowledgeDownload:true,acceptDiff:true}`. Recheck exact revision, digest, test and current pointer. Return `{versionId,digest,revision}`. New edits invalidate the receipt.
+
+Example `definition` for an unfamiliar supplier, with a deliberate leading blank:
+
+```json
+{
+  "language": 1, "format": "xlsx", "sheet": "Orders", "headerRow": 2,
+  "dataStart": 4, "dataEnd": 20, "excludeRows": [3], "omissions": [],
+  "columns": [
+    {"position":1,"label":"","map":{"op":"empty"}},
+    {"position":2,"label":"Variant","map":{"op":"lookup","table":"sizes","keys":["sku","size"],"return":"variantId"},"required":true},
+    {"position":3,"label":"Units","map":{"op":"source","field":"quantity"},"required":true},
+    {"position":4,"label":"Images","map":{"op":"join","fields":["designFront","mockupFront"],"separator":";"}}
+  ],
+  "lookups":{"sizes":[{"sku":"POSTER-A3-BP","size":"A3","variantId":"A3-07"}]}
+}
+```
+
+`GET /versions/{id}` includes the supplier's configuration revision and the current template revision alongside the immutable definition. The built-in BP v1 response includes its ordered labels and field positions; use that same response for legacy screens. For BP, changes to legacy mappings, artwork or assignment advance the same configuration binding. New template publication, activation or retirement advances the supplier routing revision, even when the previously selected version remains current. Reject stale implicit choices. Legacy BP confirmations remain bound to v1 and must check supplier activity and assignment, not silently switch templates.
+
+### Version 1 evaluation and safe output
+
+1. Worker reads local CSV or XLSX within [input bounds](../research.md). Require one selected sheet, one header and an explicit data range after it; CSV has no sheet. Exclude declared examples/instructions. Generate a clean sheet with header first and one row per item, not a copy of original row numbers. Confirm visible width including blank positions, 1–100 contiguous columns. Suggest exact case-insensitive trimmed source aliases only; collisions and unmatched labels require manual choice. Confirm every position, even empty ones.
+2. Allowlisted inputs: `receiptId`, `transactionId`, `quantity`, `sku`, `title`, `product`, `size`, `color`, `recipient`, `address1`, `address2`, `city`, `region`, `postalCode`, `country`, `shipping`, `designFront`, `mockupFront`. Missing facts remain absent. Artwork fields reference configured HTTPS links by exact artwork code or manual input; never retrieve links. Keep BP's source-specific defaults, receipt consistency and validation. Never use a source file's format to select an output template.
+3. `source(field)` copies text; `fixed(value)` supplies literal text; `default(field,value)` substitutes only for absent/empty input, never zero. `lookup(table,keys,return)` matches an ordered tuple of trimmed, case-sensitive strings against version-owned rows and returns one text field (including product, provider, blueprint or variant IDs). Reject duplicate keys at publication and missing matches at review. `split(field,separator,index)` uses a nonempty literal separator and zero-based part, preserving empty parts; missing part is unresolved. `join(fields,separator)` preserves declared order and skips absent/empty inputs. `manual` awaits an edit; `empty` always emits blank. `if` has `when`, `then`, `else` with non-conditional leaf mappings. Conditions compare an allowlisted source field to a literal by `eq`, `in` or `present`; absent fails except an explicit empty string is distinct from absent. No recursion, output references, regex or scripts.
+4. Apply compatible run edits after projection, then validate `required`, `requiredWhen` (same predicate), exact `choices`, length and URL type. Conditional requirements apply only when true. Conditions on unavailable file facts must be reviewed locally; restrict server-enforced conditional rules to operands also present as direct, uneditable source columns or identity/quantity. Reject unverifiable required conditions at publication. Identity and quantity can only be directly copied, never edited or transformed. Empty required cells, unresolved mappings or unsafe text block the group. Report `{transactionId,position,code}` without raw values.
+5. Reject malformed archives, traversal, duplicate parts, encrypted content, macros, external relationships, embedded objects, DTDs and unsafe expansion. Do not evaluate formulas or trust cached results. Block formula/error cells in retained regions and unsupported required validations. Allow excluded instruction-only formulas with explicit omission review. Translate simple literal dropdowns to exact allowed lists enforced at review/save; disclose omission of the spreadsheet control and styling. Block if actual controls, formatting or computation are mandatory. No arbitrary workbook fidelity.
+6. Emit UTF-8 CSV with comma, doubled quotes, quoting for comma/quote/CR/LF and final CRLF. Reject dangerous spreadsheet prefixes (`=`, `+`, `-`, `@` after leading whitespace/control) in CSV including headers; never silently prefix values. Preserve BP's accepted golden outputs; flag newly unsafe unsaved rows for correction, never rewrite history. XLSX uses a fresh single-sheet package with escaped inline text, explicit blank coordinates, preserved spaces and no formula nodes. Reject invalid XML characters. Validate both formats against the ordered grid, not spreadsheet display coercion.
+
+## Daily use
+
+- Keep `GET /etsy/orders` and legacy `/drafts`, `/file-exports`, `/batches` behavior. Legacy confirmation must reject changed quantity against refreshed Etsy facts; legacy file quantity is the Owner's single declared positive line quantity. No route may grant a second membership. Do not change old CSV response types to mixed formats.
+- `POST /runs` creates an Etsy-only draft from `{shopId,expectedConnectionRevision,selection:[{receiptId,transactionId}]}`. `GET /runs/{id}` resumes. `PATCH /runs/{id}` accepts `{expectedRevision,selection,groups}` with ordered whole-line assignments, manual overrides and edits by transaction/position. Reject overlaps, unexpected items, missing selected members and quantity changes. Return `{runId,revision,selection,groups,issues}`. `POST /runs/{id}/preview` with `{expectedRevision}` continues bounded source reads; return `202` with remaining count or `200` with revision, per-group bindings, grid, digest and issues. Preserve explicit template selection when multiple are active. Recheck facts at confirmation using the legacy bounded validation window; expiry requires review.
+- **File source:** no run, preview or eligibility request containing imported data before consent. Resolve using fetched definitions locally. Show duplicate status only when known; authoritative membership check at save. Do not upload raw files, unselected rows, source-only fields or edit history. The server validates final values, pinned definitions, protected positions, quantity and identity, not provenance of private file facts. Explain this limit before consent.
+- `POST /operations` is one confirmation. Supply `operationId`, `shopId`, `source` (`etsy`, `csv`, `xlsx`), `connectionRevision` and ordered `groups`. Etsy adds `runId,expectedRevision`; groups reference the server preview by `groupId,gridDigest` without client cells. File groups instead carry final rows and bindings as below. Compute `gridDigest` as lowercase SHA-256 of UTF-8 JSON `[headers,rows]` with rows as arrays of strings in display order, no whitespace or normalization. Server reconstructs headers from version, compares exact dimensions and digest, and serializes that same grid only. An unconfirmed alternative layout is never substituted.
+
+```json
+{
+  "operationId":"24c970db-c29c-4170-b611-d8fa6cb07001","shopId":"71","source":"csv","connectionRevision":4,
+  "groups":[{
+    "groupId":"art-1","supplierId":"1e784ef1-4ac2-4632-80f3-53cd0795488e","supplierRevision":3,
+    "assignmentRevision":2,"configurationRevision":5,"versionId":"3cca1974-f84e-4bf9-b22f-d466cd6aee55",
+    "gridDigest":"f96c29d3a0984e1ea6682dc3b894a0066526b40b72fa4b055fc8603a7772a7e5",
+    "rows":[{"receiptId":"8042","transactionId":"102","quantity":5,"cells":["","A3-07","5",""]}]
+  }]
+}
+```
+
+### Receipts, retry and retrieval
+
+Reserve the entire disjoint manifest before processing. Hash a fixed-order representation of source, shop, revisions, ordered groups, bindings, edits or final values and IDs; ignore object key order, never array order. A matching workspace/key and digest returns prior results or continues only pending work under the same key. Changed content returns `409 revision_conflict`. Authorize before replay, then return already committed results before stale checks. Do not cache request bodies. Use bounded requests to advance pending groups under one Owner action; no worker service.
+
+`GET /operations/{operationId}` reads state. `POST /operations` returns `202` while pending and `200` for settled results, including partial failure. Example result body (group IDs are run-local labels):
+
+```json
+{"operationId":"24c970db-c29c-4170-b611-d8fa6cb07002","groups":[{"groupId":"bp-1","state":"saved","outputId":"3171989e-ebfc-4db3-acd1-11fbad9ffb94"},{"groupId":"art-1","state":"failed","code":"stale_preview"}]}
+```
+
+This separate mixed example requires both groups in the original manifest. Recovery never requires the lost import or exact request body.
+
+1. After consent and size preflight, obtain an opaque key from `POST /operation-keys` with `{"shopId":"71"}`. Return `{"operationId":"24c970db-c29c-4170-b611-d8fa6cb07001"}`. Record issuance scoped to authenticated workspace, Owner and shop, without reserving items or storing import facts. Before sending `POST /operations`, persist only that key in session storage; if storage fails, do not submit. Reject unissued, closed or out-of-scope keys. Issuance alone cannot save anything.
+2. After timeout or reload, read status by key. If the key was lost, `GET /operations?shopId=71` must include every unresolved issued key for this Owner, including unreserved keys, and recent receipts. Reconcile each by key, never by matching filenames or guessing which request won. Use `GET /outputs?shopId=71` for originals. An absent response, `404` or elapsed time never authorizes a fresh save. Restore authorized access first if unavailable.
+3. If still unreserved, `POST /operations/{operationId}/close-unseen` with `{"shopId":"71"}` serializes against reservation under the same workspace lock. If closure wins, persist a terminal fence rejecting every late submit. If reservation wins, return actual receipts, not a cancellation claim. For pending groups use `POST /operations/{operationId}/groups/{groupId}/close` with `{"expectedState":"pending"}` under that lock: return an existing success or atomically fail and fence the pending attempt. Check the fence again at commit. Repeating either close returns the recorded outcome.
+4. Replay identical content only when still available and the key is open. Otherwise retrieve successes and allow a new selection only after definitive closure or failure. Clear the tab key on settlement or session change; never persist imported rows, identifiers, grid digests or request bodies in browser storage.
+
+After a definite failure, review again and send a new operation ID with `retryOf:{operationId,groupId}` on the affected group only. Require the original failed identity set and a single successor per attempt. If deferring part, explicitly start a fresh selection for eligible lines; membership still wins. Never include successful siblings. A lost download repeats only retrieval.
+
+`GET /outputs?shopId=71&limit=20` returns cursor-paged legacy and dynamic summaries (kind, id, time, supplier, version if known, counts, digest). `GET /outputs/{id}` returns authorized immutable detail and membership; `GET /outputs/{id}/file` returns original CSV/XLSX attachment with safe generated filename, exact content type, size and SHA-256. Legacy IDs resolve to existing bytes. Download all uses the successful receipt list, fetches each authorized original in order, verifies hashes and packages a bounded local ZIP with unique output-ID filenames. List omitted failures and stop on access loss; do not report partial retrieval as complete.
+
+### Bounds and errors
+
+The browser, BFF and Nest enforce **512 KiB per complete UTF-8 JSON request**, including all groups together, identifiers, bindings, digests, escaping and envelope. Preflight the final serialized shape using a fixed-width UUID before issuing a key and check the actual request again before submit. Enforce **2 MiB per complete response** (including all groups and metadata) and **2 MiB per individual output**. Bound actual bytes, not just advertised lengths. Reject an oversized manifest before reservation; preflight preview and maximum receipt sizes before writes and check rendered file bytes before each group commits. Identify the exceeded limit and ask the Owner to reduce the selection; never silently split, truncate or drop a group. A transport failure after submission still requires reconciliation.
+
+At most 20 selected lines, 2,048 characters per cell. Page directory, history and operation lists by opaque scope-bound cursor; each page and definition must fit one response. Download originals separately. Cap the local ZIP at 20 entries, 40 MiB aggregate original bytes and 40 MiB final archive including overhead. Stop before exceeding either byte budget, offer individual downloads and release buffers on completion or cancellation. Reject malformed MIME, unexpected redirects, unknown response shapes or length/hash mismatch; never retry a save for download failure.
+
+Request failures use `{code,requestId}`; group issues use bounded codes and positions. `400 invalid_request` (including malformed IDs), `401 unauthenticated`, `403 forbidden`, `404 not_found` for inaccessible resource IDs, `409 revision_conflict | stale_preview | already_exported | code_taken | connection_changed`, `413 too_large` for proposed operation preflight, `422 invalid_export | unsafe_template | template_required`, `503 upstream_unavailable` (reconcile writes). Existing ingress may reject oversize as 400 before dispatch. A malformed manifest fails before effects; group-specific stale or duplicate findings after reservation settle only that group. See [race invariants](../data-model.md).
