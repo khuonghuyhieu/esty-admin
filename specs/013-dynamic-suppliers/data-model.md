@@ -19,7 +19,7 @@ For each missing chain create exactly one built-in BP supplier, v1 template, imm
 
 ## Runtime access
 
-These are separate permission deltas, not separate runtime roles. Under the [combined option](plan.md#access-rollout), `app_runtime` acquires both approved writer capabilities at commit, regardless of route activation order. Use separate transitions if PR9 access must follow hosted PR7 verification.
+These are additive permission deltas, not separate runtime roles. In the [single maintenance packet](plan.md#access-rollout), migration 8 installs bootstrap and reader access; migration 9 adds both writer deltas. Eight is never a committed deployment target. Compare the exact combined ACLs inside the transaction and again in independent postflight. At commit `app_runtime` has all three deltas, even before the APIs exist. Disabled routes do not restrict SQL authority. The exclusions below describe each delta in isolation; test each separately and the union against its own allowlist. If early authority is unacceptable, block the packet.
 
 Proposed incremental `app_runtime` ceiling, not grants. Keep `app_operator` limited to existing duties. Derive exact columns from reviewed queries including joins, locks and `RETURNING`; deny everything else. The [role inspector](../../apps/api/scripts/app-roles.ts) has a fixed foundation allowlist, not supplier provisioning. Preserve historical checks; require a version-specific effective privilege comparison including existing BP and Etsy rights, table and column access, inherited/PUBLIC rights and callable functions. Reject missing or excess rights, grant options and privilege escalation.
 

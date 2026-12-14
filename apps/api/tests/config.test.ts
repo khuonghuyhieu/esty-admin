@@ -12,7 +12,7 @@ import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDi
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
 import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
 import { assertAppManifest, assertTeamTransitionManifest, assertProvisioningManifest, readyHistory } from '../src/config/schema-transition.js';
-import { bpReaderTransition, fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
@@ -373,7 +373,7 @@ test('Team transition manifest refuses checksum, order, missing and additional m
   ]) assert.throws(() => assertTeamTransitionManifest(manifest));
 });
 
-test('current strict seven provisioning requires exact registered authority without reviving historical bridges', () => {
+test('current strict nine provisioning requires exact registered authority without reviving historical bridges', () => {
   assertProvisioningManifest(migrationManifest);
   const historical=migrationManifest.slice(0,5), names=migrationManifest.map(row=>row.name);
   assertProvisioningManifest(historical);
@@ -495,13 +495,13 @@ test('hosted Team authority binds the raw secret and explicit strict-current pro
     APP_ACCOUNT_PROVISIONING_KEY: values.APP_ACCOUNT_PROVISIONING_KEY }), ConfigurationError);
   assert.throws(() => parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }), ConfigurationError);
 });
-test('only attested seven can bridge; strict eight refuses bridge configuration', async t => {
+for (const transition of [bpReaderTransition, supplier79Transition]) test(`${transition.mode} requires attested hosted-v1 on seven`, async t => {
   const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production',
-    APP_SCHEMA_MODE: bpReaderTransition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    APP_SCHEMA_MODE: transition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_reader_canary' };
   const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
   const seven = await historicalTeamRuntime(t, false, 7);
-  assert.equal(seven.parseConfig(bound).schemaMode, bpReaderTransition.mode);
+  assert.equal(seven.parseConfig(bound).schemaMode, transition.mode);
   assert.throws(() => parseConfig(bound), /exact seven-entry/);
   const six = await historicalTeamRuntime(t, false, 6);
   assert.throws(() => six.parseConfig(bound), /exact seven-entry/);
@@ -510,10 +510,12 @@ test('only attested seven can bridge; strict eight refuses bridge configuration'
     { VERCEL_ENV: 'preview' }, { API_RUNTIME: 'local' }, { APP_FOUNDATION_ENABLED: 'false' }]) {
     assert.throws(() => seven.parseConfig({ ...bound, ...patch }));
   }
-  const eight = migrationManifest;
-  assertProvisioningManifest(eight);
+  const strict = { ...values, APP_SCHEMA_MODE: 'strict' };
+  assert.equal(parseConfig({ ...strict, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(strict) }).schemaMode, 'strict');
+  const eight = migrationManifest.slice(0, 8);
+  assert.throws(() => assertProvisioningManifest(eight));
   assert.throws(() => assertProvisioningManifest([...eight.slice(0,7), { ...bpReaderTransition.migration, sha256: '0'.repeat(64) }]));
-  assert.equal(readyHistory(eight, eight.map(row => row.name), bpReaderTransition.mode), false);
+  assert.equal(readyHistory(eight, eight.map(row => row.name), transition.mode), false);
 });
 
 test('supplier bridge requires exact packaged six, production provisioning and a distinct configuration commitment', async t => {

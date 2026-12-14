@@ -32,4 +32,16 @@ export const bpReaderTransition = Object.freeze({
   }),
 });
 
-export const transitions = Object.freeze([fulfillmentTransition, supplierTransition, bpReaderTransition]);
+// Both pending migrations commit together. Eight is not a live bridge endpoint.
+export const supplier79Transition = Object.freeze({
+  compatibility: 'supplier-7-to-9',
+  mode: 'supplier-schema-7-to-9-bridge',
+  beforeDigest: supplierTransition.targetDigest,
+  targetDigest: '17d5dbc2e6b3e593cdece47f463e97f46e525847ab255ce87fed034b364a4f7d',
+  migrations: Object.freeze([bpReaderTransition.migration, Object.freeze({
+    name: '1796860800003-supplier-writers',
+    sha256: 'bcfa6cabcc851f67f2e876b49b28a803fbcf766f1c6dbbf20fecd81f143be4ac',
+  })]),
+});
+
+export const transitions = Object.freeze([fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition]);
