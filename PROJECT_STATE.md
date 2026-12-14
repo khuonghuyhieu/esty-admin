@@ -1,5 +1,12 @@
 # Current handoff
 
+Feature 013 — Dynamic Supplier & Fulfillment (#60 baseline): [mixed order](specs/013-dynamic-suppliers/user-flow.md) · [decisions](specs/013-dynamic-suppliers/spec.md) · [proposed plan](specs/013-dynamic-suppliers/plan.md) · [tasks](specs/013-dynamic-suppliers/tasks.md) · [PR dependency map](specs/013-dynamic-suppliers/tasks.md#pr-dependency-map). Separate uncommitted worktrees only; no integrated checks on merged code or hosted release. Dependent frontend merges require verified hosted APIs.
+
+- PR1: 39 API, 46 web and 30 synthetic E2E tests passed locally. T002: `fflate` review only.
+- PR2: 39 isolated local six-to-seven database tests passed; the subsequent Etsy revision isolation rerun passed.
+- PR3: after the header-order fix, 3 serializer and 47 web tests, codegen and typecheck passed.
+- Coordinator verified no file overlaps and matched all 63 headers and 15 populated positions to the DB seed. PR2 candidate SHA-256: seven-entry manifest `0af05c601f7ce3a6eaaed3915f8318d1c616034342fe58e87f383ff157d5ae14`; migration `148f9565099eedf5513026e01fddb1bc353a5bee419e324ef50e0a918a4bc467`.
+
 ## Orders inline export — READY_FOR_REVIEW
 
 ### Complete Save CSV output sheet
