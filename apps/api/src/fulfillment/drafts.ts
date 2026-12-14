@@ -4,7 +4,7 @@ import { AppError } from '../app-foundation/application/errors.js';
 import { record, uuid } from '../app-foundation/application/validation.js';
 import { etsyId } from '../etsy/provider.js';
 import { EtsyService } from '../etsy/service.js';
-import { fields, receiptFields, revision, text, list } from './configuration.js';
+import { fields, isPurchasedField, receiptFields, revision, text, list } from './configuration.js';
 import type { Field, Schema } from './configuration.js';
 import { selectionInput } from './etsy-source.js';
 import { FulfillmentRepository, type StoredDraft } from './repository.js';
@@ -51,6 +51,8 @@ export class FulfillmentDrafts {
         const edit = record(raw,['receiptId','transactionId','field','value']);
         if (typeof edit.receiptId !== 'string' || typeof edit.field !== 'string' || !fields.includes(edit.field as Field)) throw new AppError('invalid_request');
         const field = edit.field as Field, receiptId = etsyId(edit.receiptId);
+        // Null explicitly reconciles an old override without losing unrelated corrections.
+        if (isPurchasedField(field) && edit.value !== null) throw new AppError('invalid_request');
         const transactionId = edit.transactionId === null ? null : typeof edit.transactionId === 'string' ? etsyId(edit.transactionId) : '';
         if (receiptFields.includes(field) !== (transactionId === null) || !selected.some(row => row.receiptId === receiptId && (transactionId === null || row.transactionId === transactionId))) throw new AppError('invalid_request');
         const value = edit.value === null ? null : text(edit.value,2048,true), key = `${receiptId}/${transactionId}/${field}`;

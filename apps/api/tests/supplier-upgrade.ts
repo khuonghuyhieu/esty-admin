@@ -7,6 +7,7 @@ import { expectedMigrations } from '../src/generated/migrations.js';
 import { supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { bpLayout } from '../src/fulfillment/layout.js';
 import { strictDatabaseFixture } from './etsy-fixture.js';
+import { exportClaims } from '../src/fulfillment/repository.js';
 
 export async function supplierUpgrade(t: TestContext) {
   const { client, database } = await strictDatabaseFixture(t);
@@ -73,6 +74,15 @@ export async function supplierUpgrade(t: TestContext) {
     UPDATE supplier_groups SET state='saved',output_id='${output}';
     COMMIT`);
   await claim(max,output,null);
+  await client.query('SET ROLE app_runtime');
+  const ids = ['9007199254740993','9223372036854775806',max];
+  const claims = await exportClaims(client,w,'8',ids);
+  assert.equal(claims.get(ids[0]!),batch);
+  assert.equal(claims.get(ids[1]!),undefined);
+  assert.equal(claims.get(max),null);
+  assert.equal((await exportClaims(client,randomUUID(),'8',ids)).size,0);
+  assert.equal((await exportClaims(client,w,'9',ids)).size,0);
+  await client.query('RESET ROLE');
   await assert.rejects(legacy(max),{code:'23505'});
   await assert.rejects(claim('2',output,null),{code:'23505'});
   await assert.rejects(claim('4',null,null),{code:'23514'});

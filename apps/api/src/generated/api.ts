@@ -1,5 +1,22 @@
 // Generated from feature 001 OpenAPI. Run api:codegen; do not edit.
 export interface paths {
+    "/v1/app/fulfillment/suppliers/bp/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only immutable BP v1 CSV layout for the current workspace. No assignment or provider request required. */
+        get: operations["getFulfillmentBpLayout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/fulfillment/suppliers/bp/assignment": {
         parameters: {
             query?: never;
@@ -1727,6 +1744,28 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getFulfillmentBpLayout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description BP v1 layout */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentBpLayout"];
+                };
+            };
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
     getFulfillmentAssignment: {
         parameters: {
             query?: never;

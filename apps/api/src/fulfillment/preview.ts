@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { fields, receiptFields, resolveMapping, httpsAsset, decodeLabel } from './configuration.js';
+import { fields, isPurchasedField, receiptFields, resolveMapping, httpsAsset, decodeLabel } from './configuration.js';
 import type { Edit, Row, Field, Schema } from './configuration.js';
 import type { Configuration } from './repository.js';
 import { itemVariants } from './etsy-source.js';
@@ -54,7 +54,8 @@ export function projectItem(source: SourceItem, config: Configuration, edits: Ed
   for (const field of fields) {
     const edit = edits.find(edit => edit.receiptId === source.receiptId && edit.field === field
       && edit.transactionId === (receiptFields.includes(field) ? null : source.transactionId));
-    const manual = edit !== undefined && edit.value !== null;
+    const protectedField = isPurchasedField(field);
+    const manual = !protectedField && edit !== undefined && edit.value !== null;
     const value = manual ? edit.value! : values[field];
     row.cells[field] = {value,source:manual ? 'manual' : ['E','O'].includes(field) ? 'configuration' : 'etsy'};
     let issue = fieldIssue(field,value);
@@ -64,6 +65,7 @@ export function projectItem(source: SourceItem, config: Configuration, edits: Ed
           : ['G','H','J','K','L','M'].includes(field) ? 'missing_etsy_shipping' : 'missing_etsy_value');
     }
     if (!manual && conflicts.has(field)) issue = 'invalid_value';
+    if (protectedField && edit?.value != null && edit.value !== value) issue = 'invalid_value';
     if (issue) row.issues.push({field,code:issue});
     if (field === 'H' && shipping.second_line && !manual && !additionalAddressIncluded) row.issues.push({field,code:'additional_address'});
   }

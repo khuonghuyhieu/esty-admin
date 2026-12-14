@@ -5,11 +5,17 @@ import { FulfillmentService } from './service.js';
 import { exportDraft } from './export.js';
 import { diagnosePreview } from './preview-diagnostics.js';
 import { exportFile } from './file-export.js';
+import { bpLayout } from './layout.js';
 
 @Controller('v1/app/fulfillment')
 @UseGuards(AppAuthGuard)
 export class FulfillmentController {
   constructor(private readonly service: FulfillmentService) {}
+  @Get('suppliers/bp/layout')
+  layout(@Req() req: AppRequest) {
+    const {identity,signal} = requestContext(req);
+    return this.service.repo.transaction(identity,signal,async () => bpLayout);
+  }
   @Get('suppliers/bp/assignment')
   assignment(@Req() req: AppRequest) { const {identity,signal} = requestContext(req); return this.service.assignment(identity,signal); }
   @Put('suppliers/bp/assignment')

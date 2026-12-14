@@ -12,9 +12,16 @@ export interface Configuration {
 export interface StoredDraft {
   view: Schema['FulfillmentDraft'];
   facts: Record<string, string>;
-  validation: { key: string; revision: number; startedAt: number; checked: string[] } | null;
+  validation: { key: string; revision: number; startedAt: number; checked: string[]; version?: 2 } | null;
   importedFacts?: ImportedFact[];
   fileExportRequestSha256?: string;
+}
+// Missing means available; null means a non-BP output owns the exact transaction.
+export async function exportClaims(client: Pick<PoolClient,'query'>, workspace: string, shop: string, ids: string[]) {
+  const prior = await client.query<{transaction_id:string;batch_id:string|null}>(
+    'SELECT transaction_id,batch_id FROM app_private.bp_export_memberships WHERE workspace_id=$1 AND shop_id=$2 AND transaction_id=ANY($3::bigint[])',
+    [workspace,shop,ids]);
+  return new Map(prior.rows.map(row => [row.transaction_id,row.batch_id]));
 }
 export class FulfillmentRepository {
   constructor(readonly workspaceId: string, readonly database: AppDatabase) {}

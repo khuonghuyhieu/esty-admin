@@ -11,6 +11,7 @@ export function fulfillmentIngress(request: IncomingMessage & {body?:unknown}, r
   if (parts.length > 2 || /%(?![a-f0-9]{2})/i.test(raw) || Buffer.byteLength(raw)>4096 || new Set(keys).size !== keys.length
     || !/^\/v1\/app\/fulfillment\/[a-z0-9/-]+$/.test(parts[0] ?? '')
     || (request.method !== 'GET' && keys.length)) {fail();return;}
+  if (/^\/v1\/app\/fulfillment\/suppliers\/bp\/layout\/?$/.test(parts[0]!) && request.method !== 'GET') {fail();return;}
   const queryPaths: Record<string,true> = {'/v1/app/fulfillment/etsy/orders':true,'/v1/app/fulfillment/batches':true,'/v1/app/fulfillment/suppliers/bp/catalog':true};
   if (keys.length && !Object.hasOwn(queryPaths,parts[0]!)) {fail();return;}
   if (!['POST','PUT','PATCH'].includes(request.method ?? '')) {
