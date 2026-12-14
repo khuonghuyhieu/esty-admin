@@ -2,6 +2,36 @@
 
 [GitHub Actions deployment guide](#current-be-manual-release-guide) · [T302 and T308 acceptance](#t302-and-t308-acceptance)
 
+## Supplier seven-to-nine bridge (one maintenance release)
+
+Verify exact strict seven and its accepted deployment lineage first. This source packages strict nine. Install the bridge only from its independently approved historical seven-entry artifact, never from this build. For a separately approved **BE Deploy** (protected main, current schema only, no SQL), use the existing selectors below in their respective configuration stores, not as a migration command:
+
+```sh
+# Controller
+BE_SCHEMA_COMPATIBILITY=supplier-7-to-9
+BE_DELIVERY_SCHEMA_SHA256=0af05c601f7ce3a6eaaed3915f8318d1c616034342fe58e87f383ff157d5ae14
+BE_ACCOUNT_PROVISIONING_MODE=hosted-v1
+# Runtime
+APP_SCHEMA_MODE=supplier-schema-7-to-9-bridge
+APP_ACCOUNT_PROVISIONING_MODE=hosted-v1
+```
+
+Recompute and independently approve the actual runtime commitment and exact CI artifact. Verify private protected live/ready mode, provisioning and digest headers, alias and accepted ID. Freeze routine delivery and writes. Only seven and nine are ready; eight is an internal transaction checkpoint, never a starting point or rollback target.
+
+Use this separately reviewed nine-entry successor and fresh artifact approval for **one BE maintenance** `versioned-migration` under release exclusion. Clear `BE_SCHEMA_COMPATIBILITY`, restore `APP_SCHEMA_MODE=strict`, renew the runtime commitment and set `BE_DELIVERY_SCHEMA_SHA256=17d5dbc2e6b3e593cdece47f463e97f46e525847ab255ce87fed034b364a4f7d`. Bind the packet to the accepted combined bridge ID, revision, artifact and configuration, controller, producer, inputs, compatibility, recovery and window. Apply `1796860800002-bp-bootstrap-reader.mjs` then `1796860800003-supplier-writers.mjs` in one transaction. Recheck the same bridge before and after SQL. Require both capability approvals before starting: writer privileges take effect together at commit, not at API activation. Keep dynamic routes disabled. Require a committed report with both ordered hashes and an independent connection verifying exact durable history and effective ACLs before promotion.
+
+On unknown commit, partial evidence or mismatch, hold the journal and stop. Never auto-retry or promote. Independently reconcile history and effective ACLs before considering any newly approved retry. Eight is not recoverable by running nine alone. If nine committed, do not replay SQL.
+
+Verify protected strict readiness, hosted-v1, runtime digest, alias and the same accepted deployment ID. Only then resume **BE Deploy** (current schema only) with strict nine, unchanged privileges, no compatibility selector or migration packet, and fresh artifact approval.
+
+Local source checks (Node 24, no database):
+
+```sh
+cd apps/api
+npm run codegen:check && npm run typecheck && npm run build
+node --test build/tests/{config,http,startup,ci,release,artifact}.test.js tests/hosted-config.test.mjs
+```
+
 ## Supplier six-to-seven bridge (separate approvals required)
 
 1. Keep routine six-entry releases strict. Before merging the seven-entry source, obtain fresh protected-main CI and artifact approval for the six-entry bridge. With a verified strict-six predecessor, use **BE Deploy** (current schema only, no SQL), `BE_SCHEMA_COMPATIBILITY=supplier-6-to-7`, `APP_SCHEMA_MODE=supplier-schema-bridge`, both provisioning modes `hosted-v1`, and `BE_DELIVERY_SCHEMA_SHA256=c17bf1adeea6a77cfd8f9d91d098824e5877a441d6967fffc98ee3a67dd57c7c`. Recompute and independently approve the actual-value runtime digest. Verify protected live/ready, private provisioning and mode headers, accepted deployment ID and alias. Bridge readiness alone does not identify which history is live.
