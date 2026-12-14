@@ -30,7 +30,7 @@ import { dynamicClient } from '../../web/src/features/fulfillment/dynamic-client
 const origin = 'http://127.0.0.1:34931', api = 'http://127.0.0.1:4319';
 const web = new URL('../../web/', import.meta.url);
 
-async function startNext(t, technicalKey, accessToken) {
+async function startNext(t, technicalKey, accessToken, userId, workspace) {
   const env = { APP_SESSION_MODE: 'local', APP_ORIGIN: origin, APP_API_ORIGIN: api, APP_AUTH_URL: api,
     APP_AUTH_API_KEY: 'synthetic-auth', APP_API_TECHNICAL_KEY: technicalKey,
     APP_SESSION_COOKIE_KEY: randomBytes(32).toString('base64url') };
@@ -45,6 +45,12 @@ async function startNext(t, technicalKey, accessToken) {
   const ready = Promise.withResolvers();
   next.stdout.on('data', chunk => { if (/ready in/i.test(String(chunk))) ready.resolve(); });
   await Promise.race([ready.promise, exited.then(() => { throw new Error('Next exited before readiness'); })]);
+  // Keep Chromium optional for the default API-only test environment.
+  if (process.env.SUPPLIER_BROWSER_E2E === '1') {
+    const { withSupplierBrowser, publishSupplier } = await import('../../web/tests/supplier-preview/live.mjs');
+    await t.test('browser publishes a supplier template and reloads the saved version', () =>
+      withSupplierBrowser({ origin, api, cookie, userId, workspace }, publishSupplier));
+  }
   // Node has no browser cookie jar or relative fetch. Keep every request on the production Next listener.
   const transport = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (path, init) => {
@@ -154,7 +160,7 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
     app.useGlobalFilters(new AppErrorFilter());
     try {
       await app.listen(4319, '127.0.0.1');
-      const client = await startNext(t, key, owner.sessionId);
+      const client = await startNext(t, key, owner.sessionId, owner.userId, workspace);
       const version = await publish(client, randomUUID());
       await mixedExport(client, version);
     } finally { await app.close(); }
