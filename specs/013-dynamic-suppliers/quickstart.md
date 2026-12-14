@@ -16,6 +16,14 @@ npm run test:e2e --workspace=@esty-admin/web -- fulfillment.spec.ts
 
 The normal browser run uses synthetic responses. Separately exercise the local integrated profile in `apps/web/tests/e2e/fulfillment-live.ts` with the production web build, Nest and disposable PostgreSQL together, as provisioned by the future runner task. A skipped profile is not integration proof. Do not point either profile at real Etsy.
 
+## Database-first rehearsal
+
+Follow the [access rollout](plan.md#access-rollout) and [role matrix](data-model.md#runtime-access) on disposable fixtures only. Prove execution and setup separately and together, including forbidden operations. These isolated permission tests are not release targets.
+
+1. Start at strict seven. Exercise the SQL-free `supplier-7-to-9` bridge (`supplier-schema-7-to-9-bridge`) against exact seven and nine; reject eight, reordered entries, hash drift and stale predecessors.
+2. Run one maintenance packet with 8 then 9 in one transaction. Inject a migration 9 failure and an ACL mismatch separately; require unchanged seven history, data and privileges in both cases. On success verify effective ACLs before commit and independently recheck committed history and rights as part of postflight. Check BP gap repair, future bootstrap and unchanged legacy bytes.
+3. Verify bridge identity across maintenance, then strict nine with bridge mode cleared. Confirm both writer capabilities already exist while new routes remain unavailable. Rehearse later API releases without SQL or ACL changes. Local evidence does not authorize maintenance, activation or dependent UI merges.
+
 ## Acceptance matrix
 
 1. **US1 / SC-01.** Capture settings, revisions, edits, memberships and original hashes before upgrade. Resume existing drafts and pending confirmation. Compare every BP A–BK header and cell, including 48 blanks, long quoted UTF-8, commas and newlines, to parsed CSV from Etsy, CSV and XLSX. Check AO, O and Q source differences, back/edit, one save and automatic download. Confirm unchanged originals after rollback to compatibility mode.

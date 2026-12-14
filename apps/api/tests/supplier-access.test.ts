@@ -2,6 +2,9 @@
 // Register only in the owned runner's test worker, not its parent or test dispatcher.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { Client, Pool } from 'pg';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
@@ -50,9 +53,12 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
     await runner({ dbClient: client, dir: migrationsDirectory, direction: 'up', count: 1,
       migrationsTable: 'foundation_migrations', schema: 'public', verbose: false });
     await client.query('SET search_path=app_private,public');
-    const seven = expectedMigrations.slice(0,7);
-    assert.deepEqual((await migrationStatus(database)).applied,seven);
-    await t.test('bootstrap and rollback',supplierBootstrap);
+    const seven = expectedMigrations.slice(0,7), eight = expectedMigrations.slice(0,8);
+    const directory = await mkdtemp(join(tmpdir(),'bp-reader-eight-'));
+    t.after(() => rm(directory,{ recursive:true }));
+    for (const name of eight) await copyFile(join(migrationsDirectory,`${name}.mjs`),join(directory,`${name}.mjs`));
+    assert.deepEqual((await migrationStatus(database,directory)).applied,seven);
+    await t.test('bootstrap and rollback',child => supplierBootstrap(child,directory));
     const seeds = await client.query(`SELECT s.workspace_id,s.id,v.id AS version FROM suppliers s
       JOIN supplier_templates t ON (t.workspace_id,t.supplier_id)=(s.workspace_id,s.id)
       JOIN supplier_versions v ON (v.workspace_id,v.template_id,v.id)=(t.workspace_id,t.id,t.current_version_id)
@@ -93,7 +99,7 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
       await client.query('ROLLBACK');
       for (const options of [{ target:'supabase:abcdefghijklmnopqrst' }, { expectedBefore:seven.slice(0,6) },
         { expectedBefore:[...seven].reverse() }]) {
-        const refused = await runMigrations(database,options);
+        const refused = await runMigrations(database,{directory,...options});
         assert.equal(refused.stage,'assets');
         assert.equal(refused.database_outcome,'not_started');
         assert.deepEqual(refused.attempted,[]);
@@ -110,19 +116,19 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
         ['GRANT app_operator TO app_runtime','REVOKE app_operator FROM app_runtime'],
       ] as const) {
         await client.query(change);
-        const refused = await runMigrations(database,{expectedBefore:seven});
+        const refused = await runMigrations(database,{directory,expectedBefore:seven});
         assert.equal(refused.database_outcome,'not_started',change);
         assert.deepEqual(refused.attempted,[]);
         assert.deepEqual(refused.after,seven);
         await client.query(restore);
       }
-      const report = await runMigrations(database,{expectedBefore:seven});
+      const report = await runMigrations(database,{directory,expectedBefore:seven});
       assert.equal(report.result,'success');
       assert.equal(report.database_outcome,'committed');
       assert.equal(report.manifest_digest,bpReaderTransition.targetDigest);
       assert.deepEqual(report.before,seven);
       assert.deepEqual(report.attempted,[{...bpReaderTransition.migration,outcome:'applied_committed'}]);
-      assert.deepEqual(report.after,expectedMigrations);
+      assert.deepEqual(report.after,eight);
       await verifyReaderRoles(client,true);
       await t.test('database access accepts PUBLIC defaults or restricted CONNECT without delegation', async () => {
         const db = `"${database.database}"`;
@@ -158,7 +164,7 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
         await assert.rejects(verifyReaderRoles(client,true), /role contract differs/);
         await client.query('ROLLBACK');
       }
-      assert.deepEqual((await migrationStatus(database)).applied,expectedMigrations);
+      assert.deepEqual((await migrationStatus(database,directory)).applied,eight);
       assert.deepEqual((await client.query(`SELECT attname FROM pg_attribute
         WHERE attrelid='supplier_outputs'::regclass AND attnum>0 AND NOT attisdropped
           AND has_column_privilege('app_runtime',attrelid,attnum,'SELECT') ORDER BY attnum`)).rows.map(row => row.attname),
