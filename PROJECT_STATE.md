@@ -1,5 +1,7 @@
 # Current handoff
 
+Feature 013 access planning after #68 and #71 (merged; source baseline `e31ebdc`): [proposed sequencing and owner decisions](specs/013-dynamic-suppliers/plan.md#access-rollout) · [permission boundaries](specs/013-dynamic-suppliers/data-model.md#runtime-access). The fixture demonstrates a post-seven bootstrap gap and a temporary download grant, not a deployed fix or rollback API. Keep legacy BP available; no dynamic writes. Seed repair, persistent reader, release transitions and separate PR7/PR9 capabilities remain unapproved. Documentation only; no product checks or hosted action in this pass.
+
 Feature 013 — Dynamic Supplier & Fulfillment (#60 baseline): [mixed order](specs/013-dynamic-suppliers/user-flow.md) · [decisions](specs/013-dynamic-suppliers/spec.md) · [proposed plan](specs/013-dynamic-suppliers/plan.md) · [tasks](specs/013-dynamic-suppliers/tasks.md) · [PR dependency map](specs/013-dynamic-suppliers/tasks.md#pr-dependency-map). PR2 strict-seven checks below cover the local integration at `44b6c2e`, not a hosted release. Dependent frontend merges require verified hosted APIs.
 
 - PR1: 39 API, 46 web and 30 synthetic E2E tests passed locally. T002: `fflate` review only.
