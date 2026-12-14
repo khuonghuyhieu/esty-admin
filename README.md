@@ -2,6 +2,13 @@
 
 [GitHub Actions deployment guide](#current-be-manual-release-guide) · [T302 and T308 acceptance](#t302-and-t308-acceptance)
 
+## Supplier six-to-seven bridge (separate approvals required)
+
+1. Keep routine six-entry releases strict. Before merging the seven-entry source, obtain fresh protected-main CI and artifact approval for the six-entry bridge. With a verified strict-six predecessor, use **BE Deploy** (current schema only, no SQL), `BE_SCHEMA_COMPATIBILITY=supplier-6-to-7`, `APP_SCHEMA_MODE=supplier-schema-bridge`, both provisioning modes `hosted-v1`, and `BE_DELIVERY_SCHEMA_SHA256=c17bf1adeea6a77cfd8f9d91d098824e5877a441d6967fffc98ee3a67dd57c7c`. Recompute and independently approve the actual-value runtime digest. Verify protected live/ready, private provisioning and mode headers, accepted deployment ID and alias. Bridge readiness alone does not identify which history is live.
+2. Stop routine deployments during the transition. PR2 must separately enable and test hosted-v1 **strict seven** and reject bridge mode. Require new CI and exact artifact approval. Clear the compatibility selector, restore `APP_SCHEMA_MODE=strict`, recompute the commitment and select manifest `0af05c601f7ce3a6eaaed3915f8318d1c616034342fe58e87f383ff157d5ae14`. Only `1796860800001-dynamic-suppliers.mjs` (`148f9565099eedf5513026e01fddb1bc353a5bee419e324ef50e0a918a4bc467`) may follow six. Any drift requires renewed review.
+3. Separately authorize **BE maintenance** versioned migration under release exclusion with the exact accepted bridge ID/revision/artifact/configuration, approved controller, producer, packet, inputs, compatibility, recovery and window. Prove the same predecessor before and after SQL, then verify strict-seven promotion and same-ID acceptance before resuming routine releases. Never migrate from this six-entry artifact.
+4. On failure freeze writes and reconcile journal, alias and DB history before recovery. Do not replay an uncertain operation or downgrade schema. After seven, never revert to strict six. Keep mixed writes off until PR5 compatibility and rollback proof; after mixed writes only a seven-compatible history reader is a rollback target.
+
 ## PR33 integrated six-migration target
 
 The `feat/bp-fulfillment-be` integration combines published c5137bde with exact accepted main d3498bb7 in a deliberately uncommitted merge. It packages the unchanged registered sixth migration and must use final `APP_SCHEMA_MODE=strict` with independently approved hosted-v1. The owner-confirmed five-packaged bridge deployment is the predecessor, not the target runtime. [Parents, conflict decisions, checks and failure disclosures](specs/001-connectivity-foundation/plan.md#pr33-accepted-main-integration).
