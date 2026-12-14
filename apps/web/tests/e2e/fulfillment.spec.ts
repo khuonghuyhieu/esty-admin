@@ -2,7 +2,7 @@ import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 import { readFileSync, lstatSync } from "node:fs";
 import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
-import { FulfillmentFixture, csvHeader } from "./fulfillment-fixture.ts";
+import { FulfillmentFixture, apiGolden, fileGolden } from "./fulfillment-fixture.ts";
 import { finalCsvGrid } from "./final-csv";
 import { fulfillmentLiveTests } from "./fulfillment-live";
 import { syntheticCsv, syntheticFileRows, syntheticWorkbook } from "./etsy-file-fixture";
@@ -32,12 +32,12 @@ async function session(context: BrowserContext, member = false) {
     { name: config.names.session, value: sealCookie(config, "session", { accessToken: member ? `${fixture.accessToken}-member` : fixture.accessToken, refreshToken: fixture.refreshToken, expiresAt: Math.floor(Date.now() / 1000) + 3600, generation: auth.generation }), url: config.origin, httpOnly: true, sameSite: "Lax" },
   ]);
 }
-async function boundary(page: Page, fixture = new FulfillmentFixture()) {
-  await page.route("**/api/app/fulfillment/**", async route => {
+async function boundary(target: Page | BrowserContext, fixture = new FulfillmentFixture()) {
+  await target.route("**/api/app/fulfillment/**", async route => {
     const response = await fixture.respond(route.request().url(), route.request().method(), route.request().postDataJSON() ?? undefined);
     await route.fulfill({ ...response, headers: { "cache-control": "private, no-store" } });
   });
-  await page.route("**/api/app/integrations/etsy", async route => { await route.fulfill(await fixture.respond(route.request().url(), "GET")); });
+  await target.route("**/api/app/integrations/etsy", async route => { await route.fulfill(await fixture.respond(route.request().url(), "GET")); });
   return fixture;
 }
 async function choose(page: Page, fixture: FulfillmentFixture, siblings = true) {
@@ -346,7 +346,8 @@ for (const code of ["already_exported", "stale_preview", "invalid_export", "inva
 });
 
 for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared, restorable and exported per receipt`, async ({ page }, info) => {
-  await boundary(page);
+  const fixture = await boundary(page);
+  fixture.artwork.entries[0].mockupFrontUrl = "https://assets.example.test/file-only.png";
   await page.goto("/fulfillment/new");
   await page.getByLabel("Import Etsy file").check();
   const first = syntheticFileRows[0].with(6, "Color:Natural,Size:M");
@@ -409,11 +410,8 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
   const sheet = await finalCsvGrid(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save & download CSV" }).click();
-  const exported = parseEtsyCsv(readFileSync(await (await download).path(), "utf8"));
-  expect(sheet).toEqual(exported);
-  expect(exported.slice(1).map(row => [row[44], row[40]])).toEqual([
-    ["9100000001", "standard"], ["9100000002", "standard"], ["9100000003", "express"],
-  ]);
+  expect(sheet).toEqual(parseEtsyCsv(fileGolden.toString()));
+  expect(readFileSync(await (await download).path())).toEqual(fileGolden);
 });
 
 test("Owner settings save independently, preserve code01, resolve variants, reject duplicate rules and preview catalog", async ({ page }, info) => {
@@ -555,6 +553,7 @@ test("per-item selection, shared edits, automatic restore, confirmation and byte
   await screenshot(page, info.outputPath("preview.png"));
   await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
   await expect(page.getByRole("region", { name: "Confirm CSV export" })).toBeVisible();
+  expect(await finalCsvGrid(page)).toEqual(parseEtsyCsv(apiGolden.toString()));
   const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save & download CSV" }).click();
   await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
@@ -564,7 +563,8 @@ test("per-item selection, shared edits, automatic restore, confirmation and byte
   await expect(page.getByRole("button", { name: "Confirm CSV export" })).toHaveCount(0);
   const exported = [...fixture.batches.values()].at(-1)!;
   const file = await downloaded; await file.saveAs(info.outputPath("synthetic-owner-review.csv"));
-  const bytes = readFileSync((await file.path())!); expect(bytes.toString()).toBe(exported.csv); expect(bytes.toString().startsWith(csvHeader + "\r\n")).toBe(true);
+  const bytes = readFileSync((await file.path())!);
+  expect(bytes).toEqual(apiGolden);
   expect(exported.detail.batch.orderCount).toBe(1); expect(exported.detail.batch.itemCount).toBe(2);
   fixture.mappings.rules[0].sku = "CHANGED-AFTER-EXPORT";
   await page.getByRole("button", { name: "Back to exports" }).click();
@@ -871,7 +871,8 @@ test("stalled validation waits for explicit continuation with the original key a
 
 for (const source of ["api", "csv", "xlsx"]) {
   for (const failure of ["download", "lost save response"]) test(`${source} recovers ${failure} without a second batch`, async ({ page }) => {
-    const fixture = await boundary(page);
+    // The history popup must see the same saved batch, not the session-only server.
+    const fixture = await boundary(page.context());
     const before = fixture.batches.size;
     if (source === "api") {
       await choose(page, fixture, false);
