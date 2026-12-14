@@ -4,6 +4,24 @@ import type { PickerResponse } from "../../src/features/fulfillment/picker-respo
 
 type S = components["schemas"];
 export const csvHeader = "Name,Email,Lineitem quantity,Lineitem name,Lineitem sku,Reference Sku,Shipping Name,Shipping Address1,Shipping Address2,Shipping City,Shipping Zip,Shipping Province,Shipping Country,Shipping Phone,Design front url,Design back url,Mockup front url,Mockup back url,Design left sleeve,Design right sleeve,Design front oversize,Design back oversize,Design neck,Design pouch pocket,Design hood,Design left hem,Design right hem,Design Yoke,Mockup left sleeve,Mockup right sleeve,Mockup front oversize,Mockup back oversize,Mockup neck,Mockup pouch pocket,Mockup hood,Mockup Left Hem,Mockup Right Hem,Mockup Yoke,Unit Amount,Currency,Shipping method,IOSS Number,Store name,Shipping label file,Reference item id,Production Service,Additional Services,Design Left Front Leg,Design Left Back Leg,Design Right Front Leg,Design Right Back Leg,Mockup Front Legs,Mockup Back Legs,Design Visor,Design Left Side,Design Right Side,Mockup Visor,Mockup Left Side,Mockup Right Side,Design Front Layer,Design Background Layer,Mockup Front Layer,Mockup Background Layer";
+// Frozen #60 records, already escaped. Do not derive these from preview cells or field positions.
+const apiTail = 'SYNTH-NATURAL-M,Tee-Studio_01-BP,Synthetic Recipient,"12 Test Lane, Unit 02",,Sampleville,00123,CA,US,,https://assets.example.test/artwork-01.png,,https://assets.example.test/purchased-mockup.jpg';
+export const apiGolden = Buffer.from([
+  csvHeader,
+  `9007199254741000,,1,Synthetic studio tee 1,${apiTail}${",".repeat(24)}standard,,,,9107199254741000${",".repeat(18)}`,
+  `9007199254741000,,2,Synthetic sibling tote,${apiTail}${",".repeat(24)}standard,,,,9107199254741001${",".repeat(18)}`,
+  "",
+].join("\r\n"));
+
+const fileTail = 'SYNTH-NATURAL-M,Tank-Studio_01-BP,Synthetic Recipient,"12 Example Lane, Unit 02",,Example City,01234,MA,US,,https://assets.example.test/artwork-01.png,,https://assets.example.test/file-only.png';
+export const fileGolden = Buffer.from([
+  csvHeader,
+  `8100000001,,1,"Final file title, ""${"LongText".repeat(80)}""",${fileTail}${",".repeat(24)}standard,,,,9100000001${",".repeat(18)}`,
+  `8100000001,,1,Synthetic pepper tank,${fileTail}${",".repeat(24)}standard,,,,9100000002${",".repeat(18)}`,
+  `8100000002,,1,Synthetic pepper tank,${fileTail}${",".repeat(24)}express,,,,9100000003${",".repeat(18)}`,
+  "",
+].join("\r\n"));
+
 const positions = [0, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 14, 16, 40, 44];
 const id = (n: number) => `12121212-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const variants: S["FulfillmentVariant"][] = [{ name: "Color", value: "Natural" }, { name: "Size", value: "M" }];
