@@ -38,7 +38,8 @@ for (const width of [1440, 390, 360]) test(`Owner reviews and replaces a layout 
   for (const field of ["receiptId", "transactionId", "quantity"]) await expect(select("Field").getByRole("option", { name: field, exact: true })).toHaveCount(1);
   await select("Mapping 3").selectOption("manual"); await button("Use quantity").click(); await select("Mapping 5").selectOption("empty");
   await page.getByLabel(/I approve/).check(); await confirm.check(); await save.click();
-  await expect(alert).toContainText("column 3"); await expect(button("Download test")).toBeDisabled();
+  await button("Download test").click();
+  await expect(alert).toContainText("sample failed validation"); await expect(publish).toBeDisabled();
   await label("Synthetic manual value 3").fill("BLUE"); await expect(confirm).not.toBeChecked();
   await confirm.check(); await save.click(); await button("Cancel review").click(); await expect(publish).toHaveCount(0);
   await expect(confirm).toBeFocused(); await expect(save).toBeDisabled();
@@ -84,10 +85,10 @@ for (const width of [1440, 390, 360]) test(`Owner reviews and replaces a layout 
   await select("Mapping 1").selectOption("fixed"); await select("Value").selectOption("Blue");
   await button("Use quantity").click(); await button("Use sku").click(); await confirm.check(); await expect(save).toBeDisabled();
   await page.getByLabel(/I approve/).check(); await confirm.check(); await save.click();
-  await expect(page.getByText("csv → xlsx")).toBeVisible(); await expect(page.getByText(/#5 Removed/)).toBeVisible();
+  await expect(page.getByText(/Layout changes: .*format/)).toBeVisible(); await expect(page.getByText("#5 · (blank) · Removed")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: info.outputPath(`setup-${width}.png`) });
-  const parts = unzipSync(await download()); expect(strFromU8(parts["xl/worksheets/s0.xml"])).toContain("Blue"); await approve();
+  const parts = unzipSync(await download()); expect(strFromU8(parts["xl/worksheets/sheet1.xml"])).toContain("Blue"); await approve();
   await button("Inspect current version").click(); await expect(page.getByText(/XLSX · Supplier/)).toBeVisible();
   if (width === 1440) {
     await file.setInputFiles({ name: "rules.csv", mimeType: "text/csv", buffer: Buffer.from("Variant,Note," + ",".repeat(12)) });
@@ -100,10 +101,9 @@ for (const width of [1440, 390, 360]) test(`Owner reviews and replaces a layout 
     const rows = page.getByLabel(/Lookup rows/);
     await rows.fill("sizes|sku=POSTER|variantId=007\nsizes|sku= POSTER|variantId=008");
     await confirm.check(); await save.click(); await expect(alert).toContainText("duplicate lookup keys");
-    await rows.fill("sizes|sku=POSTER|variantId=007");
+    await rows.fill("sizes|sku=POSTER-A3-BP|variantId=007");
     await confirm.check(); await save.click();
-    await expect(page.getByText("007", { exact: true })).toBeVisible();
-    await expect(page.getByText("POSTER", { exact: true })).toBeVisible();
+    expect((await download()).toString()).toContain("007,POSTER-A3-BP");
   }
 });
 
@@ -119,16 +119,16 @@ test("receipts cannot cross suppliers, templates or revisions", async ({ page })
   const save = { definition, expectedRevision: 0, baseVersionId: null, mappingsConfirmed: true } as const;
   const examples = { fields: {}, manual: {} };
   const sample = { expectedRevision: 1, sample: "synthetic-order", sampleValues: examples } as const;
-  const a = await port.draft("one", save, examples);
+  const a = await port.draft("one", save);
   const { receipt } = await port.download(a.draftId, sample);
   const publish = { expectedRevision: 1, expectedCurrentVersionId: null, testReceipt: receipt, acceptDiff: true, acknowledgeDownload: true } as const;
   for (const id of ["two", "three"]) {
-    const other = await port.draft(id, save, examples);
+    const other = await port.draft(id, save);
     await port.download(other.draftId, sample);
     await expect(port.publish(other.draftId, publish)).rejects.toThrow("Invalid receipt");
   }
-  await expect(port.draft("one", save, examples)).rejects.toThrow("Stale revision");
-  const next = await port.draft("one", { ...save, expectedRevision: 1 }, examples);
+  await expect(port.draft("one", save)).rejects.toThrow("Stale revision");
+  const next = await port.draft("one", { ...save, expectedRevision: 1 });
   await expect(port.download(a.draftId, sample)).rejects.toThrow("Stale revision");
   await expect(port.publish(a.draftId, publish)).rejects.toThrow("Stale revision");
   const fresh = await port.download(next.draftId, { ...sample, expectedRevision: 2 });
@@ -138,3 +138,88 @@ test("receipts cannot cross suppliers, templates or revisions", async ({ page })
   expect(await port.version(result.versionId)).toEqual(definition);
   await expect(port.publish(next.draftId, accepted)).rejects.toThrow("Unknown or published draft");
 });
+
+test("stale supplier edits require a fresh directory before retry", async ({ page }) => {
+  const probe = await installProbe(page);
+  const id = crypto.randomUUID();
+  const input = { name: "Studio", code: "ART", active: true, expectedRevision: 0 };
+  await probe.supplier(id, input);
+  await page.goto("/");
+  const supplier = page.getByRole("combobox", { name: "Supplier", exact: true });
+  await supplier.selectOption(id);
+  await probe.supplier(id, { ...input, expectedRevision: 1, name: "Other editor" });
+  await page.getByLabel("Supplier name").fill("Local edit");
+  await page.getByRole("button", { name: "Save supplier" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Settings changed");
+  await page.getByRole("button", { name: "Reload settings" }).click();
+  await supplier.selectOption(id);
+  await expect(page.getByLabel("Supplier name")).toHaveValue("Other editor");
+  await page.getByLabel("Supplier name").fill("Reviewed edit");
+  await page.getByRole("button", { name: "Save supplier" }).click();
+  await expect(supplier).toContainText("Reviewed edit");
+});
+
+test("stale draft cannot be tested; reload uses the new management revision", async ({ page }) => {
+  const probe = await installProbe(page);
+  const supplier = crypto.randomUUID(), template = crypto.randomUUID();
+  const metadata = { name: "Studio", active: true, expectedRevision: 0 };
+  await probe.supplier(supplier, { ...metadata, code: "ART" });
+  await probe.template(supplier, template, metadata);
+  await page.goto("/");
+  async function prepare() {
+    await page.getByRole("combobox", { name: "Supplier", exact: true }).selectOption(supplier);
+    await page.getByRole("combobox", { name: "Template", exact: true }).selectOption(template);
+    await page.getByLabel(/Template file/).setInputFiles({ name: "private.csv", mimeType: "text/csv", buffer: Buffer.from("SKU\nPRIVATE-ROW") });
+    await page.getByRole("button", { name: "Preview columns" }).click();
+    await page.getByRole("button", { name: "Use sku" }).click();
+    await page.getByText("Override synthetic fields").click();
+    await page.getByLabel("sku", { exact: true }).fill("TEST-ONLY");
+    await page.getByLabel(/I confirm every/).check();
+    const request = page.waitForRequest(req => req.url().endsWith("/draft"));
+    await page.getByRole("button", { name: "Save draft & review" }).click();
+    const body = (await request).postData()!;
+    expect(body).not.toMatch(/private[.]csv|PRIVATE-ROW|TEST-ONLY|sampleValues/i);
+    await expect(page.getByRole("button", { name: "Download test" })).toBeEnabled();
+    return JSON.parse(body);
+  }
+  const saved = await prepare();
+  await probe.draft(template, { ...saved, expectedRevision: 1 });
+  await page.getByRole("button", { name: "Download test" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Settings changed");
+  await expect(page.getByRole("button", { name: "Publish version" })).toBeDisabled();
+  await page.getByRole("button", { name: "Reload settings" }).click();
+  expect((await prepare()).expectedRevision).toBe(2);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download test" }).click();
+  expect(await readFile(await (await download).path(), "utf8")).toContain("TEST-ONLY");
+});
+
+for (const [code, status] of [["forbidden", 403], ["session_changed", 409]] as const) {
+  test(`${code} clears loaded settings and pending sample review`, async ({ page }) => {
+    const probe = await installProbe(page);
+    const supplier = crypto.randomUUID(), template = crypto.randomUUID();
+    await probe.supplier(supplier, { name: "Private studio", code: "STUDIO", active: true, expectedRevision: 0 });
+    await probe.template(supplier, template, { name: "Private layout", active: true, expectedRevision: 0 });
+    await page.goto("/");
+    const main = page.getByRole("main");
+    await main.getByRole("combobox", { name: "Supplier", exact: true }).selectOption(supplier);
+    await main.getByRole("combobox", { name: "Template", exact: true }).selectOption(template);
+    await main.getByLabel(/Template file/).setInputFiles({ name: "private.csv", mimeType: "text/csv", buffer: Buffer.from("SKU") });
+    await main.getByRole("button", { name: "Preview columns" }).click();
+    await main.getByRole("button", { name: "Use sku" }).click();
+    await main.getByText("Override synthetic fields").click();
+    await main.getByLabel("sku", { exact: true }).fill("SAMPLE-ONLY");
+    await main.getByLabel(/I confirm every/).check();
+    await main.getByRole("button", { name: "Save draft & review" }).click();
+    await expect(main.getByRole("button", { name: "Publish version" })).toBeVisible();
+    await expect(main.getByLabel("Supplier name")).toHaveValue("Private studio");
+    await expect(main.getByLabel("Template name")).toHaveValue("Private layout");
+    await page.route("**/api/app/fulfillment/template-drafts/*/test", route =>
+      route.fulfill({ status, json: { code, requestId: crypto.randomUUID() } }));
+    await main.getByRole("button", { name: "Download test" }).click();
+    await expect(main.getByRole("alert")).toContainText("Access changed");
+    await expect(main.locator("input, select, textarea, table, details")).toHaveCount(0);
+    await expect(main).not.toContainText(/Private studio|Private layout|private[.]csv|SAMPLE-ONLY|Etsy shop 71/i);
+    await expect(main.getByRole("button")).toHaveText(["Reload settings"]);
+  });
+}

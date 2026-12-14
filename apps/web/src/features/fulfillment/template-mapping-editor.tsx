@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { Button, Input, Panel, Select, Table, Textarea } from "@/components/ui";
-import { fields, lines, lookupTables, rangeLabel, sampleFields, type Column, type Definition, type Draft, type Review, type Samples } from "./supplier-setup";
+import { describeChange, fields, lines, lookupTables, rangeLabel, sampleFields, type Column, type Definition, type Draft, type Review, type Samples } from "./supplier-setup";
 import type { TemplateSelection } from "./template-import";
 import type { TemplateActions } from "./template-import-panel";
 import { condition, Condition, Rule } from "./template-rules";
 import styles from "./supplier-setup.module.css";
 
-type Saved = { draft: Draft; examples: Samples; format: string };
+type Saved = { draft: Draft; examples: Samples; format: Definition["format"] };
 export function MappingEditor({ template, port, run, update, selection, review }: TemplateActions & { selection: TemplateSelection; review: Review }) {
   const [rules, setRules] = useState<Record<number, Partial<Column>>>({});
   const [confirmed, confirm] = useState(false);
@@ -50,10 +50,10 @@ export function MappingEditor({ template, port, run, update, selection, review }
         if (new Set(keys).size !== keys.length) return fail(`Column ${position}: remove duplicate lookup keys from ${leaf.table}.`);
       }
     }
-    const definition: Definition = { language: 1, format: sheet === null ? "csv" : "xlsx", sheet: sheet ?? undefined, headerRow: header, dataStart: first, dataEnd: last, excludeRows: excluded, omissions: review.omissions, columns, lookups };
+    const definition: Definition = { language: 1, ...(sheet === null ? { format: "csv" as const } : { format: "xlsx" as const, sheet }), headerRow: header, dataStart: first, dataEnd: last, excludeRows: excluded, omissions: review.omissions, columns, lookups };
     save(undefined);
     void run(async () => {
-      const draft = await port.draft(template.id, { expectedRevision: template.draftRevision, baseVersionId: template.currentVersionId, definition, mappingsConfirmed: true }, examples);
+      const draft = await port.draft(template.id, { expectedRevision: template.draftRevision, baseVersionId: template.currentVersionId, definition, mappingsConfirmed: true });
       update({ ...template, draftRevision: draft.revision });
       save({ draft, examples, format: definition.format });
     });
@@ -112,14 +112,14 @@ function VersionReview({ template, port, run, update, saved, cancel }: TemplateA
     <h2>Review draft {draft.revision} · {format.toUpperCase()}</h2>
     <p>{template.currentVersionId ? "Changes from the published layout" : "First publication · no previous layout"}</p>
     <details><summary>Draft details</summary><p>Digest: {draft.digest}</p></details>
-    <ul>{draft.diff.map((change, i) => <li key={i}>{change}</li>)}</ul>
-    <strong>Synthetic output</strong><ol>{draft.sample.map((value, i) => <li key={i}>{value || "(blank)"}</li>)}</ol>
-    {draft.issues.map((issue, i) => <p role="alert" key={i}>{issue}</p>)}
+    {draft.diff.fields.length > 0 && <p>Layout changes: {draft.diff.fields.join(", ")}</p>}
+    <ul>{draft.diff.columns.map((change, i) => <li key={i}>{describeChange(change)}</li>)}</ul>
+    {draft.issues.length > 0 && <p role="alert">Correct the draft issues before testing.</p>}
     <div className={styles.row}>
       <Button type="button" onClick={cancel}>Cancel review</Button>
       <Button type="button" disabled={!!draft.issues.length} onClick={() => void run(async () => {
         setReceipt(""); acknowledge(false);
-        const result = await port.test(draft.draftId, { expectedRevision: draft.revision, sample: "synthetic-order", sampleValues: examples });
+        const result = await port.test(draft.draftId, { expectedRevision: draft.revision, sample: "synthetic-order", sampleValues: examples }, format);
         const link = document.createElement("a");
         link.href = URL.createObjectURL(result.file); link.download = `synthetic-order.${format}`; link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -130,6 +130,7 @@ function VersionReview({ template, port, run, update, saved, cancel }: TemplateA
     <label><input type="checkbox" checked={diff} onChange={e => accept(e.target.checked)} /> I accept the version changes</label>
     <Button type="button" disabled={!receipt || !download || !diff || !!draft.issues.length} onClick={() => void run(async () => {
       const result = await port.publish(draft.draftId, { expectedRevision: draft.revision, expectedCurrentVersionId: template.currentVersionId, testReceipt: receipt, acknowledgeDownload: true, acceptDiff: true });
+      if (result.digest !== draft.digest) throw new Error("Unconfirmed publication");
       update({ ...template, revision: result.revision, currentVersionId: result.versionId, digest: result.digest, draftRevision: 0 });
     })}>Publish version</Button>
   </Panel>;

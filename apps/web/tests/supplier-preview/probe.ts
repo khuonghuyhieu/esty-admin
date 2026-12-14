@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { strict as assert } from "node:assert";
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
-import { sampleFields, type Definition, type Draft, type Samples, type SetupPort, type Supplier, type Template } from "../../src/features/fulfillment/supplier-setup";
+import type { Definition, Draft, SetupPort, Supplier, Template } from "../../src/features/fulfillment/supplier-setup";
 
 function xml(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -33,14 +33,15 @@ export function workbook(rows: string[][], input = false, name = "Supplier") {
 export async function installProbe(page: Page) {
   // Load in Playwright's Node runtime, not the ES2017 web compilation graph.
   const api = "../../../api/src/fulfillment";
-  const { compileProjection } = await import(`${api}/projection.ts`);
-  const { renderCsv } = await import(`${api}/render.ts`);
+  const { normalizedDefinition, renderSample } = await import(`${api}/management-definition.ts`);
+  const { renderXlsx } = await import(`${api}/render.ts`);
+  const { diffTemplateDraft, templateDigest } = await import(`${api}/template-versions.ts`);
   const suppliers = new Map<string, Supplier>();
   const templates = new Map<string, { supplierId: string; template: Template; draftId?: string }>();
   const versions = new Map<string, Definition>();
   const drafts = new Map<string, {
-    supplierId: string; templateId: string; templateRevision: number; base: string | null;
-    draft: Draft; definition: Definition; examples: Samples; receipt?: string;
+    supplierId: string; templateId: string; base: string | null;
+    draft: Draft; definition: Definition; receipts: Set<string>;
   }>();
   function resolveDraft(id: string, revision: number) {
     const state = drafts.get(id);
@@ -48,26 +49,26 @@ export async function installProbe(page: Page) {
     const binding = templates.get(state.templateId);
     assert.ok(binding && binding.supplierId === state.supplierId && binding.draftId === id, "Wrong template");
     const { template } = binding;
-    assert.equal(template.revision, state.templateRevision, "Stale template");
     assert.equal(template.currentVersionId, state.base, "Stale version");
     assert.equal(template.draftRevision, revision, "Stale revision");
     assert.equal(state.draft.revision, revision, "Stale draft");
     return { state, binding, template };
   }
-  const probe: Omit<SetupPort, "test"> = {
+  const probe: Omit<SetupPort, "directory" | "test" | "version"> & { version(id: string): Promise<Definition> } = {
     async supplier(id, input) {
       const old = suppliers.get(id);
-      assert.equal(input.expectedRevision, old?.revision ?? 0);
-      const supplier = { id, ...input, revision: input.expectedRevision + 1, templates: old?.templates ?? [], assignments: old?.assignments ?? {} };
-      suppliers.set(id, supplier);
-      return supplier;
+      assert.equal(input.expectedRevision, old?.revision ?? 0, "Stale supplier");
+      const { expectedRevision, ...fields } = input;
+      const saved = { id, ...fields, revision: expectedRevision + 1 };
+      suppliers.set(id, { ...saved, templates: old?.templates ?? [], assignments: old?.assignments ?? {} });
+      return saved;
     },
     async assign(id, shop, input) {
       const supplier = suppliers.get(id);
       assert.ok(supplier);
       assert.equal(input.expectedRevision, supplier.assignments[shop]?.revision ?? 0);
       supplier.assignments[shop] = { enabled: input.enabled, revision: input.expectedRevision + 1 };
-      return supplier;
+      return { supplierId: id, shopId: shop, ...supplier.assignments[shop] };
     },
     async template(supplierId, id, input) {
       const supplier = suppliers.get(supplierId);
@@ -75,46 +76,39 @@ export async function installProbe(page: Page) {
       const old = templates.get(id);
       assert.ok(!old || old.supplierId === supplierId, "Wrong supplier");
       assert.equal(input.expectedRevision, old?.template.revision ?? 0);
-      const template = { id, ...input, revision: input.expectedRevision + 1, currentVersionId: old?.template.currentVersionId ?? null, digest: old?.template.digest, draftRevision: old?.template.draftRevision ?? 0 };
+      const { expectedRevision, ...fields } = input;
+      const saved = { id, ...fields, revision: expectedRevision + 1, currentVersionId: old?.template.currentVersionId ?? null };
+      const template = { ...saved, draftRevision: old?.template.draftRevision ?? 0 };
       templates.set(id, { supplierId, template, draftId: old?.draftId });
       supplier.templates = [...supplier.templates.filter(entry => entry.id !== id), template];
-      return template;
+      return { supplierId, ...saved };
     },
     async version(id) {
       const version = versions.get(id);
       assert.ok(version);
       return version;
     },
-    async draft(templateId, input, examples) {
+    async draft(templateId, input) {
       const binding = templates.get(templateId);
       assert.ok(binding);
       const { template, supplierId } = binding;
       assert.equal(input.expectedRevision, template.draftRevision, "Stale revision");
       assert.equal(input.baseVersionId, template.currentVersionId, "Stale version");
       assert.equal(input.mappingsConfirmed, true);
-      assert.ok(Object.keys(examples.fields).every(key => sampleFields.some(field => key === field)), "Invalid override");
-      const definition = structuredClone(input.definition);
-      const previous = template.currentVersionId && versions.get(template.currentVersionId);
-      const diff: string[] = [];
-      if (previous && previous.format !== definition.format) diff.push(`${previous.format} → ${definition.format}`);
-      for (let i = 0; i < Math.max(previous ? previous.columns.length : 0, definition.columns.length); i++) {
-        const before = previous ? previous.columns[i] : undefined, after = definition.columns[i];
-        if (JSON.stringify(before) !== JSON.stringify(after)) diff.push(`#${i + 1} ${!before ? "Added" : !after ? "Removed" : "Changed"}: ${before?.label || "(blank)"} → ${after?.label || "(blank)"}`);
-      }
-      const facts = { transactionId: "100", receiptId: "200", quantity: "1", sku: "POSTER", ...examples.fields };
-      const edits = Object.entries(examples.manual).map(([position, value]) => ({ transactionId: facts.transactionId, position: Number(position), versionId: "sample", value }));
-      const { grid, issues } = compileProjection("sample", definition)([facts], edits);
+      assert.deepEqual(Object.keys(input).sort(), ["baseVersionId", "definition", "expectedRevision", "mappingsConfirmed"]);
       const draftId = binding.draftId ?? randomUUID();
-      const draft: Draft = { draftId, revision: template.draftRevision + 1, digest: randomUUID(), sample: grid[0], diff, issues: issues.map((issue: { transactionId: string; position: number; code: string }) => `Item ${issue.transactionId}, column ${issue.position}: ${issue.code}. Correct the mapping or synthetic value.`) };
+      const { definition } = normalizedDefinition(input.definition, draftId);
+      const previous = template.currentVersionId ? versions.get(template.currentVersionId) : null;
+      const draft: Draft = { draftId, revision: template.draftRevision + 1, digest: templateDigest(definition), diff: diffTemplateDraft(previous, definition), issues: [] };
       template.draftRevision = draft.revision;
       binding.draftId = draftId;
-      drafts.set(draftId, { supplierId, templateId, templateRevision: template.revision, base: template.currentVersionId, definition, draft, examples: structuredClone(examples) });
+      drafts.set(draftId, { supplierId, templateId, base: template.currentVersionId, definition, draft, receipts: new Set() });
       return draft;
     },
     async publish(id, input) {
       const { state, binding, template } = resolveDraft(id, input.expectedRevision);
       assert.equal(input.expectedCurrentVersionId, state.base, "Stale version");
-      assert.ok(state.receipt && input.testReceipt === state.receipt, "Invalid receipt");
+      assert.ok(state.receipts.has(input.testReceipt), "Invalid receipt");
       assert.ok(input.acceptDiff && input.acknowledgeDownload);
       const versionId = randomUUID();
       versions.set(versionId, state.definition);
@@ -127,19 +121,63 @@ export async function installProbe(page: Page) {
       return { versionId, revision: template.revision, digest: state.draft.digest };
     },
   };
-  for (const [key, fn] of Object.entries(probe)) await page.exposeFunction(`probe_${key}`, fn);
-  await page.addInitScript(keys => Object.assign(window, { setupProbe: Object.fromEntries(keys.map(key => [key, Reflect.get(window, `probe_${key}`)])) }), Object.keys(probe));
   async function download(id: string, input: Parameters<SetupPort["test"]>[1]) {
     const { state } = resolveDraft(id, input.expectedRevision);
     assert.equal(input.sample, "synthetic-order");
-    assert.deepEqual(input.sampleValues, state.examples);
-    assert.equal(state.draft.issues.length, 0);
-    const { definition, draft: { sample } } = state;
-    const headers = definition.columns.map(c => c.label);
-    const bytes = definition.format === "csv" ? renderCsv(headers, [sample]) : workbook([headers, sample], false, definition.sheet);
-    state.receipt = randomUUID();
-    return { bytes: [...bytes], receipt: state.receipt };
+    const attachment = renderSample(id, normalizedDefinition(state.definition, id), input.sampleValues, renderXlsx);
+    const receipt = randomUUID();
+    state.receipts.add(receipt);
+    return { ...attachment, receipt };
   }
-  await page.exposeFunction("downloadProbe", download);
+  await page.route("**/api/app/fulfillment/**", async route => {
+    const request = route.request(), url = new URL(request.url());
+    const [resource, id, action, target] = url.pathname.split("/").slice(4);
+    const method = request.method();
+    const body = request.postDataJSON();
+    const json = (value: unknown) => route.fulfill({ status: 200, json: value });
+    try {
+      if (method === "GET" && resource === "directory") {
+        assert.equal(url.searchParams.get("shopId"), "71");
+        assert.equal(url.searchParams.get("view"), "management");
+        const rows = Array.from(suppliers.values(), ({ assignments, templates, ...row }) => ({
+          ...row, builtinBp: false, assignment: assignments["71"] ?? { enabled: false, revision: 0 },
+          templates: templates.map(({ id, name, revision, active, currentVersionId, draftRevision }) => ({
+            id, name, revision, active, currentVersionId, draftRevision, format: currentVersionId ? versions.get(currentVersionId)?.format : null,
+          })),
+        }));
+        return json({ suppliers: rows, nextCursor: null });
+      }
+      if (method === "GET" && resource === "versions") {
+        const definition = await probe.version(id);
+        const binding = [...templates.values()].find(entry => entry.template.currentVersionId === id)!;
+        return json({ versionId: id, templateId: binding.template.id, supplierId: binding.supplierId,
+          templateRevision: binding.template.revision, supplierRevision: suppliers.get(binding.supplierId)!.revision,
+          digest: templateDigest(definition), definition });
+      }
+      if (method === "PUT" && resource === "directory") {
+        if (action === "shops") return json(await probe.assign(id, target, body));
+        if (action === "templates") return json(await probe.template(id, target, body));
+        if (!action) return json(await probe.supplier(id, body));
+      }
+      if (method === "PUT" && resource === "templates" && action === "draft") return json(await probe.draft(id, body));
+      if (method === "POST" && resource === "template-drafts") {
+        if (action === "publish") return json(await probe.publish(id, body));
+        if (action === "test") {
+          const result = await download(id, body);
+          return route.fulfill({ status: 200, body: result.bytes, contentType: result.contentType,
+            headers: { "X-Test-Receipt": result.receipt, "Content-Disposition": `attachment; filename="${result.filename}"` } });
+        }
+      }
+      throw new Error("Unexpected setup request");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AppError" && "status" in error && "code" in error) {
+        return route.fulfill({ status: Number(error.status), json: { code: error.code, requestId: randomUUID() } });
+      }
+      if (error instanceof assert.AssertionError && /Stale/.test(error.message)) {
+        return route.fulfill({ status: 409, json: { code: "revision_conflict", requestId: randomUUID() } });
+      }
+      throw error;
+    }
+  });
   return { ...probe, download };
 }
