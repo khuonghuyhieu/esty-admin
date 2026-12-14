@@ -13,7 +13,7 @@ Logical review units, not GitHub numbers. PR0 is documentation only. Start PR1�
 | PR3 `feat/013-bp-layout` | #60 | T011 pure BP descriptor extraction, T006 schema and codegen only; golden layout/byte tests, no endpoint. |
 | PR4 | Frozen PR2 hashes, six-entry base | Separate deployment bridge prerequisite below; no seventh migration in this PR. |
 | PR5 | PR1–PR4 | T005, BP T006–T007, T008–T010, remaining T011 endpoint and T012–T014 API/BFF/web. Verify BP for existing workspaces and those created after migration. Require SC-01 and compatibility rollback proof before mixed writes. |
-| PR6 | PR5 | T018/T020 evaluator and renderer; T015/T016 conformance, parsed bytes and bounds. Complete T002 only after separate approval for pinned dependency, lock and artifact changes, before XLSX packaging. |
+| PR6 | PR5 | T018/T020 evaluator and renderer; T015/T016 conformance, parsed bytes and bounds. Complete T002, including artifact verification, before XLSX packaging. |
 | PR7 | PR6 | T019/T021, T022 directory/version reads, runs, preview, operations, keys, close, history and outputs through API/BFF/client. T015 races/recovery, T016 BFF limits and T026 read cases. |
 | PR8 | PR7 | T023–T025 Orders and history UI with seeded definitions; remaining T016 browser cases, T017 E2E and SC-02. |
 | PR9 | PR7, PR6 renderer | T029/T030 setup API/BFF/client: supplier, assignment, template, draft, diff, test and publish; remaining T026 and T027 BFF cases. |
@@ -26,10 +26,10 @@ Logical review units, not GitHub numbers. PR0 is documentation only. Start PR1�
 
 **Release gates after #68 and #71.** The PR4/PR2 rows describe source order, not pending edits to seven. Strict seven and the six-to-seven bridge are distinct builds. Follow the [access rollout](plan.md#access-rollout) for predecessor verification, approval choices and each new bridge/strict pair. Never reuse the six-to-seven selector for a successor. Keep migration seven unchanged.
 
-**Access acceptance within existing tasks** ([role matrix](data-model.md#runtime-access)):
+**Access acceptance within existing tasks** ([role matrix](data-model.md#runtime-access)): On 2026-12-14 the owner selected two transitions for development: BP gap repair, future bootstrap and scoped downloads first; simultaneous PR7 and PR9 database authority second, subject to the proofs below. Exact grants, SQL execution, releases and activation still require specific approvals.
 
 - PR5A — T005/T012 implement the approved successor seed and reader rights; T013 implements authenticated dual history. T003/T008 extend `apps/api/tests/supplier-access.test.ts` and API coverage beyond the temporary grant: verify durable postflight, fresh and gap bootstrap, exact hashes, disabled assignments, wrong scope, both legacy inserts and denied dynamic writes. Do not count fixture SQL as a working endpoint.
-- PR7A — T019/T021/T022 map execution queries to columns. T015 proves authorized transitions, concurrent exclusion, recovery and denied setup under execution-only rights. PR9A — T029/T030 map setup queries separately; T026 proves publication races, stale receipts and immutable records. Before a combined production grant, verify PR7 alone, PR9 alone and both together on disposable targets. Require both approvals and explicit owner acceptance of simultaneous database access at commit. If hosted PR7 proof is a prerequisite for PR9 authority, require the [third transition](plan.md#access-rollout).
+- PR7A — T019/T021/T022 map execution queries to columns. T015 proves authorized transitions, concurrent exclusion, recovery and denied setup under execution-only rights. PR9A — T029/T030 map setup queries separately; T026 proves publication races, stale receipts and immutable records. Verify PR7 alone, PR9 alone and both together on disposable targets before granting both at one commit. Require independent approval for each capability. Use the [three-transition fallback](plan.md#access-rollout) only if approvals diverge, including when PR9 authority requires hosted PR7 proof.
 - T033/T034 rehearse each chosen transition, effective role checks and strict-target rollback with saved mixed data before activation. Repeat under real runtime/operator identities on disposable fixtures, not migration authority. Require expected denials (`42501` for forbidden SQL), unchanged hashes and no reopened claims. Hosted verification and owner approvals remain separate.
 
 ## Format and path conventions
@@ -39,7 +39,7 @@ Unchecked means not implemented or verified. Paths are repository-relative; new 
 ## Phase 1: Setup
 
 - [ ] T001 Capture synthetic #60 golden CSV bytes, complete headers, two adjacent large transaction IDs, assignments, catalog, edits, pending confirmation and history in `apps/api/tests/fulfillment-fixture.ts` and `apps/web/tests/e2e/fulfillment-fixture.ts`.
-- [ ] T002 Review the bounded ZIP dependency and lock/artifact impact in `apps/api/package.json`, `package-lock.json` and `apps/api/scripts/artifact.ts`; obtain separate approval before adding the same pinned `fflate` used by web. Do not begin XLSX packaging without it.
+- [ ] T002 Approved for local work on 2026-12-14: pin `fflate@0.8.4` directly in `apps/api/package.json` to match web, limit `package-lock.json` changes to that pin and verify the packaged dependency with `apps/api/scripts/artifact.ts` before XLSX packaging.
 
 ## Phase 2: Foundational prerequisites
 
