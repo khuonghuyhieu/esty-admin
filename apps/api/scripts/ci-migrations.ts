@@ -78,7 +78,9 @@ export function verifyRoutineArtifact(artifact: VerifiedArtifact, run: RunIdenti
   if (actual.manifest.source.tree !== run.tree) refuse();
   if (schema.request?.bridge) assertBridgeRuntimeSource(actual.manifest.source.files);
   const request = schema.request;
-  if (request && (request.mode === 'versioned-migration') !== Boolean(schema.migration)) refuse();
+  if (request && ((request.mode === 'versioned-migration') !== Boolean(schema.migration)
+    || request.schema.targetDigest !== actual.manifest.migrationDigest
+    || canonical(request.schema.target) !== canonical(actual.manifest.migrations))) refuse();
   if (schema.migration) {
     const packet = routinePacket(schema.migration.packet, schema.migration.digest, artifact, run);
     if (request && (request.migration?.packetDigest !== schema.migration.digest || packet.target !== request.target
