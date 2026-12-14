@@ -363,6 +363,12 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
   const automatic = format === "csv" ? "standard" : "";
   await expect(method(0)).toHaveValue(automatic);
   await expect(submit).toBeEnabled({ enabled: format === "csv" });
+  for (const label of ["Name", "Reference item id"]) await expect(page.getByLabel(`${label} for item 9100000001`, { exact: true })).not.toBeEditable();
+  const quantity = page.getByLabel("Lineitem quantity for item 9100000001", { exact: true });
+  await quantity.fill("1.5");
+  await expect(quantity).toHaveAttribute("aria-invalid", "true");
+  await expect(submit).toBeDisabled();
+  await quantity.fill("1");
   await method(0).selectOption("express");
   await expect(method(1)).toHaveValue("express");
   await expect(method(1).locator("..").getByText("Manual", { exact: true })).toBeVisible();
@@ -544,11 +550,10 @@ test("per-item selection, shared edits, automatic restore, confirmation and byte
   await page.getByRole("button", { name: "Save corrections and refresh" }).click();
   await expect(page.getByRole("textbox", { name: `Shipping Zip for item ${sibling}`, exact: true })).toHaveValue("");
   await correct(page, fixture);
-  await page.getByRole("textbox", { name: `Lineitem quantity for item ${sibling}`, exact: true }).fill("1.5");
-  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
-  await expect(page.getByRole("status").first()).toContainText("positive whole number");
-  await page.getByRole("textbox", { name: `Lineitem quantity for item ${sibling}`, exact: true }).fill("2");
-  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
+  for (const label of ["Name", "Lineitem quantity", "Reference item id"]) {
+    await expect(page.getByLabel(`${label} for item ${sibling}`, { exact: true })).toHaveAttribute("readonly", "");
+  }
+  await expect(page.getByLabel(`Lineitem quantity for item ${sibling}`, { exact: true })).toHaveValue("2");
   await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled();
   await screenshot(page, info.outputPath("preview.png"));
   await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
@@ -616,7 +621,7 @@ test("API missing defaults accept direct manual confirmation, shared corrections
   await expect(page.getByText(/0 fields need attention/)).toBeVisible();
   await expectReviewToolbar(page);
   await field("Lineitem name").fill("Corrected studio title");
-  await field("Lineitem quantity").fill("3");
+  await expect(field("Lineitem quantity")).not.toBeEditable();
   await screenshot(page, info.outputPath("manual-api-ready.png"));
   await confirm.press("Enter");
   await expect(page.getByRole("region", { name: "Confirm CSV export" })).toBeVisible();
@@ -847,6 +852,35 @@ test("API consent distinguishes omitted original delivery details from the final
   expect(csv.slice(1).map(row => row[7])).toEqual(["12 Test Lane", "12 Test Lane"]);
 });
 
+test("reopen keeps corrections and requires explicit legacy clears against purchased facts", async ({ page }, info) => {
+  const fixture = await boundary(page);
+  await choose(page, fixture, false);
+  await correct(page, fixture);
+  const confirm = page.getByRole("button", { name: "Confirm CSV export", exact: true });
+  await expect(confirm).toBeEnabled();
+  const draft = [...fixture.drafts.values()][0];
+  const { receiptId, transactionId } = draft.selection[0];
+  const legacy = (["A", "C", "AS"] as const).map(field => ({ receiptId, transactionId: field === "A" ? null : transactionId, field, value: "33" }));
+  draft.edits.push(...legacy);
+  for (const { field } of legacy) draft.rows[0].cells[field] = { source: "manual", value: "33" };
+  await page.reload();
+  await page.getByRole("button", { name: "Resume saved Etsy draft" }).click();
+  await expect(confirm).toBeDisabled();
+  await page.getByRole("button", { name: "Refresh preview" }).click();
+  await expect(page.getByLabel(`Lineitem quantity for item ${transactionId}`, { exact: true })).toHaveValue("1");
+  await screenshot(page, info.outputPath("legacy-review.png"));
+  for (const label of ["Name", "Lineitem quantity", "Reference item id"]) {
+    await page.getByRole("button", { name: `Clear override ${label} for item ${transactionId}`, exact: true }).click();
+  }
+  await expect(confirm).toBeDisabled();
+  const patch = page.waitForRequest(request => request.method() === "PATCH");
+  await page.getByRole("button", { name: "Save corrections and refresh" }).click();
+  expect((await patch).postDataJSON().edits).toEqual(legacy.map(edit => ({ ...edit, value: null })));
+  await expect(confirm).toBeEnabled();
+  await expect(page.getByLabel(`Shipping Zip for item ${transactionId}`, { exact: true })).toHaveValue("00123");
+  expect(fixture.drafts.size).toBe(1);
+});
+
 test("stalled validation waits for explicit continuation with the original key and revision", async ({ page }) => {
   const fixture = await boundary(page);
   await choose(page, fixture, false);
@@ -861,6 +895,8 @@ test("stalled validation waits for explicit continuation with the original key a
   await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
   await page.getByRole("button", { name: "Save & download CSV" }).click();
   await expect(page.getByText(/Validation paused/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Continue export confirmation" })).toBeEnabled();
   expect(attempts).toHaveLength(1);
   expect(fixture.exportCalls).toHaveLength(0);
   const download = page.waitForEvent("download");

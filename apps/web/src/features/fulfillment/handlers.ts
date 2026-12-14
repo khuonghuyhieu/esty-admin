@@ -7,10 +7,12 @@ import { isAppError } from "../app-session/model.ts";
 import { boundedJson, type Fetcher } from "../app-session/transport.ts";
 import { fulfillmentId, isFulfillment, type FulfillmentSchema } from "./contract.ts";
 import { pickerResponse } from "./picker-response.ts";
+import { purchasedField } from "./model.ts";
 
 type Operation = { input?: FulfillmentSchema; output: FulfillmentSchema | "file" };
 // Intentionally fixed: new canonical endpoints do not automatically become BFF operations.
 const routes: Record<string, Partial<Record<string, Operation>>> = {
+  "suppliers/bp/layout": { GET: { output: "FulfillmentBpLayout" } },
   "suppliers/bp/assignment": { GET: { output: "FulfillmentAssignment" }, PUT: { input: "FulfillmentAssignmentUpdate", output: "FulfillmentAssignment" } },
   "suppliers/bp/mappings": { GET: { output: "FulfillmentMappings" }, PUT: { input: "FulfillmentMappingsUpdate", output: "FulfillmentMappings" } },
   "suppliers/bp/artwork": { GET: { output: "FulfillmentArtwork" }, PUT: { input: "FulfillmentArtworkUpdate", output: "FulfillmentArtwork" } },
@@ -125,6 +127,9 @@ export async function handleFulfillmentRequest(request: Request,
       const { generation, ...payload } = input as Record<string, unknown>;
       requireGeneration(context, generation);
       if (!operation.input || !isFulfillment(payload, operation.input)) throw new SessionFailure(400, "invalid_request");
+      if ((route === "drafts" || route === "drafts/:id") && Object.hasOwn(payload, "importedFacts")) throw new SessionFailure(400, "invalid_request");
+      if (route === "drafts/:id" && isFulfillment(payload, "FulfillmentDraftUpdate")
+        && payload.edits?.some(edit => purchasedField(edit.field) && edit.value !== null)) throw new SessionFailure(400, "invalid_request");
       body = payload;
     }
     // Nest rechecks current Owner membership, workspace and shop on every operation.

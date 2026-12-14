@@ -19,7 +19,10 @@ export const fields = [
 ] as const;
 export type Field = components["schemas"]["FulfillmentField"];
 export type Source = "Etsy" | "File" | "Configuration" | "Manual" | "Default";
-export interface Cell { value: string; source: Source; issue?: string }
+export function purchasedField(field: Field) {
+  return field === "A" || field === "C" || field === "AS";
+}
+export interface Cell { value: string; source: Source; issue?: string; legacyOverride?: string }
 export interface Shop { id: string; name: string }
 export interface Variant { option: string; value: string }
 export type Rule = Omit<components["schemas"]["FulfillmentRule"], "variants"> & { variants: Variant[] };
@@ -83,10 +86,11 @@ export function artworkUrlIssue(value: string): string | null {
   if (url.hash || url.port || url.hostname === "localhost" || !url.hostname.includes(".") || /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[")) return "Use a public HTTPS asset URL without a port or fragment.";
   return null;
 }
-// Both export paths use BP field rules. Only file imports lock A to a numeric order ID.
+// Both export paths use the same final asset rules.
 export function exportCellIssue(field: Field, value: string): string | null {
   const basic = field === "O" || field === "Q" ? artworkUrlIssue(value) : validateCell(field, value);
   if (basic) return basic;
+  if ((field === "O" || field === "Q") && !value.startsWith("https://")) return "Start the URL with lowercase https:// and no leading spaces.";
   if (value.length > 2048 || !value.isWellFormed()) return "Use valid text no longer than 2,048 characters.";
   if (/^\s*[=+@-]|^[\t\r\n]/.test(value)) return "Remove spreadsheet formula prefixes.";
   if (field === "C" && !/^[1-9]\d{0,8}$/.test(value)) return "Enter a whole quantity from 1 to 999999999.";
@@ -100,6 +104,15 @@ export function apiReviewRows(rows: PreviewRow[], edits: Record<string, string |
     const cells = { ...row.cells };
     for (const field of fields) {
       const cell = cells[field.key], edit = edits[editKey(row, field)];
+      if (purchasedField(field.key)) {
+        const identityMismatch = (field.key === "A" && cell.value !== row.receiptId) || (field.key === "AS" && cell.value !== row.transactionId);
+        if (cell.legacyOverride !== undefined || cell.source === "Manual") {
+          cells[field.key] = { ...cell, issue: edit === null ? "Save corrections to refresh the purchased value." : "Clear the previous override to use the purchased value." };
+        } else if (identityMismatch || cell.issue || exportCellIssue(field.key, cell.value)) {
+          cells[field.key] = { ...cell, issue: "Refresh the purchased value from Etsy or remove this item." };
+        }
+        continue;
+      }
       if (typeof edit === "string") {
         cells[field.key] = { source: "Manual", value: edit, issue: exportCellIssue(field.key, edit) ?? undefined };
       } else if (edit === null && cell.source === "Manual") {

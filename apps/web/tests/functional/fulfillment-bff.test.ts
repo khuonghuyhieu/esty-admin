@@ -6,13 +6,9 @@ import { newContext, sealCookie } from "../../src/features/app-session/cookies.t
 import { handleFulfillmentRequest } from "../../src/features/fulfillment/handlers.ts";
 import type { components } from "../../src/lib/api/generated.ts";
 import { isFulfillment } from "../../src/features/fulfillment/contract.ts";
-import { csvColumns } from "../../src/features/fulfillment/csv-columns.ts";
+import { layout } from "../e2e/fulfillment-fixture.ts";
 
 test("BP v1 accepts JSON roundtrips but rejects renamed or reordered headers in every position", () => {
-  const layout = JSON.parse(JSON.stringify({
-    supplier: "bp", version: 1, format: "csv", headers: csvColumns.map(column => column.label),
-    positions: { A: 1, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8, J: 10, K: 11, L: 12, M: 13, O: 15, Q: 17, AO: 41, AS: 45 },
-  }));
   assert.ok(isFulfillment(layout, "FulfillmentBpLayout"));
   const headers: readonly string[] = layout.headers;
   for (const [index, label] of headers.entries()) {
@@ -33,6 +29,46 @@ function request(path: string, method = "GET", body?: Record<string, unknown>, h
   return new NextRequest(`${config.origin}/api/app/fulfillment/${path}`, { method, signal, headers: { host: "127.0.0.1:3212", origin: config.origin, "sec-fetch-site": "same-origin", "x-session-generation": context.generation, "x-csrf-token": context.csrf, "content-type": "application/json", cookie, ...headers }, ...(body ? { body: JSON.stringify({ generation: context.generation, ...body }) } : {}) });
 }
 const noUpstream = async (): Promise<Response> => assert.fail("Denied request reached upstream");
+
+test("BP layout is an authenticated, exact, no-store GET with no query or mutation", async () => {
+  const path = "suppliers/bp/layout";
+  const response = await handleFulfillmentRequest(request(path), environment, async (url, init) => {
+    assert.equal(url, `${config.apiOrigin}/v1/app/fulfillment/${path}`);
+    assert.equal(new Headers(init?.headers).get("x-app-access-token"), "synthetic-caller");
+    assert.equal(init?.cache, "no-store");
+    return Response.json(layout);
+  });
+  assert.deepEqual(await response.json(), layout);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  for (const [input, status] of [[request(`${path}?version=1`), 400], [request(path, "POST"), 405],
+    [request(path, "GET", undefined, { cookie: "" }), 401], [request(path, "GET", undefined, { "x-session-generation": "old" }), 409]] as const) {
+    assert.equal((await handleFulfillmentRequest(input, environment, noUpstream)).status, status);
+  }
+  for (const change of [{ version: 2 }, { headers: layout.headers.slice(1) }, { positions: { ...layout.positions, C: 2 } }, { extra: true }]) {
+    assert.equal((await handleFulfillmentRequest(request(path), environment, async () => Response.json({ ...layout, ...change }))).status, 503);
+  }
+  const denied = await handleFulfillmentRequest(request(path), environment, async () => Response.json({ code: "forbidden", requestId: id }, { status: 403 }));
+  assert.equal(denied.status, 403);
+});
+
+test("Etsy drafts withhold file facts and only accept explicit clears for purchased fields", async () => {
+  const item = { receiptId: "17", transactionId: "18" };
+  const importedFacts = [{ ...item, shipping: { name: "Private recipient" } }];
+  for (const input of [request("drafts", "POST", { shopId: "8", expectedConnectionRevision: 1, selection: [item], importedFacts }),
+    request(`drafts/${id}`, "PATCH", { expectedRevision: 1, importedFacts })]) {
+    assert.equal((await handleFulfillmentRequest(input, environment, noUpstream)).status, 400);
+  }
+  for (const field of ["A", "C", "AS"]) {
+    const edit = { ...item, transactionId: field === "A" ? null : item.transactionId, field };
+    const patch = (value: string | null) => request(`drafts/${id}`, "PATCH", { expectedRevision: 1, edits: [{ ...edit, value }] });
+    assert.equal((await handleFulfillmentRequest(patch("2"), environment, noUpstream)).status, 400);
+    const clear = await handleFulfillmentRequest(patch(null), environment, async (_, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)).edits, [{ ...edit, value: null }]);
+      return Response.json({ code: "revision_conflict", requestId: id }, { status: 409 });
+    });
+    assert.equal(clear.status, 409);
+  }
+});
 const assignment = { supplier: "bp", enabled: true, shopId: "8", revision: 1 };
 const assignmentInput = { shopId: "8", enabled: true, expectedRevision: 0 };
 const fileExport = { shopId: "8", expectedConfigurationRevision: 3, idempotencyKey: id, rows: [{ receiptId: "9007199254740993", transactionId: "9007199254741093",

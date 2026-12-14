@@ -1,5 +1,5 @@
 import type { components } from "../../lib/api/generated";
-import { fields, type Batch, type CatalogItem, type Draft, type PreviewRow } from "./model.ts";
+import { fields, purchasedField, type Batch, type CatalogItem, type Draft, type PreviewRow } from "./model.ts";
 
 type Schemas = components["schemas"];
 const sources = { etsy: "Etsy", configuration: "Configuration", manual: "Manual" } as const;
@@ -20,8 +20,17 @@ export function previewRow(row: Schemas["FulfillmentPreviewRow"]): PreviewRow {
       source: sources[row.cells[field.key].source], issue: row.issues.filter(issue => issue.field === field.key).map(issue => issueLabels[issue.code]).join(" ") || undefined }])) as PreviewRow["cells"] };
 }
 export function draftView(draft: Schemas["FulfillmentDraft"]): Draft {
+  const rows = draft.rows.map(previewRow);
+  for (const edit of draft.edits) {
+    if (!purchasedField(edit.field) || edit.value === null) continue;
+    for (const row of rows) {
+      if (row.receiptId === edit.receiptId && (edit.transactionId === null || row.transactionId === edit.transactionId)) {
+        row.cells[edit.field].legacyOverride = edit.value;
+      }
+    }
+  }
   return { id: draft.id, revision: draft.revision, shopId: draft.shopId, selection: draft.selection,
-    state: draft.state, rows: draft.rows.map(previewRow), previewComplete: draft.previewComplete, remainingReceiptIds: draft.remainingReceiptIds };
+    state: draft.state, rows, previewComplete: draft.previewComplete, remainingReceiptIds: draft.remainingReceiptIds };
 }
 export function batchView(batch: Schemas["FulfillmentBatch"]): Batch {
   return { id: batch.id, shopName: `Etsy shop ${batch.shopId}`, exportedAt: batch.exportedAt, orderCount: batch.orderCount, itemCount: batch.itemCount };

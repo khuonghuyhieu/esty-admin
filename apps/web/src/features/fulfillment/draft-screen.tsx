@@ -6,10 +6,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { useAppSession } from "../app-session/session-provider";
 import { FulfillmentFailure, saveFile } from "./client";
-import { csvColumns } from "./csv-columns";
+import type { CsvColumn } from "./csv-columns";
+import { draftView } from "./adapter";
 import { ExportSummary } from "./export-summary";
 import { validateExport, type ExportIntent } from "./export-validation";
-import { apiReviewRows, completeReview, editKey, exportCellIssue, fields, matchesReview, pendingEdits, type Batch, type Configuration, type Draft, type Item, type ItemPage, type Selection } from "./model";
+import { apiReviewRows, completeReview, editKey, exportCellIssue, fields, matchesReview, pendingEdits, purchasedField, type Batch, type Configuration, type Draft, type ItemPage, type Selection } from "./model";
 import { countLabel, Notice, useFulfillment, useUnsavedWarning } from "./shared";
 import { FilePicker } from "./file-picker";
 import { ItemPickerPanel } from "./item-picker-panel";
@@ -31,7 +32,10 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
   const [config, setConfig] = useState<Configuration | null>(null);
   const [shopId, setShopId] = useState("");
   const [page, setPage] = useState<ItemPage | null>(null);
-  const [selected, setSelected] = useState<Record<string, Item>>({});
+  const [selected, setSelected] = useState<Record<string, Selection>>({});
+  const [columns, setColumns] = useState<CsvColumn[]>([]);
+  const recoveryKey = `bp-draft:${generation}`;
+  const [resumeId, setResumeId] = useState("");
   const [source, setSource] = useState<"api" | "file">("api");
   const [file, setFile] = useState<EtsyFile | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -73,7 +77,42 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
   }, [confirm, busy, locked]);
   const dirty = Object.keys(edits).length > 0;
   useUnsavedWarning(!batch && (locked || dirty || (source === "file" && !!file)));
-  const load = useEffectEvent(() => { void run(client => client.configuration(), value => { setConfig(value); setShopId(value.shopId ?? ""); }); });
+  function openDraft(current: Draft) {
+    setDraft(current);
+    setSelected(Object.fromEntries(current.selection.map(item => [item.transactionId, item])));
+    setReview(true);
+    setResumeId("");
+  }
+  function loadEditor() {
+    void run(async client => {
+      const [settings, layout] = await Promise.all([client.configuration(), client.columns()]);
+      // Only opaque Etsy draft/confirmation references survive a reload. Never store file data.
+      const [id, key, revision] = sessionStorage.getItem(recoveryKey)?.split(":") ?? [];
+      if (key) {
+        const saved = await client.readDraft(id);
+        if (saved.shopId !== settings.shopId) throw new FulfillmentFailure("connection_changed");
+        if (saved.batchId) {
+          const original = await client.batch(saved.batchId);
+          setBatch(original);
+          setDownloadStarted(true);
+          sessionStorage.removeItem(recoveryKey);
+        } else {
+          const current = draftView(saved);
+          openDraft(current);
+          if (current.revision === Number(revision) && current.state === "ready" && completeReview(current)) {
+            setIntent({ draft: current, key, remaining: null });
+            setConfirm(true);
+          } else {
+            sessionStorage.setItem(recoveryKey, id);
+          }
+        }
+      } else if (id) setResumeId(id);
+      return { settings, layout };
+    }, ({ settings, layout }) => {
+      setConfig(settings); setColumns(layout); setShopId(settings.shopId ?? "");
+    });
+  }
+  const load = useEffectEvent(loadEditor);
   useEffect(() => { load(); }, []);
   const selection: Selection[] = Object.values(selected).map(({ receiptId, transactionId }) => ({ receiptId, transactionId }));
   const orderCount = new Set(selection.map(row => row.receiptId)).size;
@@ -96,7 +135,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
     return pendingEdits(edits).filter(edit => next.some(item =>
       edit.scope === "receipt" ? item.receiptId === edit.id : item.transactionId === edit.id));
   }
-  function toggleItem(item: Item, checked: boolean) {
+  function toggleItem(item: Selection, checked: boolean) {
     setSelected(values => { const next = { ...values }; if (checked) next[item.transactionId] = item; else delete next[item.transactionId]; return next; });
   }
   function changeSource(next: "api" | "file") {
@@ -171,6 +210,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
           saved = await client.exportFile(confirmation);
         } else {
           const confirmation = intent ?? { draft: draft!, key: crypto.randomUUID(), remaining: null };
+          sessionStorage.setItem(recoveryKey, `${confirmation.draft.id}:${confirmation.key}:${confirmation.draft.revision}`);
           setIntent(confirmation);
           saved = await validateExport(confirmation, client.export, setIntent);
           if (!saved) return null;
@@ -179,7 +219,10 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
         if (error instanceof FulfillmentFailure && ["stale_preview", "already_exported", "revision_conflict", "invalid_request", "invalid_export"].includes(error.code)) {
           setConfirm(error.code === "already_exported" ? "duplicate" : "rejected");
           setFileIntent(null); setIntent(null);
-          if (source === "api") setDraft(value => value ? { ...value, state: "editing", previewComplete: false } : value);
+          if (source === "api") {
+            sessionStorage.setItem(recoveryKey, draft!.id);
+            setDraft(value => value ? { ...value, state: "editing", previewComplete: false } : value);
+          }
           else if (error.code === "stale_preview") { setFileSettingsStale(true); throw new FulfillmentFailure("file_configuration_changed"); }
           if (error.code === "invalid_export" || error.code === "invalid_request") throw new FulfillmentFailure("export_rejected");
         }
@@ -188,6 +231,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
       // A failed file GET must never restore the save action or replay the export.
       setConfirm(false); setBatch(saved); setFileIntent(null); setIntent(null);
       setDraft(null); setEdits({}); setFile(null); setSelected({});
+      if (source === "api") sessionStorage.removeItem(recoveryKey);
       return { file: await client.file(saved.id), id: saved.id };
     }, download);
   }
@@ -205,6 +249,8 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
     }
     void run(async client => {
       const current = draft ? await client.patchDraft(draft, correctionsFor(selection), selection) : await client.createDraft(shopId, config.connectionRevision, selection);
+      sessionStorage.setItem(recoveryKey, current.id);
+      setResumeId("");
       setDraft(current); setEdits({}); setReview(true);
       return client.preview(current);
     }, setDraft);
@@ -225,7 +271,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
       })}
     </ol>
     <Notice message={message} busy={busy} />
-    {!config && <Button disabled={busy} onClick={() => void run(client => client.configuration(), value => { setConfig(value); setShopId(value.shopId ?? ""); })}>Check availability</Button>}
+    {!config && <Button disabled={busy} onClick={loadEditor}>Check availability</Button>}
     {config && !batch && !review && <>
       <div className={styles.pickerControls}>
         <fieldset className={styles.sourceChoices} disabled={busy || parsing}><legend>Item source</legend>
@@ -237,6 +283,15 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
       {!config.enabled && <p>Ask an Owner to enable the BurgerPrints shop assignment first.</p>}
       {source === "file" ? <FilePicker data={file} rules={config.rules} selected={selected as Record<string, FileItem>} disabled={busy || !shopId || !config.enabled || shopId !== config.shopId}
           onLoaded={value => { setFile(value); setSelected({}); setEdits({}); }} onToggle={toggleItem} onParsing={setParsing}>{reviewButton}</FilePicker> : <>
+        {resumeId && !selection.length && <Button disabled={busy || !config.enabled} onClick={() => void run(async client => {
+          const saved = await client.readDraft(resumeId);
+          if (saved.shopId !== shopId) throw new FulfillmentFailure("connection_changed");
+          if (saved.batchId) return client.batch(saved.batchId);
+          return draftView(saved);
+        }, saved => {
+          if ("selection" in saved) openDraft(saved);
+          else { setBatch(saved); setDownloadStarted(true); sessionStorage.removeItem(recoveryKey); }
+        })}>Resume saved Etsy draft</Button>}
         <Button disabled={busy || !shopId || !config.enabled || shopId !== config.shopId} onClick={() => void loadItems()}>Load items</Button>
         {page && <ItemPickerPanel source="api" items={page.items} review={reviewButton}
           pagination={page.nextCursor && <Button disabled={busy} onClick={() => void loadItems(page.nextCursor!, page.maxCreated)}>Next page of items</Button>}>
@@ -257,6 +312,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
         <h2 id="export-consent">Confirm CSV export</h2>
         <p>{countLabel(orderCount, "order")} · {countLabel(rows.length, "item")}. The saved CSV cannot be changed. Nothing is sent to BurgerPrints.</p>
         {confirm === "duplicate" && <Link href="/fulfillment" prefetch={false} target="_blank" rel="noopener noreferrer">Open export history in a new tab</Link>}
+        {source === "file" && <p>Only the selected final values and IDs are saved. Check quantities against your file; they cannot be verified with Etsy.</p>}
         <ExportSummary rows={rows} />
         {locked && <p role="status">{busy ? "Saving CSV…" : "The result is unconfirmed. Continue with the same confirmation or check export history."}</p>}
       </section> : <>
@@ -285,14 +341,14 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
           }}>Confirm CSV export</Button>
         </>}>
         {confirm ? <>
-          <thead><tr>{csvColumns.map(({ letter, label }) => <th key={letter} scope="col"><span className={styles.column}>{letter}</span> {label}</th>)}</tr></thead>
+          <thead><tr>{columns.map(({ letter, label }) => <th key={letter} scope="col"><span className={styles.column}>{letter}</span> {label}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.transactionId}>
-            {csvColumns.map(({ letter, field }) => <td key={letter} data-field={field}>{field ? row.cells[field].value : null}</td>)}
+            {columns.map(({ letter, field }) => <td key={letter} data-field={field}>{field ? row.cells[field].value : null}</td>)}
           </tr>)}</tbody>
         </> : <>
           <thead><tr><th scope="col">Etsy item</th>{fields.map(field => <th scope="col" key={field.key}><span className={styles.column}>{field.key}</span> {field.label}{field.shared && <span className={styles.itemMeta}>Shared order field</span>}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.transactionId}><th scope="row"><strong>{row.title || "Untitled item"}</strong><span className={styles.itemMeta}>Order {row.receiptId}</span><span className={styles.itemMeta}>Item {row.transactionId}</span>
-            {source === "file" && selected[row.transactionId]?.variantsUnavailable && <span className={styles.itemMeta}>Original variations: {(selected[row.transactionId] as FileItem).rawVariations}</span>}
+            {source === "file" && (selected[row.transactionId] as FileItem).variantsUnavailable && <span className={styles.itemMeta}>Original variations: {(selected[row.transactionId] as FileItem).rawVariations}</span>}
             <Button disabled={busy || locked || reviewSelection.length === 1} onClick={() => {
             if (source === "file") { toggleItem(selected[row.transactionId], false); return; }
             void run(async client => {
@@ -304,14 +360,16 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
           }}>Remove item {row.transactionId}</Button></th>{fields.map(field => {
             const key = editKey(row, field), cell = row.cells[field.key], changed = source === "api" && Object.hasOwn(edits, key), pending = edits[key];
             const { value, issue } = cell;
+            const readOnly = purchasedField(field.key) && (source === "api" || field.key !== "C");
             const label = `${field.label} for item ${row.transactionId}`;
             const issueId = `issue-${row.transactionId}-${field.key}`;
             const control = { name: `${field.key}-${row.transactionId}`, 'aria-label': label, 'aria-invalid': !!issue, 'aria-describedby': issue ? issueId : undefined,
               value, disabled: busy || locked, onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setEdits(values => ({ ...values, [key]: event.target.value })) };
-            return <td key={field.key} data-field={field.key} className={issue ? styles.invalidCell : undefined}>{field.key === "AO" ? <Select {...control}><option value="">Choose service</option><option value="standard">standard</option><option value="express">express</option></Select> : <Input {...control} readOnly={source === "file" && (field.key === "A" || field.key === "AS")} autoComplete="off" spellCheck={false} inputMode={field.key === "C" ? "numeric" : undefined} />}
+            return <td key={field.key} data-field={field.key} className={issue ? styles.invalidCell : undefined}>{field.key === "AO" ? <Select {...control}><option value="">Choose service</option><option value="standard">standard</option><option value="express">express</option></Select> : <Input {...control} readOnly={readOnly} autoComplete="off" spellCheck={false} inputMode={field.key === "C" ? "numeric" : undefined} />}
               <span className={styles.source}>{changed ? pending === null ? "Automatic after refresh" : "Manual · unsaved" : cell.source}</span>
               {issue && <span id={issueId} className={styles.fieldIssue}>{issue}</span>}
-              {(cell.source === "Manual" || changed) && <Button disabled={busy || locked} aria-label={`Use automatic ${field.label} for item ${row.transactionId}`} onClick={() => setEdits(values => ({ ...values, [key]: null }))}>Use automatic</Button>}
+              {cell.legacyOverride !== undefined && <span className={styles.itemMeta}>Previous override: {cell.legacyOverride}</span>}
+              {(readOnly ? !changed && (cell.legacyOverride !== undefined || cell.source === "Manual") : cell.source === "Manual" || changed) && <Button disabled={busy || locked} aria-label={`${readOnly ? "Clear override" : "Use automatic"} ${label}`} onClick={() => setEdits(values => ({ ...values, [key]: null }))}>{readOnly ? "Clear override" : "Use automatic"}</Button>}
             </td>;
           })}</tr>)}</tbody>
         </>}

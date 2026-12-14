@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.ts";
 import { apiReviewRows, configurationIssue, editKey, exportCellIssue, fields, matchesReview, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
-import { csvColumns } from "../../src/features/fulfillment/csv-columns.ts";
-import { csvHeader, FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
+import { csvColumns as projectColumns } from "../../src/features/fulfillment/csv-columns.ts";
+import { csvHeader, layout, FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
 import { fulfillmentSection } from "../../src/features/fulfillment/navigation.ts";
 import { filterItems, utcSaleDate } from "../../src/features/fulfillment/picker-filter.ts";
 import { validateExport, type ExportIntent } from "../../src/features/fulfillment/export-validation.ts";
@@ -295,6 +295,8 @@ test("CSV shipping defaults by receipt without fee inference; XLSX requires manu
 });
 
 test("BP sheet preserves reserved columns and exact field positions through BK", () => {
+  assert.ok(isFulfillment(layout, "FulfillmentBpLayout"));
+  const csvColumns = projectColumns(layout);
   assert.deepEqual(csvColumns.map(column => column.label), csvHeader.split(","));
   assert.deepEqual(csvColumns.flatMap(({ field }, index) => field ? [[index, field]] : []), [
     [0, "A"], [2, "C"], [3, "D"], [4, "E"], [5, "F"], [6, "G"], [7, "H"], [9, "J"],
@@ -302,6 +304,20 @@ test("BP sheet preserves reserved columns and exact field positions through BK",
   ]);
   assert.equal(csvColumns.filter(column => !column.field).length, 48);
   assert.equal(csvColumns.at(-1)?.letter, "BK");
+});
+
+test("Etsy protects purchased values while file quantity remains one positive declaration", () => {
+  const fixture = new FulfillmentFixture(), item = fixture.orders[0].items[0];
+  const row = fixture.row(item, []);
+  const source = draftView({ id: "draft", revision: 1, state: "reviewed", selection: [item], connectionRevision: 1, configurationRevision: 1,
+    edits: [], shopId: "12001", rows: [row], batchId: null, previewComplete: true, remainingReceiptIds: [] });
+  const [review] = apiReviewRows(source.rows, { [`receipt:${item.receiptId}:A`]: "9", [`item:${item.transactionId}:AS`]: "10", [`item:${item.transactionId}:C`]: "42" });
+  assert.deepEqual([review.cells.A.value, review.cells.AS.value, review.cells.C.value], [item.receiptId, item.transactionId, item.quantity]);
+  for (const field of ["O", "Q"] as const) for (const prefix of [" https://", "HTTPS://"]) assert.ok(exportCellIssue(field, `${prefix}assets.example.test/front.png`));
+  const file = localItem();
+  const declare = (quantity: string) => finalizedFileRows(fileReviewRows([file], localConfiguration(), { [`item:${file.transactionId}:C`]: quantity }));
+  assert.equal(declare("5")[0].values.C, "5");
+  for (const invalid of ["0", "1.5", "-1", "1000000000"]) assert.throws(() => declare(invalid), /required/);
 });
 
 test("file review agrees with the BFF on exact asset prefixes and required final mockup", () => {
