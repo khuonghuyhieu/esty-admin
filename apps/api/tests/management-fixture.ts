@@ -10,6 +10,7 @@ import { Client, Pool } from 'pg';
 import { migrationsDirectory } from '../scripts/migrations.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
 import { FulfillmentRepository } from '../src/fulfillment/repository.js';
+import { expectedMigrations } from '../src/generated/migrations.js';
 
 // Never accept a URL, existing data directory or alternate port. A bind failure stops before any client connects.
 export async function managementFixture(t: TestContext) {
@@ -34,10 +35,10 @@ export async function managementFixture(t: TestContext) {
   started = true;
   await admin.connect();
   assert.equal((await admin.query('SHOW data_directory')).rows[0].data_directory,data);
-  await admin.query(`CREATE ROLE app_runtime LOGIN PASSWORD '${password}'; CREATE ROLE app_operator NOLOGIN`);
+  await admin.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}'; CREATE ROLE app_operator NOLOGIN NOINHERIT`);
   const migrate = (count: number) => runner({ dbClient:admin,dir:migrationsDirectory,direction:'up',count,
     migrationsTable:'foundation_migrations',schema:'public',verbose:false });
-  assert.equal((await migrate(6)).length,6);
+  const baseline = await migrate(6);
   const workspace = randomUUID();
   const identity = () => ({ userId:randomUUID(),sessionId:randomUUID(),email:'example@example.invalid' });
   const owner = identity(), other = identity(), member = identity();
@@ -53,14 +54,17 @@ export async function managementFixture(t: TestContext) {
       VALUES(gen_random_uuid(),'${workspace}','synthetic',71,1,71,'active');
     INSERT INTO app_private.bp_assignments VALUES('${workspace}',71,true,9);
     COMMIT`);
-  assert.equal((await migrate(1))[0]?.name,'1796860800001-dynamic-suppliers');
-  await admin.query(`SET search_path=app_private,public;
-    GRANT SELECT ON suppliers,supplier_assignments,supplier_templates,supplier_template_drafts,supplier_test_receipts,supplier_versions TO app_runtime;
-    GRANT INSERT(workspace_id,id,name,code,active),UPDATE(name,code,active,revision,routing_revision) ON suppliers TO app_runtime;
-    GRANT INSERT(workspace_id,supplier_id,shop_id,enabled,revision),UPDATE(enabled,revision) ON supplier_assignments TO app_runtime;
-    GRANT INSERT(workspace_id,supplier_id,id,name,active),UPDATE(name,active,revision,current_version_id) ON supplier_templates TO app_runtime;
-    GRANT INSERT(workspace_id,id,template_id,base_version_id,revision,definition,digest),UPDATE(definition,digest,revision) ON supplier_template_drafts TO app_runtime;
-    GRANT INSERT(workspace_id,id,draft_id,actor_id,revision,digest) ON supplier_test_receipts TO app_runtime;
-    GRANT INSERT(workspace_id,id,supplier_id,template_id,definition,digest,test_receipt_id) ON supplier_versions TO app_runtime`);
+  const suppliers = await migrate(3);
+  assert.deepEqual([...baseline,...suppliers].map(entry => entry.name),expectedMigrations);
+  await admin.query('SET search_path=app_private,public');
+  // Exercise only the shipped column privileges, never a broader fixture grant.
+  const access = await pool.query(`SELECT current_user AS role,
+    has_column_privilege('app_private.supplier_template_drafts','definition','SELECT') AS read_draft,
+    has_column_privilege('app_private.supplier_versions','definition','INSERT') AS publish,
+    has_column_privilege('app_private.supplier_versions','definition','UPDATE') AS rewrite_version,
+    has_column_privilege('app_private.supplier_test_receipts','digest','UPDATE') AS rewrite_receipt,
+    has_column_privilege('app_private.suppliers','builtin_bp','UPDATE') AS change_builtin`);
+  assert.deepEqual(access.rows,[{role:'app_runtime',read_draft:true,publish:true,
+    rewrite_version:false,rewrite_receipt:false,change_builtin:false}]);
   return { admin,owner,member,other,workspace,repo:new FulfillmentRepository(workspace,new AppDatabase(pool)) };
 }
