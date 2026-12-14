@@ -42,7 +42,7 @@ import { authorizeRoutineMigration } from '../scripts/ci-migrations.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import { rootCertificates } from 'node:tls';
 import approvedTarget from '../config/hosted-target.example.json' with { type: 'json' };
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { dispatchMainFixture } from './artifact-fixture.js';
 import type { HistoricalIo, HistoricalItem } from '../scripts/historical-release.js';
 
@@ -363,7 +363,7 @@ test('post-five current release refuses missing, forked or unresolved transition
 // Historical/HTTP admission fixture. Six-entry artifact execution is separately
 // exercised with approved migration bytes in an owned disposable smoke artifact.
 function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigrationFixture>[0],
-  phase: 'install' | 'migration' | 'routine', artifact = f.artifact, fault = '') {
+  phase: 'install' | 'migration' | 'routine', artifact = f.artifact, fault = '', supplier = false) {
   const h = completedTeamReleaseFixture({ ...f, artifact }, fault);
   const five = migrationManifest.slice(0, 5), six = [...migrationManifest];
   const identity = (request: ReleaseRequest, id: string) => ({ id, revision: request.controller.revision,
@@ -378,11 +378,11 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
     configDigest: '6'.repeat(64), schemaCompatibility: 'fulfillment-5-to-6' };
   const bridgeIdentity = identity(install, 'dpl_fulfillmentbridge');
   let previous = strictIdentity, previousEntry = strictEntry;
-  if (phase !== 'install') {
+  if (supplier || phase !== 'install') {
     previousEntry = h.append(9000000105, install, bridgeIdentity.id, previousEntry.id, previous);
     previous = bridgeIdentity;
-    if (fault === 'missing-bridge') h.data.journals.shift();
-    if (fault === 'wrong-bridge') {
+    if (!supplier && fault === 'missing-bridge') h.data.journals.shift();
+    if (!supplier && fault === 'wrong-bridge') {
       delete install.schemaCompatibility;
       previousEntry.payload.requestDigest = sha256(canonical(install));
     }
@@ -400,14 +400,40 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
       artifactDigest: bridgeIdentity.artifactDigest, configDigest: bridgeIdentity.configDigest },
       compatibilityApproval: packet.compatibilityApproval, recoveryApproval: packet.recoveryApproval, maintenanceApproval: null } };
   const strictSix = identity(migration, 'dpl_strictsix');
-  if (phase === 'routine') {
+  if (supplier || phase === 'routine') {
     previousEntry = h.append(9000000106, migration, strictSix.id, previousEntry.id, previous);
     previous = strictSix;
     if (fault === 'missing-migration') h.data.journals.shift();
   }
-  const request: ReleaseRequest = phase === 'install' ? install : phase === 'migration' ? migration
+  let request: ReleaseRequest = phase === 'install' ? install : phase === 'migration' ? migration
     : { ...migration, mode: 'current-schema-only', controller: { ...h.run, run: '131' }, migration: null,
       schema: { before: six, target: six, beforeDigest: fulfillmentTransition.targetDigest, targetDigest: fulfillmentTransition.targetDigest } };
+  if (supplier) {
+    const seven = [...six, supplierTransition.migration];
+    request = { ...migration, mode: 'current-schema-only', controller: { ...h.run, run: '132' }, migration: null,
+      schemaCompatibility: supplierTransition.compatibility, configDigest: '8'.repeat(64),
+      schema: { before: six, target: six, beforeDigest: supplierTransition.beforeDigest, targetDigest: supplierTransition.beforeDigest } };
+    if (phase !== 'install') {
+      if (fault === 'wrong-bridge') delete request.schemaCompatibility;
+      const installed = identity(request, 'dpl_supplierbridge');
+      previousEntry = h.append(9000000107, request, installed.id, previousEntry.id, previous);
+      previous = installed;
+      Object.assign(packet, { previous: six, migrations: seven, predecessor: { id: installed.id, revision: installed.revision,
+        artifact: installed.artifactDigest, configDigest: installed.configDigest } });
+      request = { ...migration, controller: { ...h.run, run: '133' }, configDigest: '9'.repeat(64),
+        schema: { before: six, target: seven, beforeDigest: supplierTransition.beforeDigest, targetDigest: supplierTransition.targetDigest },
+        migration: { ...migration.migration!, packetDigest: sha256(canonical(packet)), predecessor: { id: installed.id,
+          revision: installed.revision, artifactDigest: installed.artifactDigest, configDigest: installed.configDigest } } };
+      if (fault === 'artifact') request.migration!.predecessor.artifactDigest = '0'.repeat(64);
+      if (phase === 'routine') {
+        const accepted = identity(request, 'dpl_strictseven');
+        previousEntry = h.append(9000000108, request, accepted.id, previousEntry.id, previous);
+        previous = accepted;
+        request = { ...request, mode: 'current-schema-only', controller: { ...h.run, run: '134' }, migration: null,
+          schema: { ...request.schema, before: seven, beforeDigest: supplierTransition.targetDigest } };
+      }
+    }
+  }
   Object.assign(h.run, request.controller);
   if (fault === 'provisioning-lineage') {
     delete previousEntry.payload.releaseRequest.accountProvisioning;
@@ -454,7 +480,7 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
         response.headers.set('x-app-account-provisioning', 'hosted-v1');
         response.headers.set('cache-control', 'private, no-store');
         const bridge = predecessor ? phase === 'migration' : phase === 'install';
-        if (bridge) response.headers.set('x-app-schema-mode', fulfillmentTransition.mode);
+        if (bridge) response.headers.set('x-app-schema-mode', supplier && fault !== 'old-marker' ? supplierTransition.mode : fulfillmentTransition.mode);
         else response.headers.delete('x-app-schema-mode');
         if (predecessor && fault === 'runtime-mode') response.headers.set('x-app-schema-mode', 'team-schema-bridge');
         if (predecessor && fault === 'runtime-provisioning') response.headers.delete('x-app-account-provisioning');
@@ -516,6 +542,42 @@ test('fulfillment install, migration and routine-six bind the complete latest pr
     assert.equal(reached, stage);
     assert.equal(h.effects.posts, 0);
   });
+});
+
+test('supplier transition requires accepted strict six, the latest bridge artifact, then strict seven', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  for (const [phase, fault] of [['install', ''], ['migration', ''], ['routine', ''], ['migration', 'wrong-bridge'],
+    ['migration', 'artifact'], ['install', 'fork'], ['install', 'provisioning-lineage']] as const) {
+    const h = fulfillmentReleaseFixture(f, phase, f.artifact, fault, true), signal = AbortSignal.timeout(30000);
+    const completed = await proveCompletedRecovery(h.items, h.request, h.io, signal);
+    const prove = async () => {
+      const refused = await proveFailedAuthorizations(h.items, f.artifact, h.io, signal, completed);
+      return proveHistoricalHandoff(h.items, h.request, h.io, signal, refused, completed);
+    };
+    if (fault) await assert.rejects(prove);
+    else {
+      const admitted = await prove();
+      assert.deepEqual(admitted.marker.predecessor, h.previous);
+      await admitted.recheck(); await admitted.dispose();
+    }
+    assert.equal(h.effects.posts, 0);
+  }
+});
+
+test('supplier bridge uses the six-entry artifact and rejects the old candidate health marker', async t => {
+  const history = await bridgeInstallFixture(); t.after(history.dispose);
+  const candidate = await dispatchMainFixture(true, supplierTransition.compatibility); t.after(candidate.dispose);
+  for (const fault of ['', 'old-marker', 'runtime-provisioning', 'runtime-mode', 'runtime-cache']) {
+    const h = fulfillmentReleaseFixture(history, 'install', candidate.artifact, fault, true), signal = AbortSignal.timeout(30000);
+    const provider = createProvider(candidate.artifact, h.run, h.schema, h.credentials, signal, h.transport);
+    const run = () => deliver({ artifact: candidate.artifact, run: h.run, schema: h.schema, provider,
+      cli: h.cli, signal, receipt: h.receipt });
+    if (fault) {
+      await assert.rejects(run);
+      assert.equal(h.counts().promotions, 0);
+      assert.equal(h.counts().creates, fault === 'old-marker' ? 1 : 0);
+    } else assert.equal(await run(), 'dpl_candidate');
+  }
 });
 
 test('fulfillment bridge installation proves strict-five provisioning before any provider effect', async t => {

@@ -19,7 +19,7 @@ import type { ChecksDiagnostics } from './checks-diagnostics.js';
 import { verifyCompletedEtsyRecovery } from './etsy-release.js';
 import completedRecoveryReceipt from '../config/completed-etsy-recovery-receipt.json' with { type: 'json' };
 import { bridgeBeforeDigest, bridgePackagedDigest } from './team-bridge-policy.mjs';
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 export const historicalHandoffDigest = sha256(canonical({ evidence, retention: retainedHistoricalArchive }));
 export interface HistoricalItem { entry: Record<string, unknown>; status: Record<string, unknown> }
@@ -154,10 +154,11 @@ export async function proveCompletedRecovery(items: readonly HistoricalItem[], r
   if (!items.some(item => item.entry.id === pin.journal)) return undefined;
   const currentTeam = request.mode === 'current-schema-only'
     && request.schema.beforeDigest === bridgePackagedDigest && request.schema.targetDigest === bridgePackagedDigest;
-  const currentFulfillment = request.mode === 'current-schema-only'
-    && request.schema.beforeDigest === fulfillmentTransition.targetDigest && request.schema.targetDigest === fulfillmentTransition.targetDigest;
-  const fulfillmentMigration = request.mode === 'versioned-migration'
-    && request.schema.beforeDigest === fulfillmentTransition.beforeDigest && request.schema.targetDigest === fulfillmentTransition.targetDigest;
+  const transition = transitions.find(entry => entry.targetDigest === request.schema.targetDigest);
+  const currentFulfillment = request.mode === 'current-schema-only' && transition !== undefined
+    && request.schema.beforeDigest === transition.targetDigest;
+  const fulfillmentMigration = request.mode === 'versioned-migration' && transition !== undefined
+    && request.schema.beforeDigest === transition.beforeDigest;
   if (currentTeam || currentFulfillment) {
     validateReleaseRequest(request, { version: 1, requestDigest: sha256(canonical(request)) });
     requireProof(request.target === retainedActivation.target, 'completed-team-target');
@@ -219,19 +220,24 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
   const api = `https://api.github.com/repos/${retention.repository}`;
   const { proofIo, recheck } = historicalMetadataReadback(io, signal);
   const consumed = await consumedPredecessor(items, proofIo, refused, completed);
-  if (request.schemaCompatibility || request.schema.targetDigest === fulfillmentTransition.targetDigest) {
+  const transition = transitions.find(entry => request.schemaCompatibility
+    ? entry.compatibility === request.schemaCompatibility : entry.targetDigest === request.schema.targetDigest);
+  if (transition) {
     requireProof(completed !== undefined && consumed !== undefined && consumed.id !== completed.consumed.id
       && consumed.request.target === request.target && consumed.request.accountProvisioning === 'hosted-v1',
     'fulfillment-complete-provisioning-lineage');
     if (request.schemaCompatibility) {
-      requireProof(consumed.request.mode === 'current-schema-only' && !consumed.request.schemaCompatibility
-        && consumed.request.schema.targetDigest === fulfillmentTransition.beforeDigest, 'fulfillment-strict-five-predecessor');
+      requireProof((consumed.request.mode === 'current-schema-only'
+        || (transition === supplierTransition && consumed.request.mode === 'versioned-migration'))
+        && !consumed.request.schemaCompatibility && consumed.request.schema.targetDigest === transition.beforeDigest,
+      transition === supplierTransition ? 'supplier-strict-six-predecessor' : 'fulfillment-strict-five-predecessor');
     } else if (request.mode === 'versioned-migration') {
-      requireProof(consumed.request.schemaCompatibility === fulfillmentTransition.compatibility
-        && consumed.request.schema.targetDigest === fulfillmentTransition.beforeDigest, 'fulfillment-bridge-successor');
+      requireProof(consumed.request.schemaCompatibility === transition.compatibility
+        && consumed.request.schema.targetDigest === transition.beforeDigest, 'fulfillment-bridge-successor');
     } else {
       requireProof(!consumed.request.schemaCompatibility
-        && consumed.request.schema.targetDigest === fulfillmentTransition.targetDigest, 'fulfillment-strict-six-successor');
+        && consumed.request.schema.targetDigest === transition.targetDigest,
+      transition === supplierTransition ? 'supplier-strict-seven-successor' : 'fulfillment-strict-six-successor');
     }
   } else if (completed && request.mode === 'versioned-migration') {
     requireProof(consumed?.request.mode === 'team-bridge-install' && consumed.request.bridge !== undefined

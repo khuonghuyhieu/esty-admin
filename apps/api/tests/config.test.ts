@@ -12,7 +12,7 @@ import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDi
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
 import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
 import { assertAppManifest, assertTeamTransitionManifest, assertProvisioningManifest, readyHistory } from '../src/config/schema-transition.js';
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
@@ -495,6 +495,26 @@ test('hosted Team authority binds the raw secret and explicit strict-current pro
     APP_ACCOUNT_PROVISIONING_KEY: values.APP_ACCOUNT_PROVISIONING_KEY }), ConfigurationError);
   assert.throws(() => parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }), ConfigurationError);
 });
+test('supplier bridge requires exact packaged six, production provisioning and a distinct configuration commitment', async t => {
+  const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production',
+    APP_SCHEMA_MODE: supplierTransition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_supplier_canary' };
+  const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
+  assert.equal(parseConfig(bound).schemaMode, supplierTransition.mode);
+  const historical = await historicalTeamRuntime(t);
+  assert.throws(() => historical.parseConfig(bound), /exact six-entry/);
+  for (const patch of [{ APP_SCHEMA_MODE: 'strict' }, { APP_ACCOUNT_PROVISIONING_MODE: undefined },
+    { APP_ACCOUNT_PROVISIONING_KEY: undefined }, { APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_other' },
+    { APP_ACTIVATION_CONFIG_DIGEST: undefined }, { VERCEL_ENV: 'preview' }, { API_RUNTIME: 'local' },
+    { APP_FOUNDATION_ENABLED: 'false' }, { APP_AUTH_ADMIN_KEY: 'sb_secret_other' }]) {
+    assert.throws(() => parseConfig({ ...bound, ...patch }));
+  }
+  const seven = [...migrationManifest, supplierTransition.migration];
+  assert.throws(() => assertProvisioningManifest(seven));
+  assert.equal(readyHistory(seven, seven.map(row => row.name), supplierTransition.mode), false);
+  assert.equal(readyHistory(seven, migrationManifest.map(row => row.name), 'strict'), false);
+});
+
 test('fulfillment bridge preserves raw-key production authority and admits only the registered history pair', async t => {
   const currentParseConfig = parseConfig;
   const { parseConfig: parseHistorical, ConfigurationError: HistoricalConfigurationError, readyHistory: historicalReadyHistory, names: five } = await historicalTeamRuntime(t);

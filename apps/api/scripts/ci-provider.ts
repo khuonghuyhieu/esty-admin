@@ -25,7 +25,7 @@ import { normalizeManualArchive } from './activation-archive-transport.mjs';
 import { assertBridgeWindow } from './team-bridge-policy.mjs';
 import { activationRuntimeKeys } from '../src/config/activation-config.js';
 import { currentAppMetadata } from './activation-configuration.js';
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { transitions } from '../src/config/fulfillment-transition.mjs';
 
 export const repository = 'khuonghuyhieu/esty-admin';
 export const deploymentId = /^dpl_[A-Za-z0-9]{1,124}$/;
@@ -365,6 +365,8 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
   }
   const approvedRequest = schema?.request
     ? validateReleaseRequest(schema.request, { version: 1, requestDigest: schema.requestDigest }) : undefined;
+  const transition = transitions.find(entry => approvedRequest?.schemaCompatibility
+    ? entry.compatibility === approvedRequest.schemaCompatibility : entry.targetDigest === approvedRequest?.schema.targetDigest);
   const recovery = approvedRequest?.continuation?.kind === 'promote-etsy-recovery';
   const readiness = approvedRequest?.continuation?.kind === 'readiness-etsy-continuation' || recovery;
   if (approvedRequest && schema) {
@@ -486,8 +488,8 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
       const matches = response.headers.get('x-activation-config-digest') === (authorized ? expected.configDigest : null);
       if (!matches) await response.body?.cancel();
       predicate('reservation.predecessor-runtime', matches, 'Historical handoff predecessor runtime digest differs.');
-      if (approvedRequest?.schemaCompatibility || approvedRequest?.schema.targetDigest === fulfillmentTransition.targetDigest) {
-        const mode = approvedRequest.mode === 'versioned-migration' ? fulfillmentTransition.mode : null;
+      if (transition) {
+        const mode = approvedRequest?.mode === 'versioned-migration' ? transition.mode : null;
         const matchesProvisioning = response.headers.get('x-app-account-provisioning') === (authorized ? 'hosted-v1' : null)
           && response.headers.get('x-app-schema-mode') === (authorized ? mode : null)
           && (!authorized || privateProvisioningHealth(response));
@@ -621,7 +623,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
       const completed = historical && approvedRequest && ['current-schema-only', 'team-bridge-install', 'versioned-migration'].includes(approvedRequest.mode)
         ? await proveCompletedRecovery(remaining, approvedRequest, proofIo, signal) : undefined;
       predicate('reservation.fulfillment-complete-lineage',
-        !(approvedRequest?.schemaCompatibility || approvedRequest?.schema.targetDigest === fulfillmentTransition.targetDigest)
+        !transition
           || (historical && completed !== undefined), 'Registered fulfillment release requires the complete accepted lineage.');
       const refused = historical && approvedRequest
         ? await proveFailedAuthorizations(remaining, artifact, proofIo, signal, completed) : new Map<number, FailedAuthorizationAdmission>();
@@ -767,13 +769,12 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
             await response.body?.cancel(); throw new Error('Compatible predecessor configuration differs.');
           }
         }
-        if (approvedRequest?.mode === 'versioned-migration'
-          && approvedRequest.schema.targetDigest === fulfillmentTransition.targetDigest) {
+        if (approvedRequest?.mode === 'versioned-migration' && transition) {
           const authorized = init?.method !== 'OPTIONS' && ['/health/live', '/health/ready'].includes(new URL(url).pathname)
             && new Headers(init?.headers).get('authorization') === `Bearer ${credentials.bearer}`
             && ![401, 403].includes(response.status);
           if (response.headers.get('x-app-account-provisioning') !== (authorized ? 'hosted-v1' : null)
-            || response.headers.get('x-app-schema-mode') !== (authorized ? fulfillmentTransition.mode : null)
+            || response.headers.get('x-app-schema-mode') !== (authorized ? transition.mode : null)
             || (authorized && !privateProvisioningHealth(response))) {
             await response.body?.cancel(); throw new Error('Fulfillment predecessor requires the approved provisioning bridge before and after SQL.');
           }
@@ -879,7 +880,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         // Transitional ready200 is predecessor compatibility, never evidence that
         // an ordinary candidate's packaged manifest equals the live DB history.
         const expectedSchemaMode = approvedRequest?.bridge ? 'team-schema-bridge'
-          : approvedRequest?.schemaCompatibility === fulfillmentTransition.compatibility ? fulfillmentTransition.mode : null;
+          : approvedRequest?.schemaCompatibility ? transition?.mode : null;
         if (response.headers.get('x-app-schema-mode') !== (provisioningHealth ? expectedSchemaMode : null)) {
           await response.body?.cancel();
           diagnostics?.reject('configuration-mismatch');

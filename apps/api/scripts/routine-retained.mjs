@@ -12,7 +12,7 @@ import { stoppedEtsyContinuation as stopped, stoppedReadinessContinuation as rea
   validateFailedReplacementReceiptArchive, isFailedReplacementReservation, manualGithubIo,
   validateAuthorizationProducerArchive, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
 import { bridgePolicyInput, bridgeHash, bridgePackagedDigest } from './team-bridge-policy.mjs';
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { fulfillmentTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 const diagnosticContext = new AsyncLocalStorage();
 export function withRoutineDiagnostics(diagnostics, body) { return diagnosticContext.run(diagnostics, body); }
@@ -98,15 +98,15 @@ function contextShape(value) {
   check('context.protected-main-mode', !automatic || (!continuation && (context.authority === 'protected-bridge'
     ? context.mode === 'team-bridge-install' : context.mode === 'current-schema-only')));
   check('context.bridge-authority', context.mode !== 'team-bridge-install' || context.authority === 'protected-bridge');
+  const registeredTarget = transitions.some(entry => entry.targetDigest === context.schemaDigest);
   const currentProvisioning = context.authority === 'protected-main' && context.mode === 'current-schema-only'
-    && [fulfillmentTransition.beforeDigest, fulfillmentTransition.targetDigest].includes(context.schemaDigest);
-  const fulfillmentMigration = !automatic && context.mode === 'versioned-migration'
-    && context.schemaDigest === fulfillmentTransition.targetDigest;
+    && (context.schemaDigest === fulfillmentTransition.beforeDigest || registeredTarget);
+  const registeredMigration = !automatic && context.mode === 'versioned-migration' && registeredTarget;
   check('context.account-provisioning', !provisioning || (context.accountProvisioning === 'hosted-v1'
-    && (currentProvisioning || fulfillmentMigration) && context.target === retainedActivation.target));
-  check('context.fulfillment-provisioning', context.schemaDigest !== fulfillmentTransition.targetDigest || provisioning);
-  check('context.schema-compatibility', !compatibility || (context.schemaCompatibility === fulfillmentTransition.compatibility
-    && currentProvisioning && context.schemaDigest === fulfillmentTransition.beforeDigest && provisioning));
+    && (currentProvisioning || registeredMigration) && context.target === retainedActivation.target));
+  check('context.fulfillment-provisioning', !registeredTarget || provisioning);
+  check('context.schema-compatibility', !compatibility || (currentProvisioning && provisioning && transitions.some(entry =>
+    entry.compatibility === context.schemaCompatibility && entry.beforeDigest === context.schemaDigest)));
   check('context.held-incident', !continuation || (['45106877912', '45539045779', '45578212592', '45646286338'].includes(value.heldIncident) && value.mode === 'etsy-strict-cutover'));
   const controller = object(context.controller, ['revision', 'run']);
   check('context.version', context.version === 1);
@@ -158,7 +158,8 @@ export function routineContext(env, event, resolved = undefined) {
   const provisioning = env.BE_ACCOUNT_PROVISIONING_MODE;
   check('context.account-provisioning-mode', provisioning === undefined || provisioning === '' || provisioning === 'hosted-v1');
   const compatibility = env.BE_SCHEMA_COMPATIBILITY;
-  check('context.schema-compatibility-mode', compatibility === undefined || compatibility === '' || compatibility === fulfillmentTransition.compatibility);
+  check('context.schema-compatibility-mode', compatibility === undefined || compatibility === ''
+    || transitions.some(entry => entry.compatibility === compatibility));
   return contextShape({ version: 1, controller: { revision: env.GITHUB_SHA, run: env.GITHUB_RUN_ID },
     producerRun: automatic ? resolved?.producerRun ?? null : inputs.release_run_id,
     artifactId: automatic ? resolved?.artifactId ?? null : inputs.release_artifact_id, mode,

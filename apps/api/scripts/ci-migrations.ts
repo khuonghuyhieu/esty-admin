@@ -6,6 +6,7 @@ import type { Manifest, MigrationReport } from './migrations.js';
 import { migrationInputs } from './activation-inputs.js';
 import { parseMigrationConfig } from '../src/config/config.js';
 import { activationSchema } from '../src/config/schema-transition.js';
+import { supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { readEvidence, writeReleaseEvidence } from './release-journal.js';
 import { saveMigrationReport } from './migration-report.js';
 import { privateDirectory } from './private-files.mjs';
@@ -66,7 +67,9 @@ export function routinePacket(value: unknown, digest: string, artifact: Verified
     || manifestDigest(data.previous.slice(0, 3)) !== activationSchema.targetDigest
     || !hex.test(digest) || sha256(canonical(value)) !== digest) refuse();
   const packet = JSON.parse(canonical(value)) as RoutineMigrationPacket;
-  verifyRoutineArtifact(artifact, run, { digest: manifestDigest(packet.migrations) });
+  const target = manifestDigest(packet.migrations);
+  if (target === supplierTransition.targetDigest && manifestDigest(packet.previous) !== supplierTransition.beforeDigest) refuse();
+  verifyRoutineArtifact(artifact, run, { digest: target });
   return packet;
 }
 export function verifyRoutineArtifact(artifact: VerifiedArtifact, run: RunIdentity, schema: RoutineSchema & { request?: ReleaseRequest }): void {
@@ -74,7 +77,17 @@ export function verifyRoutineArtifact(artifact: VerifiedArtifact, run: RunIdenti
     migrationDigest: approvedSchema(schema.digest), repository: 'https://github.com/khuonghuyhieu/esty-admin', release: true });
   if (actual.manifest.source.tree !== run.tree) refuse();
   if (schema.request?.bridge) assertBridgeRuntimeSource(actual.manifest.source.files);
-  if (schema.migration) routinePacket(schema.migration.packet, schema.migration.digest, artifact, run);
+  const request = schema.request;
+  if (request && (request.mode === 'versioned-migration') !== Boolean(schema.migration)) refuse();
+  if (schema.migration) {
+    const packet = routinePacket(schema.migration.packet, schema.migration.digest, artifact, run);
+    if (request && (request.migration?.packetDigest !== schema.migration.digest || packet.target !== request.target
+      || canonical(packet.previous) !== canonical(request.schema.before)
+      || packet.compatibilityApproval !== request.migration.compatibilityApproval
+      || packet.recoveryApproval !== request.migration.recoveryApproval
+      || canonical(request.migration.predecessor) !== canonical({ id: packet.predecessor.id,
+        revision: packet.predecessor.revision, artifactDigest: packet.predecessor.artifact, configDigest: packet.predecessor.configDigest }))) refuse();
+  }
 }
 interface Authorization { version: 1; packetDigest: string; artifact: string; run: RunIdentity; journal: number; predecessor: string;
   requestDigest: string; configDigest: string; authorizedAt: number }
