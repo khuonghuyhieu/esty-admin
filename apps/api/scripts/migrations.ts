@@ -129,6 +129,7 @@ export async function runMigrations(database: ClientConfig, options: {
     await client.connect();
     report.stage = 'lock/order';
     const db = client;
+    let managedSeed: string | undefined;
     const checkpoint = async (connection: Client, version: 8 | 9) => {
       const status = await history(connection, manifest);
       if (!status.ordered || status.applied.length !== version) throw new Error('Supplier history checkpoint differs.');
@@ -161,7 +162,7 @@ export async function runMigrations(database: ClientConfig, options: {
             throw new Error('Approved pre-migration history changed.');
           }
           if (readerUpgrade) await verifyReaderRoles(db, false);
-          if (supplierUpgrade) await verifySupplierPreflight(db);
+          if (supplierUpgrade) managedSeed = await verifySupplierPreflight(db);
         }
         return result;
       };
@@ -193,8 +194,16 @@ export async function runMigrations(database: ClientConfig, options: {
             report.stage = 'migration';
             report.attempted.push({ ...entry, outcome: 'executed_uncommitted' });
             pgm.noTransaction = () => { throw new Error('The application requires one transaction.'); };
+            // PG17 CREATEROLE grants ADMIN only. Bracket the pinned eighth action's
+            // sole CREATE ROLE; the self-grant must be gone before its history insert.
+            const seed = name === bpReaderTransition.migration.name ? managedSeed : undefined;
+            if (seed) pgm.sql("SET LOCAL createrole_self_grant = 'set'");
             const action = module.up.length === 2 ? new Promise<void>(resolve => module.up(pgm, resolve)) : Promise.resolve(module.up(pgm));
             await bounded(action, signal);
+            if (seed) {
+              pgm.sql("SET LOCAL createrole_self_grant = ''");
+              pgm.sql(`REVOKE ${db.escapeIdentifier(seed)} FROM CURRENT_USER GRANTED BY CURRENT_USER`);
+            }
           } } });
         }
         report.stage = 'lock/order';
