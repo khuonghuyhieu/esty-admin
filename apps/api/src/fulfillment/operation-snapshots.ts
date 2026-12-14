@@ -3,13 +3,14 @@ import { AppError } from '../app-foundation/application/errors.js';
 import { uuid } from '../app-foundation/application/validation.js';
 import type { Operation } from './operations.js';
 import type { Definition } from './definitions.js';
+import { bpDefinition } from './order-bp.js';
 import type { RunPreview } from './runs.js';
 
 export type Reserved = Extract<Operation, { state: 'reserved' }>;
 export type Scope = Pick<Operation, 'workspaceId' | 'actorId' | 'shopId'>;
 type Group = Reserved['groups'][number];
 type Version = Pick<Group, 'supplierId' | 'versionId' | 'supplierRevision' | 'assignmentRevision' |
-  'configurationRevision' | 'templateRevision' | 'routingRevision'> & { name: string; code: string; definition: Definition };
+  'configurationRevision' | 'templateRevision' | 'routingRevision'> & { name: string; code: string; templateId: string; definition: Definition };
 type Run = { runId: string; preview: RunPreview; digest: string };
 
 export async function loadOperations(client: PoolClient, scope: Scope, ids: string[]) {
@@ -56,13 +57,18 @@ export async function loadCurrent(client: PoolClient, scope: Scope, connectionRe
     }
   }
   const rows = await client.query<Version>(`SELECT s.name,s.code,s.id AS "supplierId",s.revision AS "supplierRevision",
-    s.configuration_revision AS "configurationRevision",s.routing_revision AS "routingRevision",a.revision AS "assignmentRevision",
-    t.revision AS "templateRevision",v.id AS "versionId",v.definition FROM app_private.suppliers s
-    JOIN app_private.supplier_assignments a ON (a.workspace_id,a.supplier_id)=(s.workspace_id,s.id)
+    CASE WHEN s.builtin_bp THEN b.revision ELSE s.configuration_revision END AS "configurationRevision",
+    s.routing_revision AS "routingRevision",coalesce(b.revision,a.revision) AS "assignmentRevision",
+    t.id AS "templateId",t.revision AS "templateRevision",v.id AS "versionId",v.definition FROM app_private.suppliers s
+    LEFT JOIN app_private.supplier_assignments a ON (a.workspace_id,a.supplier_id)=(s.workspace_id,s.id) AND a.shop_id=$2
+    LEFT JOIN app_private.bp_assignments b ON s.builtin_bp AND b.workspace_id=s.workspace_id AND b.shop_id=$2
     JOIN app_private.supplier_templates t ON (t.workspace_id,t.supplier_id)=(s.workspace_id,s.id)
     JOIN app_private.supplier_versions v ON (v.workspace_id,v.template_id,v.id)=(t.workspace_id,t.id,t.current_version_id)
-    WHERE s.workspace_id=$1 AND a.shop_id=$2 AND s.active AND a.enabled AND t.active AND v.id=ANY($3::uuid[])`,
+    WHERE s.workspace_id=$1 AND s.active AND coalesce(b.enabled,a.enabled) AND t.active AND v.id=ANY($3::uuid[])`,
   [workspaceId, shopId, versionIds]);
+  for (const row of rows.rows) {
+    if ('renderer' in row.definition && row.definition.renderer === 'bp-v1') row.definition = bpDefinition;
+  }
   const versions = new Map(rows.rows.map(row => [row.versionId, row]));
   return { connectionRevision, versions, run, retry(operationId: string, groupId: string) {
     const operation = prior.get(operationId);

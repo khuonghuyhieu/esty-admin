@@ -3,6 +3,8 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import test from 'node:test';
 import { Pool } from 'pg';
 import { migrate } from '../scripts/migrations.js';
+import { expectedMigrations } from '../src/generated/migrations.js';
+import { ordersHttp } from './fulfillment-orders-http.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
 import { FulfillmentRepository } from '../src/fulfillment/repository.js';
 import { OperationStore } from '../src/fulfillment/operation-store.js';
@@ -12,12 +14,12 @@ import { readOwnedEtsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
 const wire = (value: unknown) => Buffer.from(JSON.stringify(value));
 const conflict = { code: 'revision_conflict' };
 
-test('schema seven operation store on owned PostgreSQL', { skip: !process.env.BP_TEST_FIXTURE_DIRECTORY }, async t => {
+test('execution-only operation store on owned PostgreSQL', { skip: !process.env.BP_TEST_FIXTURE_DIRECTORY }, async t => {
   assert.equal((await readOwnedEtsyFixture()).port, 55446);
   const { database, client: admin } = await strictDatabaseFixture(t);
   const password = randomBytes(24).toString('hex');
   await admin.query(`CREATE ROLE app_runtime LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB`);
-  assert.equal(await migrate(database), 7);
+  assert.equal(await migrate(database), expectedMigrations.length);
   const pool = new Pool({ ...database, user: 'app_runtime', password, max: 6 });
   const workspace = randomUUID(), owner = randomUUID(), session = randomUUID(), other = randomUUID(), otherSession = randomUUID();
   const supplierId = randomUUID(), versionId = randomUUID(), templateId = randomUUID(), batch = randomUUID();
@@ -62,14 +64,15 @@ test('schema seven operation store on owned PostgreSQL', { skip: !process.env.BP
       INSERT INTO supplier_templates(workspace_id,id,supplier_id,name) VALUES ('${workspace}','${templateId}','${supplierId}','Layout');
       INSERT INTO supplier_versions(workspace_id,id,supplier_id,template_id,definition,digest)
         VALUES ('${workspace}','${versionId}','${supplierId}','${templateId}','${JSON.stringify(definition)}',repeat('a',64));
-      UPDATE supplier_templates SET current_version_id='${versionId}'; COMMIT`);
+      UPDATE supplier_templates SET current_version_id='${versionId}' WHERE id='${templateId}'; COMMIT`);
     assert.equal((await pool.query('SELECT current_user')).rows[0].current_user, 'app_runtime');
     await assert.rejects(pool.query('SELECT id FROM app_private.supplier_operations'), { code: '42501' });
-    await admin.query(`GRANT SELECT(workspace_id,id,name,code,active,revision,configuration_revision,routing_revision) ON suppliers TO app_runtime;
+    await admin.query(`GRANT SELECT(workspace_id,id,name,code,active,builtin_bp,revision,configuration_revision,routing_revision) ON suppliers TO app_runtime;
       GRANT SELECT(workspace_id,supplier_id,shop_id,enabled,revision) ON supplier_assignments TO app_runtime;
       GRANT SELECT(workspace_id,id,supplier_id,active,revision,current_version_id) ON supplier_templates TO app_runtime;
       GRANT SELECT(workspace_id,id,template_id,definition) ON supplier_versions TO app_runtime;
-      GRANT SELECT,UPDATE(revision) ON supplier_runs TO app_runtime;
+      GRANT SELECT(workspace_id,id,actor_id,shop_id,revision,connection_revision,document),
+        INSERT(workspace_id,id,actor_id,shop_id,revision,connection_revision,document),UPDATE(revision,document) ON supplier_runs TO app_runtime;
       GRANT SELECT,INSERT(workspace_id,id,actor_id,shop_id),UPDATE(state,source,request_digest,connection_revision,run_id,run_revision)
         ON supplier_operations TO app_runtime;
       GRANT SELECT(workspace_id,operation_id,group_id,ordinal,attempt_id,supplier_id,version_id,supplier_revision,assignment_revision,
@@ -77,10 +80,11 @@ test('schema seven operation store on owned PostgreSQL', { skip: !process.env.BP
         INSERT(workspace_id,operation_id,group_id,ordinal,attempt_id,supplier_id,version_id,supplier_revision,assignment_revision,
         configuration_revision,template_revision,routing_revision,grid_digest,identity_digest,retry_of),UPDATE(state,failure_code,output_id)
         ON supplier_groups TO app_runtime;
-      GRANT INSERT(workspace_id,id,shop_id,operation_id,group_id,supplier_name,supplier_code,layout,final_rows,filename,content_type,bytes)
+      GRANT SELECT(exported_at,supplier_name,operation_id,group_id,final_rows),
+        INSERT(workspace_id,id,shop_id,operation_id,group_id,supplier_name,supplier_code,layout,final_rows,filename,content_type,bytes)
         ON supplier_outputs TO app_runtime;
       GRANT INSERT(output_id,quantity) ON bp_export_memberships TO app_runtime`);
-    for (const sql of ['SELECT bytes FROM app_private.supplier_outputs','DELETE FROM app_private.supplier_groups',
+    for (const sql of ['SELECT layout FROM app_private.supplier_outputs','DELETE FROM app_private.supplier_groups',
       'UPDATE app_private.supplier_groups SET ordinal=1','UPDATE app_private.suppliers SET active=false']) {
       await assert.rejects(pool.query(sql), { code: '42501' });
     }
@@ -231,6 +235,9 @@ test('schema seven operation store on owned PostgreSQL', { skip: !process.env.BP
       await admin.query('UPDATE supplier_runs SET revision=2');
       await store.commit(wire(stale), 'etsy', proof);
       assert.deepEqual(await receipt(stale.operationId), [{ groupId: 'etsy', state: 'failed', code: 'stale_preview' }]);
+    });
+    await t.test('Orders Nest HTTP: authorizations, continuations, recovery and immutable originals', async () => {
+      await ordersHttp(admin, repo, identity, binding, definition);
     });
   } finally { await pool.end(); }
 });
