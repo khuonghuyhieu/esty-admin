@@ -21,7 +21,7 @@ export type OrderDefinition = {
 };
 export type Cell = { value: string; editable: boolean; issue?: string; shared?: boolean };
 export type BpDefinition = { language: 1; renderer: "bp-v1"; format: "csv"; headers: readonly string[]; positions: readonly number[] };
-export type OrderVersion = { configurationRevision: number; definition: OrderDefinition | BpDefinition };
+export type OrderVersion = { configurationRevision: number; templateRevision: number; definition: OrderDefinition | BpDefinition };
 
 export function projectBp(definition: BpDefinition, line: OrderLine, changes: ReadonlyMap<number, string>, config?: Configuration): Cell[] {
   const overrides: Record<string, string> = {};

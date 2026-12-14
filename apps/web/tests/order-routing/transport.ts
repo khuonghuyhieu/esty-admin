@@ -1,5 +1,5 @@
 import { checkRequest, gridDigest, sha256, type OrderTransport, type Output, type Receipt, type Run } from "../../src/features/fulfillment/order-operations.ts";
-import type { OrderDefinition } from "../../src/features/fulfillment/order-projection.ts";
+import type { OrderVersion } from "../../src/features/fulfillment/order-projection.ts";
 import { directory, items } from "./sample.ts";
 import { syntheticWorkbook } from "../e2e/etsy-file-fixture";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
@@ -12,9 +12,9 @@ function workbook(rows: string[][]) {
 }
 
 const headers = ["", "Item", "SKU", "Units", "SKU"];
-export const versions = new Map<string, { definition: OrderDefinition; configurationRevision: number }>();
+export const versions = new Map<string, OrderVersion>();
 for (const supplier of directory) for (const template of supplier.templates) {
-  versions.set(template.currentVersionId!, { configurationRevision: 1, definition: { language: 1, format: template.format, lookups: {}, columns: [
+  versions.set(template.currentVersionId!, { configurationRevision: 1, templateRevision: 1, definition: { language: 1, format: template.format, lookups: {}, columns: [
     { position: 1, label: "", map: { op: "empty" } }, { position: 2, label: "Item", map: { op: "source", field: "transactionId" } },
     { position: 3, label: "SKU", map: { op: "source", field: "sku" }, required: true },
     { position: 4, label: "Units", map: { op: "source", field: "quantity" } }, { position: 5, label: "SKU", map: { op: "source", field: "sku" } },
@@ -39,7 +39,10 @@ export const client: OrderTransport = {
         for (const edit of group.edits) if (edit.transactionId === id) row[edit.position - 1] = edit.value;
         return row;
       });
-      return { ...group, headers, grid, gridDigest: await gridDigest(headers, grid) };
+      const supplier = directory.find(option => option.id === group.supplierId)!;
+      const template = supplier.templates.find(option => option.currentVersionId === group.versionId)!;
+      return { ...group, headers, grid, gridDigest: await gridDigest(headers, grid), templateId: template.id,
+        supplierRevision: supplier.revision, assignmentRevision: supplier.assignmentRevision!, configurationRevision: 1, templateRevision: 1 };
     }));
     run = { ...run, groups, revision: 3 };
     return run;

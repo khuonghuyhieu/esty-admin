@@ -1,4 +1,9 @@
 .content { min-width: 0; overflow-wrap: anywhere; }
+.history { margin-block: var(--ui-gap); min-width: 0; overflow-wrap: anywhere; }
+.history button { max-width: 100%; overflow-wrap: anywhere; }
+.history section > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space); margin-block: var(--ui-tight); }
+.originals td { white-space: nowrap; }
+.originals td:first-child { max-width: 24ch; white-space: normal; overflow-wrap: anywhere; }
 .row, .groups {
   display: grid;
   gap: var(--ui-gap);

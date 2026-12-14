@@ -2,14 +2,17 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button, Panel, Table } from "@/components/ui";
 import { checkRequest, originals, unresolved, type Manifest, type OrderTransport, type Output, type Receipt, type Retry } from "./order-operations";
 import styles from "./fulfillment.module.css";
+import layout from "./order-routing.module.css";
 
 const prefix = "orders:operation:";
+const savedAt = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 
-export function useOrderHistory(client: OrderTransport, shopId: string, generation: string) {
+export function useOrderHistory(client: OrderTransport, shopId: string, generation: string, alongsideLegacy = false) {
   const storageKey = prefix + generation;
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [outputs, setOutputs] = useState<Output[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [listed, setListed] = useState(false);
   const [ready, setReady] = useState(false);
   const [active, setActive] = useState<string>();
   const [message, setMessage] = useState("");
@@ -29,9 +32,14 @@ export function useOrderHistory(client: OrderTransport, shopId: string, generati
     let next: string | null = null;
     do {
       const page = await client.operations(shopId, next ?? undefined);
-      for (const result of page.items) found.set(result.operationId, result);
+      for (const result of page.items) {
+        if (found.has(result.operationId)) throw new Error("History pagination changed");
+        found.set(result.operationId, result);
+      }
       next = page.nextCursor;
     } while (next);
+    // A tab can outlive the connected shop. Never act on a key outside the authorized list.
+    if (key && !found.has(key)) throw new Error("Check the original shop before continuing");
     if (key) {
       const result = await client.operation(key);
       if (result.operationId !== key) throw new Error("Operation mismatch");
@@ -59,8 +67,8 @@ export function useOrderHistory(client: OrderTransport, shopId: string, generati
     } finally { guard.current = false; setBusy(false); }
   }
   const reconcile = useEffectEvent(async () => {
-    try { await refresh(); }
-    catch { setMessage("Unable to verify outstanding saves. Restore access and check status."); }
+    try { await Promise.all([refresh(), alongsideLegacy && readOutputs(false)]); }
+    catch { setMessage("Unable to verify outstanding saves. Check the original shop and session before saving again."); }
     finally { guard.current = false; setBusy(false); }
   });
   useEffect(() => {
@@ -125,19 +133,30 @@ export function useOrderHistory(client: OrderTransport, shopId: string, generati
       await submit(request);
     });
   }
-  function loadOutputs(more: boolean) {
-    void perform(async () => {
-      const page = await client.outputs(shopId, more && cursor ? cursor : undefined);
-      setOutputs(previous => more ? [...previous, ...page.items] : page.items);
-      setCursor(page.nextCursor);
-    });
+  async function readOutputs(more: boolean) {
+    let next = more ? cursor : null;
+    const seen = new Set<string>();
+    do {
+      const page = await client.outputs(shopId, next ?? undefined);
+      const items = alongsideLegacy ? page.items.filter(item => item.kind === "output") : page.items;
+      next = page.nextCursor;
+      if (next && seen.has(next)) throw new Error("History pagination stalled");
+      if (next) seen.add(next);
+      if (items.length || !next) {
+        setOutputs(previous => more ? [...previous, ...items] : items);
+        setCursor(next);
+        setListed(true);
+        return;
+      }
+    } while (mounted.current);
   }
-  function history(retry: (prior: Retry) => void) {
-    return <Panel aria-label="Order history" className={styles.rule}>
-      <h3>Export history</h3>
+  function history(retry?: (prior: Retry) => void, legacyEmpty = false) {
+    return <><Panel aria-label="Order history" className={layout.history}>
+      <h3>Supplier files · Etsy shop {shopId}</h3>
       <p role="status">{message || (locked ? "Checking outstanding saves. Do not submit again." : "Saved files are not fulfillment confirmations.")}</p>
       <Button disabled={busy} onClick={() => { setReady(false); void perform(refresh); }}>Check status</Button>{" "}
-      <Button disabled={busy} onClick={() => loadOutputs(false)}>Original files</Button>
+      <Button disabled={busy} onClick={() => perform(() => readOutputs(false))}>{alongsideLegacy ? "Refresh supplier files" : "Original files"}</Button>
+      {legacyEmpty && listed && ready && !outputs.length && !receipts.length && <p>No exports yet. Choose Create export to prepare your first file.</p>}
       {receipts.map(receipt => {
         const id = receipt.operationId;
         const groups = "groups" in receipt ? receipt.groups : [];
@@ -148,16 +167,25 @@ export function useOrderHistory(client: OrderTransport, shopId: string, generati
           {groups.map(group => <div key={group.groupId}>{group.groupId} · {group.state} {group.state === "saved"
             ? <Button disabled={busy} onClick={() => perform(() => download([group.outputId]))}>Download {group.groupId}</Button>
             : group.state === "pending" ? <Button disabled={busy} onClick={() => perform(async () => record(await client.closeGroup(id, group.groupId), id))}>Close pending {group.groupId}</Button>
-            : <>{group.code} {active === id && !locked && <Button disabled={busy} onClick={() => { setActive(undefined); retry({ operationId: id, groupId: group.groupId }); }}>Review failed {group.groupId}</Button>}</>}</div>)}
-          {ids.length > 0 && groups.length > 1 && <><p>{groups.length - ids.length} unsaved groups omitted.</p><Button disabled={busy} onClick={() => perform(() => download(ids, true))}>Download all ({ids.length})</Button></>}
+            : <>{group.code} {retry && active === id && !locked && <Button disabled={busy} onClick={() => { setActive(undefined); retry({ operationId: id, groupId: group.groupId }); }}>Review failed {group.groupId}</Button>}</>}</div>)}
+          {ids.length > 0 && groups.length > 1 && <>
+            {groups.length !== ids.length && <p>{groups.length - ids.length} unsaved groups omitted.</p>}
+            <Button disabled={busy} onClick={() => perform(() => download(ids, true))}>Download all ({ids.length})</Button>
+          </>}
           {ready && unresolved(receipt) && body.current?.operationId === id && <Button disabled={busy} onClick={() => perform(() => submit(body.current!))}>Continue same save</Button>}
         </section>;
       })}
-      {outputs.length > 0 && <Table regionLabel="Original exports" pagination={cursor && <Button disabled={busy} onClick={() => loadOutputs(true)}>More files</Button>}>
-        <thead><tr>{["Saved", "Supplier", "Version", "Items", "Original"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{outputs.map(output => <tr key={output.id}><td>{output.exportedAt}</td><td>{output.supplier}</td><td>{output.versionId ?? "Legacy"}</td><td>{output.lineCount}</td><td><Button disabled={busy} onClick={() => perform(() => download([output.id]))}>Download {output.id}</Button></td></tr>)}</tbody>
+    </Panel>
+      {outputs.length > 0 && <Table className={layout.originals} regionLabel="Original exports" pagination={cursor && <Button disabled={busy} onClick={() => perform(() => readOutputs(true))}>More files</Button>}>
+        <thead><tr>{["Supplier", "Original", "Items", "Saved (UTC)", "Version"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <tbody>{outputs.map(output => <tr key={output.id}>
+          <td>{output.supplier}</td>
+          <td><Button aria-label={`Download ${output.supplier} original ${output.id}`} disabled={busy} onClick={() => perform(() => download([output.id]))}>Download</Button></td>
+          <td>{output.lineCount}</td><td><time dateTime={output.exportedAt}>{savedAt.format(new Date(output.exportedAt))}</time></td>
+          <td>{output.versionId ?? "Legacy"}</td>
+        </tr>)}</tbody>
       </Table>}
-    </Panel>;
+    </>;
   }
   return { busy, locked, active, save, history, reset: () => setActive(undefined) };
 }
