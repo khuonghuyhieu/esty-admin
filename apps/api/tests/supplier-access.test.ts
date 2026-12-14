@@ -10,6 +10,8 @@ import { FulfillmentHistory } from '../src/fulfillment/history.js';
 import { runner } from 'node-pg-migrate';
 import { migrationStatus, migrationsDirectory, runMigrations } from '../scripts/migrations.js';
 import { supplierBootstrap } from './supplier-bootstrap.js';
+import { verifyReaderRoles } from '../scripts/reader-roles.js';
+import { bpReaderTransition } from '../src/config/fulfillment-transition.mjs';
 import { expectedMigrations } from '../src/generated/migrations.js';
 import { strictDatabaseFixture } from './etsy-fixture.js';
 
@@ -20,7 +22,8 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
     const control = new Client({ ...database, database: 'etsy_fixture' });
     await control.connect();
     const password = randomUUID();
-    await control.query(`CREATE ROLE app_runtime LOGIN PASSWORD '${password}'; CREATE ROLE app_operator NOLOGIN`);
+    await control.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}';
+      CREATE ROLE app_operator LOGIN NOINHERIT PASSWORD '${randomUUID()}'`);
     // strictDatabaseFixture drops the isolated database before this hook runs.
     t.after(async () => {
       try { await control.query('DROP ROLE app_runtime, app_operator'); } finally { await control.end(); }
@@ -88,9 +91,73 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
       await denied('SELECT bytes FROM supplier_outputs');
       await denied('SELECT id FROM suppliers');
       await client.query('ROLLBACK');
+      for (const options of [{ target:'supabase:abcdefghijklmnopqrst' }, { expectedBefore:seven.slice(0,6) },
+        { expectedBefore:[...seven].reverse() }]) {
+        const refused = await runMigrations(database,options);
+        assert.equal(refused.stage,'assets');
+        assert.equal(refused.database_outcome,'not_started');
+        assert.deepEqual(refused.attempted,[]);
+      }
+      for (const [change,restore] of [
+        ['GRANT SELECT(bytes) ON supplier_outputs TO PUBLIC','REVOKE SELECT(bytes) ON supplier_outputs FROM PUBLIC'],
+        ['REVOKE SELECT ON etsy_connections FROM app_runtime','GRANT SELECT ON etsy_connections TO app_runtime'],
+        ['GRANT INSERT(output_id) ON bp_export_memberships TO app_runtime','REVOKE INSERT(output_id) ON bp_export_memberships FROM app_runtime'],
+        ['GRANT SELECT ON bp_batches TO app_runtime WITH GRANT OPTION','REVOKE GRANT OPTION FOR SELECT ON bp_batches FROM app_runtime'],
+        ['GRANT EXECUTE ON FUNCTION supplier_guard() TO app_operator','REVOKE EXECUTE ON FUNCTION supplier_guard() FROM app_operator'],
+        ['CREATE FUNCTION public.reader_escape() RETURNS int LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$',
+          'DROP FUNCTION public.reader_escape()'],
+        ['ALTER ROLE app_runtime INHERIT','ALTER ROLE app_runtime NOINHERIT'],
+        ['GRANT app_operator TO app_runtime','REVOKE app_operator FROM app_runtime'],
+      ] as const) {
+        await client.query(change);
+        const refused = await runMigrations(database,{expectedBefore:seven});
+        assert.equal(refused.database_outcome,'not_started',change);
+        assert.deepEqual(refused.attempted,[]);
+        assert.deepEqual(refused.after,seven);
+        await client.query(restore);
+      }
       const report = await runMigrations(database,{expectedBefore:seven});
+      assert.equal(report.result,'success');
       assert.equal(report.database_outcome,'committed');
+      assert.equal(report.manifest_digest,bpReaderTransition.targetDigest);
+      assert.deepEqual(report.before,seven);
+      assert.deepEqual(report.attempted,[{...bpReaderTransition.migration,outcome:'applied_committed'}]);
       assert.deepEqual(report.after,expectedMigrations);
+      await verifyReaderRoles(client,true);
+      await t.test('database access accepts PUBLIC defaults or restricted CONNECT without delegation', async () => {
+        const db = `"${database.database}"`;
+        const { seed } = (await client.query(`SELECT quote_ident('bp_seed_' || oid) AS seed
+          FROM pg_database WHERE datname=current_database()`)).rows[0];
+        const restricted = `REVOKE CONNECT, TEMP ON DATABASE ${db} FROM PUBLIC`;
+        const explicit = `GRANT CONNECT ON DATABASE ${db} TO app_runtime, app_operator`;
+        for (const change of [explicit, `${restricted}; ${explicit}`]) {
+          await client.query(`BEGIN; ${change}`);
+          try { await verifyReaderRoles(client,true); } finally { await client.query('ROLLBACK'); }
+        }
+        for (const change of [
+          `${restricted}; GRANT CONNECT ON DATABASE ${db} TO app_operator`,
+          `${restricted}; GRANT CONNECT ON DATABASE ${db} TO app_runtime`,
+          `GRANT CONNECT ON DATABASE ${db} TO app_runtime WITH GRANT OPTION`,
+          `GRANT TEMP ON DATABASE ${db} TO app_operator WITH GRANT OPTION`,
+          `GRANT TEMP ON DATABASE ${db} TO app_runtime`,
+          `GRANT CONNECT ON DATABASE ${db} TO ${seed}`,
+          `GRANT TEMP ON DATABASE ${db} TO ${seed}`,
+          `ALTER DATABASE ${db} OWNER TO app_operator`,
+          'ALTER DATABASE etsy_fixture OWNER TO app_runtime',
+        ]) {
+          await client.query(`BEGIN; ${change}`);
+          try { await assert.rejects(verifyReaderRoles(client,true), /role contract differs/, change); }
+          finally { await client.query('ROLLBACK'); }
+        }
+      });
+      for (const change of ['GRANT SELECT(final_rows) ON supplier_outputs TO app_runtime',
+        'REVOKE SELECT(bytes) ON supplier_outputs FROM app_runtime',
+        'ALTER TABLE workspaces DISABLE TRIGGER bootstrap_bp',
+        'GRANT EXECUTE ON FUNCTION bootstrap_bp() TO PUBLIC']) {
+        await client.query(`BEGIN; ${change}`);
+        await assert.rejects(verifyReaderRoles(client,true), /role contract differs/);
+        await client.query('ROLLBACK');
+      }
       assert.deepEqual((await migrationStatus(database)).applied,expectedMigrations);
       assert.deepEqual((await client.query(`SELECT attname FROM pg_attribute
         WHERE attrelid='supplier_outputs'::regclass AND attnum>0 AND NOT attisdropped

@@ -410,14 +410,15 @@ test('app-enabled local HTTP enforces both credential boundaries before DB and k
   assert.equal(app.get(PostgresProbe).pool.totalCount, 0);
 });
 
-test('hosted strict seven and distinct provisioning bridges preserve protected health across exact histories', async t => {
+test('hosted strict eight and distinct provisioning bridges preserve protected health across exact histories', async t => {
   const historical = await historicalTeamRuntime(t, true);
   const supplier = await historicalTeamRuntime(t, true, 6);
-  const five = historical.names, six = supplier.names, seven = expectedMigrations;
-  const eight = [...seven, bpReaderTransition.migration.name];
+  const reader = await historicalTeamRuntime(t, true, 7);
+  const five = historical.names, six = supplier.names, seven = reader.names, eight = expectedMigrations;
   for (const mode of ['strict', fulfillmentTransition.mode, supplierTransition.mode, bpReaderTransition.mode] as const) await t.test(mode, async t => {
-  const runtime = mode === fulfillmentTransition.mode ? historical : mode === supplierTransition.mode ? supplier : undefined;
-  let history: readonly string[] = runtime?.names ?? seven;
+  const runtime = mode === fulfillmentTransition.mode ? historical : mode === supplierTransition.mode ? supplier
+    : mode === bpReaderTransition.mode ? reader : undefined;
+  let history: readonly string[] = runtime?.names ?? eight;
   const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history));
   const values = {
     API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
@@ -465,7 +466,7 @@ test('hosted strict seven and distinct provisioning bridges preserve protected h
     [...five, seven[6]!, six[5]!]]) {
     history = next;
     const response = await fetch(origin + '/health/ready', { headers });
-    const ready = mode === 'strict' ? next === seven
+    const ready = mode === 'strict' ? next === eight
       : mode === bpReaderTransition.mode ? next === seven || next === eight
       : next === six || (mode === fulfillmentTransition.mode ? next === five : next === seven);
     assert.equal(response.status, ready ? 200 : 503);

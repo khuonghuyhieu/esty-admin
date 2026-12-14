@@ -238,7 +238,8 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
     } else {
       requireProof(!consumed.request.schemaCompatibility
         && consumed.request.schema.targetDigest === transition.targetDigest,
-      transition === supplierTransition ? 'supplier-strict-seven-successor' : 'fulfillment-strict-six-successor');
+      transition === bpReaderTransition ? 'bp-reader-strict-eight-successor'
+        : transition === supplierTransition ? 'supplier-strict-seven-successor' : 'fulfillment-strict-six-successor');
     }
   } else if (completed && request.mode === 'versioned-migration') {
     requireProof(consumed?.request.mode === 'team-bridge-install' && consumed.request.bridge !== undefined

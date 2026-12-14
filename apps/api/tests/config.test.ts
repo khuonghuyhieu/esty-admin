@@ -495,21 +495,24 @@ test('hosted Team authority binds the raw secret and explicit strict-current pro
     APP_ACCOUNT_PROVISIONING_KEY: values.APP_ACCOUNT_PROVISIONING_KEY }), ConfigurationError);
   assert.throws(() => parseConfig({ ...appLocal, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1' }), ConfigurationError);
 });
-test('BP reader bridge requires attested hosted-v1 on seven and never enables strict eight', async t => {
+test('only attested seven can bridge; strict eight refuses bridge configuration', async t => {
   const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production',
     APP_SCHEMA_MODE: bpReaderTransition.mode, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_reader_canary' };
   const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
-  assert.equal(parseConfig(bound).schemaMode, bpReaderTransition.mode);
+  const seven = await historicalTeamRuntime(t, false, 7);
+  assert.equal(seven.parseConfig(bound).schemaMode, bpReaderTransition.mode);
+  assert.throws(() => parseConfig(bound), /exact seven-entry/);
   const six = await historicalTeamRuntime(t, false, 6);
   assert.throws(() => six.parseConfig(bound), /exact seven-entry/);
   for (const patch of [{ APP_SCHEMA_MODE: 'strict' }, { APP_ACCOUNT_PROVISIONING_MODE: undefined },
     { APP_ACCOUNT_PROVISIONING_KEY: undefined }, { APP_ACTIVATION_CONFIG_DIGEST: undefined },
     { VERCEL_ENV: 'preview' }, { API_RUNTIME: 'local' }, { APP_FOUNDATION_ENABLED: 'false' }]) {
-    assert.throws(() => parseConfig({ ...bound, ...patch }));
+    assert.throws(() => seven.parseConfig({ ...bound, ...patch }));
   }
-  const eight = [...migrationManifest, bpReaderTransition.migration];
-  assert.throws(() => assertProvisioningManifest(eight));
+  const eight = migrationManifest;
+  assertProvisioningManifest(eight);
+  assert.throws(() => assertProvisioningManifest([...eight.slice(0,7), { ...bpReaderTransition.migration, sha256: '0'.repeat(64) }]));
   assert.equal(readyHistory(eight, eight.map(row => row.name), bpReaderTransition.mode), false);
 });
 
