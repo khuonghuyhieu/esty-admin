@@ -3,7 +3,7 @@ import type { components } from "../../lib/api/generated.ts";
 
 export type FulfillmentSchema = Extract<keyof typeof schemas, keyof components["schemas"]>;
 type Definition = { $ref?: string; type?: string; required?: string[]; properties?: Partial<Record<string, Definition>>;
-  additionalProperties?: boolean; items?: Definition; anyOf?: Definition[]; oneOf?: Definition[]; enum?: unknown[]; const?: unknown;
+  additionalProperties?: boolean; items?: Definition; prefixItems?: Definition[]; anyOf?: Definition[]; oneOf?: Definition[]; enum?: unknown[]; const?: unknown;
   minItems?: number; maxItems?: number; minimum?: number; maximum?: number; minLength?: number; maxLength?: number; pattern?: string; format?: string };
 const definitions: Record<string, Definition> = schemas;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -29,7 +29,8 @@ function matches(value: unknown, schema: Definition, depth = 0): boolean {
       schema.properties && Object.hasOwn(schema.properties, key) && schema.properties[key] ? matches(item, schema.properties[key], depth + 1) : schema.additionalProperties !== false);
   }
   if (schema.type === "array") return Array.isArray(value) && value.length >= (schema.minItems ?? 0)
-    && value.length <= (schema.maxItems ?? Infinity) && !!schema.items && value.every(item => matches(item, schema.items!, depth + 1));
+    && value.length <= (schema.maxItems ?? Infinity) && !!schema.items
+    && value.every((item, index) => matches(item, schema.prefixItems?.[index] ?? schema.items!, depth + 1));
   if (schema.type === "integer") return Number.isSafeInteger(value) && Number(value) >= (schema.minimum ?? -Infinity) && Number(value) <= (schema.maximum ?? Infinity);
   if (schema.type === "boolean") return typeof value === "boolean";
   if (schema.type === "string") {

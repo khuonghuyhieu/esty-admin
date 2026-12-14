@@ -5,6 +5,25 @@ import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { handleFulfillmentRequest } from "../../src/features/fulfillment/handlers.ts";
 import type { components } from "../../src/lib/api/generated.ts";
+import { isFulfillment } from "../../src/features/fulfillment/contract.ts";
+import { csvColumns } from "../../src/features/fulfillment/csv-columns.ts";
+
+test("BP v1 accepts JSON roundtrips but rejects renamed or reordered headers in every position", () => {
+  const layout = JSON.parse(JSON.stringify({
+    supplier: "bp", version: 1, format: "csv", headers: csvColumns.map(column => column.label),
+    positions: { A: 1, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8, J: 10, K: 11, L: 12, M: 13, O: 15, Q: 17, AO: 41, AS: 45 },
+  }));
+  assert.ok(isFulfillment(layout, "FulfillmentBpLayout"));
+  const headers: readonly string[] = layout.headers;
+  for (const [index, label] of headers.entries()) {
+    const renamed = headers.with(index, `${label} changed`);
+    assert.equal(isFulfillment({ ...layout, headers: renamed }, "FulfillmentBpLayout"), false);
+    const swapped = [...headers];
+    const next = (index + 1) % swapped.length;
+    [swapped[index], swapped[next]] = [swapped[next], swapped[index]];
+    assert.equal(isFulfillment({ ...layout, headers: swapped }, "FulfillmentBpLayout"), false);
+  }
+});
 
 const environment = { APP_SESSION_MODE: "local", APP_ORIGIN: "http://127.0.0.1:3212", APP_API_ORIGIN: "http://127.0.0.1:4322", APP_AUTH_URL: "http://127.0.0.1:4323", APP_API_TECHNICAL_KEY: "synthetic-technical", APP_AUTH_API_KEY: "synthetic-auth", APP_SESSION_COOKIE_KEY: Buffer.alloc(32, 12).toString("base64url") };
 const config = readSessionConfig(environment), context = newContext();
