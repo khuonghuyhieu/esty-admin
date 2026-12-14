@@ -19,7 +19,7 @@ import type { ChecksDiagnostics } from './checks-diagnostics.js';
 import { verifyCompletedEtsyRecovery } from './etsy-release.js';
 import completedRecoveryReceipt from '../config/completed-etsy-recovery-receipt.json' with { type: 'json' };
 import { bridgeBeforeDigest, bridgePackagedDigest } from './team-bridge-policy.mjs';
-import { supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 export const historicalHandoffDigest = sha256(canonical({ evidence, retention: retainedHistoricalArchive }));
 export interface HistoricalItem { entry: Record<string, unknown>; status: Record<string, unknown> }
@@ -228,16 +228,18 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
     'fulfillment-complete-provisioning-lineage');
     if (request.schemaCompatibility) {
       requireProof((consumed.request.mode === 'current-schema-only'
-        || (transition === supplierTransition && consumed.request.mode === 'versioned-migration'))
+        || ((transition === supplierTransition || transition === bpReaderTransition) && consumed.request.mode === 'versioned-migration'))
         && !consumed.request.schemaCompatibility && consumed.request.schema.targetDigest === transition.beforeDigest,
-      transition === supplierTransition ? 'supplier-strict-six-predecessor' : 'fulfillment-strict-five-predecessor');
+      transition === bpReaderTransition ? 'bp-reader-strict-seven-predecessor'
+        : transition === supplierTransition ? 'supplier-strict-six-predecessor' : 'fulfillment-strict-five-predecessor');
     } else if (request.mode === 'versioned-migration') {
       requireProof(consumed.request.schemaCompatibility === transition.compatibility
         && consumed.request.schema.targetDigest === transition.beforeDigest, 'fulfillment-bridge-successor');
     } else {
       requireProof(!consumed.request.schemaCompatibility
         && consumed.request.schema.targetDigest === transition.targetDigest,
-      transition === supplierTransition ? 'supplier-strict-seven-successor' : 'fulfillment-strict-six-successor');
+      transition === bpReaderTransition ? 'bp-reader-strict-eight-successor'
+        : transition === supplierTransition ? 'supplier-strict-seven-successor' : 'fulfillment-strict-six-successor');
     }
   } else if (completed && request.mode === 'versioned-migration') {
     requireProof(consumed?.request.mode === 'team-bridge-install' && consumed.request.bridge !== undefined

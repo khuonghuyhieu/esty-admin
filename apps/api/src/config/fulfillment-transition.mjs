@@ -21,4 +21,15 @@ export const supplierTransition = Object.freeze({
   }),
 });
 
-export const transitions = Object.freeze([fulfillmentTransition, supplierTransition]);
+export const bpReaderTransition = Object.freeze({
+  compatibility: 'bp-reader-7-to-8',
+  mode: 'bp-reader-schema-bridge',
+  beforeDigest: supplierTransition.targetDigest,
+  targetDigest: 'e1e51e64f8fe5b40399df30b2a55dba7af112e45b33203dc3c7eccf7b3a9f834',
+  migration: Object.freeze({
+    name: '1796860800002-bp-bootstrap-reader',
+    sha256: '026f5bb016adca68aa18ab612b67bb8cb581a1a6716eed10157f2da3f8aa92f7',
+  }),
+});
+
+export const transitions = Object.freeze([fulfillmentTransition, supplierTransition, bpReaderTransition]);

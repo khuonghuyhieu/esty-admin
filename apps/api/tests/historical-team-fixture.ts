@@ -9,7 +9,7 @@ import { assertTeamTransitionManifest } from '../src/config/schema-transition.js
 import type * as ConfigModule from '../src/config/config.js';
 import type * as SchemaModule from '../src/config/schema-transition.js';
 
-export async function historicalTeamRuntime(t: TestContext, application = false, count: 5 | 6 = 5) {
+export async function historicalTeamRuntime(t: TestContext, application = false, count: 5 | 6 | 7 = 5) {
   const manifest=migrationManifest.slice(0,count);
   assertTeamTransitionManifest(manifest.slice(0,5));
   const root=await mkdtemp(join(tmpdir(),'esty-historical-team-'));
