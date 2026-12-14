@@ -143,7 +143,9 @@
 @container (max-width: 380px) {
   .pickerFilters { grid-template-columns: minmax(0, 1fr); }
 }
-.finalValue { white-space: pre-wrap; max-width: 36ch; }
+.finalSheet td { white-space: pre-wrap; max-width: 36ch; }
+.finalSheet td:not([data-field]) { min-width: 13ch; }
+.finalSheet thead th:first-child { min-width: 18ch; }
 
 .reviewReason { flex: 1 1 18rem; overflow-wrap: anywhere; }
 .root .confirmExport { margin-inline-start: auto; }

@@ -3,6 +3,7 @@ import { readFileSync, lstatSync } from "node:fs";
 import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { FulfillmentFixture, csvHeader } from "./fulfillment-fixture.ts";
+import { finalCsvGrid } from "./final-csv";
 import { fulfillmentLiveTests } from "./fulfillment-live";
 import { syntheticCsv, syntheticFileRows, syntheticWorkbook } from "./etsy-file-fixture";
 import { parseEtsyCsv } from "../../src/features/fulfillment/etsy-file.ts";
@@ -377,7 +378,8 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
     await method(0).selectOption("standard");
   }
   await method(2).selectOption("express");
-  await page.getByLabel("Lineitem name for item 9100000001", { exact: true }).fill("Final file title");
+  const title = `Final file title, "${"LongText".repeat(80)}"`;
+  await page.getByLabel("Lineitem name for item 9100000001", { exact: true }).fill(title);
   await screenshot(page, info.outputPath("shipping-review.png"));
   await submit.click();
   const orders = page.getByRole("table", { name: "Final CSV rows" });
@@ -385,9 +387,15 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
   await expect(orders.locator("input, select, button, a")).toHaveCount(0);
   await expect(orders.getByRole("cell", { name: "standard" })).toHaveCount(2);
   await expect(orders.getByRole("cell", { name: "express" })).toHaveCount(1);
-  await expect(orders.getByRole("cell", { name: "Final file title" })).toBeVisible();
+  await expect(orders.getByRole("cell", { name: title })).toBeVisible();
   expect(await orders.evaluate(table => table.parentElement!.scrollWidth > table.parentElement!.clientWidth)).toBe(true);
   await expect(orders.locator("xpath=../..").getByRole("button", { name: "Save & download CSV" })).toBeVisible();
+  const viewport = page.getByRole("region", { name: "Final CSV rows" });
+  await viewport.press("End");
+  await expect(orders.getByRole("columnheader", { name: "BK Mockup Background Layer" })).toBeInViewport({ ratio: 0.95 });
+  await expect(viewport).toBeFocused();
+  await viewport.press("Home");
+  await expect(orders.getByRole("columnheader", { name: "A Name", exact: true })).toBeInViewport({ ratio: 0.95 });
   await screenshot(page, info.outputPath("file-consent.png"));
   await page.getByRole("button", { name: "Back to review" }).press("Enter");
   await expect(submit).toBeFocused();
@@ -398,9 +406,11 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
   await page.getByRole("button", { name: "Review selected items" }).click();
   await expect(method(2)).toHaveValue("express");
   await submit.click();
+  const sheet = await finalCsvGrid(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save & download CSV" }).click();
   const exported = parseEtsyCsv(readFileSync(await (await download).path(), "utf8"));
+  expect(sheet).toEqual(exported);
   expect(exported.slice(1).map(row => [row[44], row[40]])).toEqual([
     ["9100000001", "standard"], ["9100000002", "standard"], ["9100000003", "express"],
   ]);
@@ -632,9 +642,11 @@ test("API missing defaults accept direct manual confirmation, shared corrections
   await expect(field("Shipping Zip")).toHaveValue("01234");
   await confirm.click();
   expect(fixture.exportCalls).toHaveLength(0);
+  const sheet = await finalCsvGrid(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save & download CSV" }).click();
   const rows = parseEtsyCsv(readFileSync((await (await download).path())!, "utf8"));
+  expect(sheet).toEqual(rows);
   for (const [index, item] of [first, sibling].entries()) {
     expect(rows[index + 1][4]).toBe(`BP-${item.transactionId}`);
     expect(rows[index + 1][10]).toBe("01234");

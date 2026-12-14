@@ -6,6 +6,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useAppSession } from "../app-session/session-provider";
 import { FulfillmentFailure, saveFile } from "./client";
+import { csvColumns } from "./csv-columns";
 import { ExportSummary } from "./export-summary";
 import { validateExport, type ExportIntent } from "./export-validation";
 import { apiReviewRows, completeReview, editKey, exportCellIssue, fields, matchesReview, pendingEdits, type Batch, type Configuration, type Draft, type Item, type ItemPage, type Selection } from "./model";
@@ -57,12 +58,18 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
     (target ?? tracker.current)?.focus();
   }, [step, confirm, review]);
   useEffect(() => {
-    if (!confirm || busy || locked) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setConfirm(false);
+    if (!confirm) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape" && !busy && !locked) setConfirm(false);
+      const viewport = grid.current;
+      if (viewport && event.target === viewport && (event.key === "Home" || event.key === "End")) {
+        event.preventDefault();
+        viewport.scrollLeft = event.key === "Home" ? 0 : viewport.scrollWidth;
+      }
     };
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [confirm, busy, locked]);
   const dirty = Object.keys(edits).length > 0;
   useUnsavedWarning(!batch && (locked || dirty || (source === "file" && !!file)));
@@ -263,7 +270,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
       </p>}
       {rows.map(row => row.additionalAddress ? <p className={styles.warning} key={row.transactionId}>Order {row.receiptId} additional delivery details: <strong>{row.additionalAddress}</strong>. Include these in Shipping Address1 before export.</p> : null)}
       </>}
-      <Table key={step} regionLabel={confirm ? "Final CSV rows" : "Editable export preview"} scrollRef={grid} className={styles.previewTable}
+      <Table key={step} regionLabel={confirm ? "Final CSV rows" : "Editable export preview"} scrollRef={grid} className={confirm ? `${styles.previewTable} ${styles.finalSheet}` : styles.previewTable}
         toolbar={confirm ? <>
           <Button ref={backButton} disabled={busy || locked} onClick={() => setConfirm(false)}>Back to review</Button>
           <Button className={`${styles.primary} ${styles.confirmExport}`} disabled={busy || (!locked && (!ready || confirm !== true))} onClick={() => void exportConfirmed()}>
@@ -277,10 +284,16 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
             else void refreshPreview(true);
           }}>Confirm CSV export</Button>
         </>}>
-        <thead><tr><th scope="col">Etsy item</th>{fields.map(field => <th scope="col" key={field.key}><span className={styles.column}>{field.key}</span> {field.label}{field.shared && <span className={styles.itemMeta}>Shared order field</span>}</th>)}</tr></thead>
+        {confirm ? <>
+          <thead><tr>{csvColumns.map(({ letter, label }) => <th key={letter} scope="col"><span className={styles.column}>{letter}</span> {label}</th>)}</tr></thead>
+          <tbody>{rows.map(row => <tr key={row.transactionId}>
+            {csvColumns.map(({ letter, field }) => <td key={letter} data-field={field}>{field ? row.cells[field].value : null}</td>)}
+          </tr>)}</tbody>
+        </> : <>
+          <thead><tr><th scope="col">Etsy item</th>{fields.map(field => <th scope="col" key={field.key}><span className={styles.column}>{field.key}</span> {field.label}{field.shared && <span className={styles.itemMeta}>Shared order field</span>}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.transactionId}><th scope="row"><strong>{row.title || "Untitled item"}</strong><span className={styles.itemMeta}>Order {row.receiptId}</span><span className={styles.itemMeta}>Item {row.transactionId}</span>
-            {!confirm && source === "file" && selected[row.transactionId]?.variantsUnavailable && <span className={styles.itemMeta}>Original variations: {(selected[row.transactionId] as FileItem).rawVariations}</span>}
-            {!confirm && <Button disabled={busy || locked || reviewSelection.length === 1} onClick={() => {
+            {source === "file" && selected[row.transactionId]?.variantsUnavailable && <span className={styles.itemMeta}>Original variations: {(selected[row.transactionId] as FileItem).rawVariations}</span>}
+            <Button disabled={busy || locked || reviewSelection.length === 1} onClick={() => {
             if (source === "file") { toggleItem(selected[row.transactionId], false); return; }
             void run(async client => {
               const next = draft!.selection.filter(item => item.transactionId !== row.transactionId);
@@ -288,8 +301,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
               setDraft(current); setEdits({}); setSelected(values => { const result = { ...values }; delete result[row.transactionId]; return result; });
               return client.preview(current);
             }, setDraft);
-          }}>Remove item {row.transactionId}</Button>}</th>{fields.map(field => {
-            if (confirm) return <td key={field.key} data-field={field.key} className={styles.finalValue}>{row.cells[field.key].value}</td>;
+          }}>Remove item {row.transactionId}</Button></th>{fields.map(field => {
             const key = editKey(row, field), cell = row.cells[field.key], changed = source === "api" && Object.hasOwn(edits, key), pending = edits[key];
             const { value, issue } = cell;
             const label = `${field.label} for item ${row.transactionId}`;
@@ -302,7 +314,8 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
               {(cell.source === "Manual" || changed) && <Button disabled={busy || locked} aria-label={`Use automatic ${field.label} for item ${row.transactionId}`} onClick={() => setEdits(values => ({ ...values, [key]: null }))}>Use automatic</Button>}
             </td>;
           })}</tr>)}</tbody>
-        </Table>
+        </>}
+      </Table>
     </>}
     {batch && <Panel className={styles.panel}><h2>CSV export saved</h2><p>{countLabel(batch.orderCount, "order")} / {countLabel(batch.itemCount, "item")}. BurgerPrints has not received this file.</p>
       {!busy && !downloadStarted && <p role="alert">Download failed. Your export is saved. Download the original without saving again.</p>}

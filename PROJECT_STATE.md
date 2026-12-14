@@ -2,6 +2,14 @@
 
 ## Orders inline export — READY_FOR_REVIEW
 
+### Complete Save CSV output sheet
+
+Step 3 shows the 63 BP columns A–BK in download order for API, CSV and XLSX, without the Review-only Etsy item column. Each item keeps its 15 final values and 48 empty cells. Focus the scroll region and use Home or End to reach the first or last column. Step 2 remains editable.
+
+Isolated Node 24.22.1 lint, typecheck, production build (retry after pinned Next advisory) and 46 functional/BFF tests passed. Chrome at 1440 and 360 px passed 38 targeted cases including full grid/download comparisons, long quoted text, keyboard scrolling and recovery. Four live-profile cases skipped; revised live comparisons were not run against Nest/PostgreSQL. A separate two-row check against the actual API `serializeCsv` matched every header and cell without a service or database.
+
+Synthetic preview: `http://127.0.0.1:34861/fulfillment` (`t22t` replaces `t22r`; stop with `hc kill t22t`). Chrome through Next with a synthetic upstream verified CSV and XLSX downloads against the full grid on the refreshed preview. Screenshots: `/tmp/orders-sheet.vXmeas/{1440,360}{Home,End}.png`.
+
 ### Save CSV table and rejected confirmations
 
 API and file confirmation now reuse the Review table in CSV row order, with all 15 final values read-only, delivery notes retained and save in the toolbar. Previously the client closed confirmation before the response. A rejected save now stays on Step 3 until explicit navigation; uncertain saves retain their exact confirmation, and failed downloads retry only the original file. Duplicate membership links to history.

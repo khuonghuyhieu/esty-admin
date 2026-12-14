@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.ts";
 import { apiReviewRows, configurationIssue, editKey, exportCellIssue, fields, matchesReview, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
-import { FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
+import { csvColumns } from "../../src/features/fulfillment/csv-columns.ts";
+import { csvHeader, FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
 import { fulfillmentSection } from "../../src/features/fulfillment/navigation.ts";
 import { filterItems, utcSaleDate } from "../../src/features/fulfillment/picker-filter.ts";
 import { validateExport, type ExportIntent } from "../../src/features/fulfillment/export-validation.ts";
@@ -291,6 +292,16 @@ test("CSV shipping defaults by receipt without fee inference; XLSX requires manu
       assert.equal(finalizedFileRows(manual.slice(0, 2))[1].values.AO, "express");
     }
   }
+});
+
+test("BP sheet preserves reserved columns and exact field positions through BK", () => {
+  assert.deepEqual(csvColumns.map(column => column.label), csvHeader.split(","));
+  assert.deepEqual(csvColumns.flatMap(({ field }, index) => field ? [[index, field]] : []), [
+    [0, "A"], [2, "C"], [3, "D"], [4, "E"], [5, "F"], [6, "G"], [7, "H"], [9, "J"],
+    [10, "K"], [11, "L"], [12, "M"], [14, "O"], [16, "Q"], [40, "AO"], [44, "AS"],
+  ]);
+  assert.equal(csvColumns.filter(column => !column.field).length, 48);
+  assert.equal(csvColumns.at(-1)?.letter, "BK");
 });
 
 test("file review agrees with the BFF on exact asset prefixes and required final mockup", () => {
