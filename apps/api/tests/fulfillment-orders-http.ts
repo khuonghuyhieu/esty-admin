@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { unzipSync } from 'fflate';
@@ -9,14 +9,39 @@ import { AppError } from '../src/app-foundation/application/errors.js';
 import { AppAuthGuard } from '../src/app-foundation/transport/auth-guard.js';
 import { AppErrorFilter } from '../src/app-foundation/transport/error-filter.js';
 import { EtsyService } from '../src/etsy/service.js';
-import { OrdersController } from '../src/fulfillment/orders.controller.js';
-import { OrdersService } from '../src/fulfillment/orders.service.js';
-import { FulfillmentRepository } from '../src/fulfillment/repository.js';
+import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
+import { FulfillmentModule } from '../src/fulfillment/fulfillment.module.js';
+import { fulfillmentIngress } from '../src/fulfillment/ingress.js';
+import type { FulfillmentRepository } from '../src/fulfillment/repository.js';
+import { previewAccess } from '../src/platform/preview-access.js';
 import { gridDigest } from '../src/fulfillment/runs.js';
 import { bpLayout } from '../src/fulfillment/layout.js';
 import { bpRows } from '../src/fulfillment/order-bp.js';
 import { serializeCsv } from '../src/fulfillment/export.js';
 import type { Selection } from '../src/fulfillment/configuration.js';
+
+// Substitute only the external boundaries. Controller registration, guards, repository
+// creation and all fulfillment providers are the production module's responsibility.
+export async function ordersApplication(workspace: string, database: AppDatabase, identity: VerifiedIdentity, source: object) {
+  const key = randomBytes(32).toString('hex');
+  @Module({
+    providers: [AppAuthGuard, { provide: AppDatabase, useValue: database }, { provide: EtsyService, useValue: source },
+      { provide: AuthVerifier, useValue: { verify(token: string) {
+        if (token !== identity.sessionId) throw new AppError('unauthenticated');
+        return identity;
+      } } }],
+    exports: [AppDatabase, AuthVerifier, AppAuthGuard, EtsyService],
+  })
+  class FixtureFoundation {}
+  @Module({ imports: [FulfillmentModule.register(FixtureFoundation, workspace)] })
+  class FixtureApplication {}
+  const app = await NestFactory.create(FixtureApplication, { logger: false, abortOnError: false });
+  app.use(previewAccess(key, 'http://127.0.0.1:4316'));
+  app.use(fulfillmentIngress);
+  app.useGlobalFilters(new AppErrorFilter());
+  const headers = { authorization: `Bearer ${key}`, 'x-app-access-token': identity.sessionId, 'content-type': 'application/json' };
+  return { app, headers, base: 'http://127.0.0.1:4316/v1/app/fulfillment/' };
+}
 
 export async function ordersHttp(admin: Client, repo: FulfillmentRepository, identity: VerifiedIdentity,
   binding: { supplierId: string; versionId: string }, definition: object) {
@@ -39,21 +64,13 @@ export async function ordersHttp(admin: Client, repo: FulfillmentRepository, ide
         currentGrant: async () => assert.equal(shopId, '8') };
     },
   };
-  @Module({ controllers: [OrdersController], providers: [OrdersService, AppAuthGuard,
-    { provide: FulfillmentRepository, useValue: repo }, { provide: EtsyService, useValue: source },
-    { provide: AuthVerifier, useValue: { verify(token: string) {
-      if (token !== 'synthetic') throw new AppError('unauthenticated');
-      return identity;
-    } } }] })
-  class Harness {}
-  const app = await NestFactory.create(Harness, { logger: false, abortOnError: false });
-  app.useGlobalFilters(new AppErrorFilter());
-  const base = 'http://127.0.0.1:4316/v1/app/fulfillment/';
-  const headers = { 'x-app-access-token': 'synthetic', 'content-type': 'application/json' };
+  const { app, base, headers } = await ordersApplication(repo.workspaceId, repo.database, identity, source);
   async function call(path: string, body?: unknown, status = 200, method = body ? 'POST' : 'GET') {
     const response = await fetch(base + path, { method, headers, body: JSON.stringify(body) });
     const data = JSON.parse(await response.text());
     assert.equal(response.status, status, `${path}: ${JSON.stringify(data)}`);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    if (status >= 400) assert.deepEqual(Object.keys(data).sort(), ['code', 'requestId']);
     return data;
   }
   try {

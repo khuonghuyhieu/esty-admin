@@ -2,24 +2,16 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { Module } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { once } from 'node:events';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { runner } from 'node-pg-migrate';
 import { Pool } from 'pg';
 import { migrationsDirectory, runMigrations } from '../scripts/migrations.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
-import { AuthVerifier } from '../src/app-foundation/adapters/auth-verifier.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
-import { AppError } from '../src/app-foundation/application/errors.js';
-import { AppAuthGuard } from '../src/app-foundation/transport/auth-guard.js';
-import { AppErrorFilter } from '../src/app-foundation/transport/error-filter.js';
-import { EtsyService } from '../src/etsy/service.js';
-import { OrdersController } from '../src/fulfillment/orders.controller.js';
-import { OrdersService } from '../src/fulfillment/orders.service.js';
 import { FulfillmentRepository } from '../src/fulfillment/repository.js';
-import { SupplierController } from '../src/fulfillment/supplier-controller.js';
 import { readOwnedEtsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
-import { ordersHttp } from './fulfillment-orders-http.js';
+import { ordersApplication, ordersHttp } from './fulfillment-orders-http.js';
 
 test('seven to nine: setup and Orders share only shipped app_runtime privileges',
   { skip: !process.env.BP_TEST_FIXTURE_DIRECTORY }, async t => {
@@ -64,29 +56,19 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
       'UPDATE app_private.bp_export_memberships SET quantity=2']) {
       await assert.rejects(pool.query(sql), { code: '42501' }, sql);
     }
-    const repo = new FulfillmentRepository(workspace, new AppDatabase(pool));
     const item = { transaction_id: '301', quantity: '3' };
     const selection = [{ receiptId: '9301', transactionId: item.transaction_id }];
     const source = { async fulfillmentRead() {
       return { revision: 1, items: [{ ...selection[0], item, shipping: {}, mockup: '' }],
         receipts: [['9301', { items: [item] }]], currentGrant: async () => true };
     } };
-    @Module({ controllers: [SupplierController, OrdersController], providers: [OrdersService, AppAuthGuard,
-      { provide: FulfillmentRepository, useValue: repo }, { provide: EtsyService, useValue: source },
-      { provide: AuthVerifier, useValue: { verify(token: string) {
-        if (token !== owner.sessionId) throw new AppError('unauthenticated');
-        return owner;
-      } } }] })
-    class Harness {}
-    const app = await NestFactory.create(Harness, { logger: false, abortOnError: false });
-    app.useGlobalFilters(new AppErrorFilter());
-    const base = 'http://127.0.0.1:4316/v1/app/fulfillment/';
+    const { app, headers, base } = await ordersApplication(workspace, new AppDatabase(pool), owner, source);
     const supplierId = randomUUID(), supplier = `directory/${supplierId}`;
     const definition = { language: 1, format: 'csv', headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [],
       omissions: [], lookups: {}, columns: [{ position: 1, label: 'Units', map: { op: 'source', field: 'quantity' } }] };
     async function request(path: string, method = 'GET', body?: unknown, status = 200) {
-      const response = await fetch(base + path, { method, body: JSON.stringify(body),
-        headers: { 'x-app-access-token': owner.sessionId, 'content-type': 'application/json' } });
+      const response = await fetch(base + path, { method, body: JSON.stringify(body), headers });
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
       assert.equal(response.status, status, `${method} ${path}`);
       return response;
     }
@@ -119,6 +101,51 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
       await app.listen(4316, '127.0.0.1');
       const directory = 'directory?shopId=8';
       assert.equal((await fetch(base + directory)).status, 401);
+      for (const list of ['operations', 'outputs']) {
+        const url = `${base}${list}?shopId=8`;
+        assert.equal((await fetch(url, { headers: { 'x-app-access-token': owner.sessionId } })).status, 401);
+        for (const token of [undefined, 'invalid']) {
+          const response = await fetch(url, { headers: { authorization: headers.authorization,
+            ...(token ? { 'x-app-access-token': token } : {}) } });
+          assert.equal(response.status, 401);
+          assert.equal(response.headers.get('cache-control'), 'private, no-store');
+          assert.equal(JSON.parse(await response.text()).code, 'unauthenticated');
+        }
+        for (const suffix of ['', '?shopId=8&shopId=8', '?shopId=8&view=management', '?shopId=8&limit=101',
+          '?shopId=8&limit=01', '?shopId=8&cursor=invalid', `/${randomUUID()}?shopId=8`]) {
+          const error = await json(list + suffix, 'GET', undefined, 400);
+          assert.deepEqual(Object.keys(error).sort(), ['code', 'requestId']);
+          assert.equal(error.code, 'invalid_request');
+        }
+        await request(`${list}?shopId=8`, 'HEAD', undefined, 400);
+        assert.deepEqual(await json(`${list}?shopId=8&limit=100`), { items: [], nextCursor: null });
+      }
+      const endpoint = base + 'operation-keys', maximum = 512 * 1024;
+      const exact = JSON.stringify({ shopId: '8' }).padEnd(maximum);
+      const boundary = await fetch(endpoint, { method: 'POST', headers, body: exact });
+      assert.equal(boundary.status, 200);
+      const keyAtLimit = JSON.parse(await boundary.text());
+      for (const [body, status] of [[exact + ' ', 413], ['{', 400]] as const) {
+        const response = await fetch(endpoint, { method: 'POST', headers, body });
+        assert.equal(response.status, status);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        const error = JSON.parse(await response.text());
+        assert.deepEqual(Object.keys(error).sort(), ['code', 'requestId']);
+        assert.equal(error.code, status === 413 ? 'too_large' : 'invalid_request');
+      }
+      const stream = httpRequest(endpoint, { method: 'POST', headers });
+      const received = once(stream, 'response');
+      stream.write(exact);
+      stream.end(' ');
+      const [oversized] = await received as [IncomingMessage];
+      assert.equal(oversized.statusCode, 413);
+      assert.equal(oversized.headers['cache-control'], 'private, no-store');
+      const chunks: Buffer[] = [];
+      for await (const chunk of oversized) chunks.push(chunk);
+      assert.equal(JSON.parse(Buffer.concat(chunks).toString()).code, 'too_large');
+      assert.deepEqual((await json('operations?shopId=8')).items, [{ ...keyAtLimit, state: 'issued' }]);
+      await json(`operations/${keyAtLimit.operationId}/close-unseen`, 'POST', { shopId: '8' });
+      assert.equal((await json('suppliers/bp/layout')).headers.length, 63);
       const bp = (await json(directory)).suppliers[0];
       assert.equal(bp.builtinBp, true);
       assert.equal((await json(`versions/${bp.templates[0].currentVersionId}`)).definition.renderer, 'bp-v1');
@@ -149,6 +176,6 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
     } finally { await app.close(); }
     // Exercise mixed outcomes, XLSX, BP and legacy originals, replay and revoked Owner access on the same runtime pool.
     const binding = { supplierId, versionId: units, supplierRevision: 1, assignmentRevision: 1, configurationRevision: 1 };
-    await ordersHttp(admin, repo, owner, binding, definition);
+    await ordersHttp(admin, new FulfillmentRepository(workspace, new AppDatabase(pool)), owner, binding, definition);
   } finally { await pool.end(); }
 });

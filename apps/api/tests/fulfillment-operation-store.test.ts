@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import test from 'node:test';
 import { Pool } from 'pg';
-import { migrate } from '../scripts/migrations.js';
+import { runner } from 'node-pg-migrate';
+import { migrationsDirectory } from '../scripts/migrations.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
 import { ordersHttp } from './fulfillment-orders-http.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
@@ -19,7 +20,10 @@ test('execution-only operation store on owned PostgreSQL', { skip: !process.env.
   const { database, client: admin } = await strictDatabaseFixture(t);
   const password = randomBytes(24).toString('hex');
   await admin.query(`CREATE ROLE app_runtime LOGIN PASSWORD '${password}' NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB`);
-  assert.equal(await migrate(database), expectedMigrations.length);
+  // This historical test exercises execution-only privileges, not nine's combined writer.
+  const baseline = await runner({ dbClient: admin, dir: migrationsDirectory, direction: 'up', count: 8,
+    migrationsTable: 'foundation_migrations', schema: 'public', verbose: false });
+  assert.deepEqual(baseline.map(entry => entry.name), expectedMigrations.slice(0, 8));
   const pool = new Pool({ ...database, user: 'app_runtime', password, max: 6 });
   const workspace = randomUUID(), owner = randomUUID(), session = randomUUID(), other = randomUUID(), otherSession = randomUUID();
   const supplierId = randomUUID(), versionId = randomUUID(), templateId = randomUUID(), batch = randomUUID();
