@@ -1,5 +1,13 @@
 # Current handoff
 
+## Feature 013 — local integration and CI
+
+**Product code.** The merged API and web contracts, including dictionary validation, passed local API typecheck and build, API and web codegen checks, and web typecheck. On Node 24.22.1, the merged BFF also passed web lint, 8/8 dynamic functional tests and 1/1 production-build Next test with a synthetic upstream. The web build passed on retry after the Next.js 16.4.3 security advisory; the dependency was not upgraded.
+
+**Local database evidence.** Strict-nine supplier maintenance passed 19/19. The coordinator reran the permanent `--supplier-release` (1/1), `--fulfillment-operation-store` (9/9) and `--supplier-bff` (1/1) checks. A separate merged BFF run also passed 1/1 without skips: production-build Next → registered Nest fulfillment routes and ingress → disposable PostgreSQL 17 as `app_runtime`. It verified supplier setup, draft testing and publication, mixed BP/custom CSV save and replay, history, and original file hashes and bytes. The fixture was removed. Authentication and Etsy were synthetic; this run did not verify browser UI, live Etsy, or XLSX and Etsy runs against PostgreSQL.
+
+**CI and activation.** After #78 merged, backend CI on `main` succeeded (run `49352090977`). The #75 CI run `49352047666` failed on a blank fixture role; repair is in progress. Local results do not resolve that failure or establish production readiness. No production database change, deployment, route activation or hosted acceptance is reported.
+
 Feature 013 after #68 and #71: [database-first rollout](specs/013-dynamic-suppliers/plan.md#access-rollout) · [permission boundaries](specs/013-dynamic-suppliers/data-model.md#runtime-access). The owner superseded the split rollout: strict seven → SQL-free `supplier-7-to-9` bridge → one approved maintenance packet (8 then 9 atomically) → strict nine. No release at eight. Both writer privileges take effect at commit, before API activation. Bootstrap, exact grants, SQL, releases and activation still require specific approvals. Keep legacy BP available and dynamic routes disabled. Later routine BE releases require unchanged schema-nine contracts; dependent UI waits for verified hosted APIs. Fixture evidence is not hosted acceptance.
 
 Feature 013 — Dynamic Supplier & Fulfillment (#60 baseline): [mixed order](specs/013-dynamic-suppliers/user-flow.md) · [decisions](specs/013-dynamic-suppliers/spec.md) · [proposed plan](specs/013-dynamic-suppliers/plan.md) · [tasks](specs/013-dynamic-suppliers/tasks.md) · [PR dependency map](specs/013-dynamic-suppliers/tasks.md#pr-dependency-map). PR2 strict-seven checks below cover the local integration at `44b6c2e`, not a hosted release. Dependent frontend merges require verified hosted APIs.
