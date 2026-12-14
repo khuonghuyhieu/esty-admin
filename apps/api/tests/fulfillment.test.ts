@@ -13,6 +13,8 @@ import { EtsyCredentials } from '../src/etsy/credentials.js';
 import { EtsyProvider, ETSY_READ_SCOPE, type EtsyTokens } from '../src/etsy/provider.js';
 import { etsyFixture } from './etsy-fixture.js';
 import { supplierUpgrade } from './supplier-upgrade.js';
+import { bpLayout } from '../src/fulfillment/layout.js';
+import './fulfillment-layout.test.js';
 import { bpReceipt, bpRules, bpArtwork, bpVariants } from './fulfillment-fixture.js';
 import { rulesInput, artworkInput, resolveMapping, fields, receiptFields, type Schema } from '../src/fulfillment/configuration.js';
 import { fieldIssue, projectItem } from '../src/fulfillment/preview.js';
@@ -294,7 +296,14 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
   }
   let revision=0;
   await t.test('Owner authority and assignment precede provider reads; invalid owner/member scopes disclose no PII',async()=>{
-    for(const actor of ['member','foreign'] as const) assert.equal((await call('/suppliers/bp/assignment','GET',undefined,actor)).status,403);
+    const path='/suppliers/bp/layout';
+    for(const actor of ['member','foreign'] as const) {
+      for(const route of [path,'/suppliers/bp/assignment']) assert.equal((await call(route,'GET',undefined,actor)).status,403);
+    }
+    assert.deepEqual(await ok(path),bpLayout);
+    assert.equal((await call(path+'?shopId=8')).status,400);
+    assert.equal((await call(path,'POST',{})).status,400);
+    assert.throws(()=>parseContract({...bpLayout,headers:[...bpLayout.headers].reverse()},'FulfillmentBpLayout'));
     assert.equal(providerReads,0);
     assert.equal((await call('/drafts','POST',{shopId:'8',expectedConnectionRevision:1,selection:[select(0)]})).status,403);
     const assignment=await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:true,expectedRevision:0});revision=assignment.revision;
@@ -654,9 +663,32 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     duringImages=undefined;
     revision=(await ok('/suppliers/bp/assignment','PUT',{shopId:'8',enabled:true,expectedRevision:revision})).revision;
   });
+  for (const splitReceipt of [true,false]) {
+    await t.test(splitReceipt ? 'final slice detects a changed checked sibling on the same receipt'
+      : 'expired confirmation rechecks earlier distinct receipts',async()=>{
+      const selection=[select(1),select(2),select(3),select(4),splitReceipt ? select(4,1) : select(5)];
+      const draft=await preview(await create(selection));
+      const path=`/drafts/${draft.id}/export` as const;
+      const body={expectedRevision:draft.revision,idempotencyKey:randomUUID()};
+      assert.equal((await ok(path,'POST',body)).state,'validating');
+      if (!splitReceipt) {
+        await f.admin.query(`UPDATE app_private.bp_drafts SET document=jsonb_set(document,'{validation,startedAt}','0')
+          WHERE workspace_id=$1 AND id=$2`,[f.workspace,draft.id]);
+      }
+      const checked=receipts[splitReceipt ? 4 : 1]!.transactions[0]!;
+      checked.quantity=5;
+      try {
+        const before=providerReads;
+        assert.equal((await call(path,'POST',body)).body.code,'stale_preview');
+        // Synthetic lines share one image. Only the pending receipt or restarted four are read.
+        assert.equal(providerReads-before,splitReceipt ? 2 : 5);
+        assert.equal((await ok(`/drafts/${draft.id}`)).batchId,null);
+      } finally {checked.quantity=1;}
+    });
+  }
   let batch:Schema['FulfillmentBatch'], exportedBytes:Buffer;
   await t.test('seven receipts, shared edits, resumable review/export and immutable63-header15-field CSV',async()=>{
-    let draft=await create([select(0),select(0,1),...Array.from({length:6},(_,i)=>select(i+1))]);
+    let draft=await create([select(0),select(1),select(2),select(3),select(0,1),select(4),select(5),select(6)]);
     draft=await preview(draft);assert.equal(draft.rows.length,8);assert.equal(draft.state,'reviewed');
     draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,edits:[{receiptId:select(0).receiptId,transactionId:null,field:'K',value:'02108'}]});
     draft=await preview(draft);assert.equal(draft.state,'ready');
@@ -664,6 +696,13 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     assert.equal(receipts[0]!.zip,null);assert.deepEqual((await ok('/suppliers/bp/mappings')).rules,bpRules);
     const key=randomUUID(),body={expectedRevision:draft.revision,idempotencyKey:key};
     const first=await ok(`/drafts/${draft.id}/export`,'POST',body);assert.equal(first.state,'validating');
+    await f.admin.query(`UPDATE app_private.bp_drafts SET document=document #- '{validation,version}'
+      WHERE workspace_id=$1 AND id=$2`,[f.workspace,draft.id]);
+    assert.equal((await call(`/drafts/${draft.id}/export`,'POST',{...body,idempotencyKey:randomUUID()})).body.code,'revision_conflict');
+    receipts[0]!.transactions[0]!.quantity=5;
+    try { assert.equal((await call(`/drafts/${draft.id}/export`,'POST',body)).body.code,'stale_preview'); }
+    finally { receipts[0]!.transactions[0]!.quantity=1; }
+    assert.equal((await ok(`/drafts/${draft.id}/export`,'POST',body)).state,'validating');
     assert.equal(Number((await f.admin.query('SELECT count(*) FROM app_private.bp_batches')).rows[0].count),0);
     const concurrent=await Promise.all([call(`/drafts/${draft.id}/export`,'POST',body),call(`/drafts/${draft.id}/export`,'POST',body,'owner',f.secondOrigin)]);
     for(const result of concurrent)assert.equal(result.status,200,JSON.stringify(result.body));
@@ -681,7 +720,8 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const populated=[0,2,3,4,5,6,7,9,10,11,12,14,16,40,44];
     for(const row of parsed.slice(1)){assert.equal(row.length,63);assert.deepEqual(row.flatMap((value,index)=>value?[index]:[]),populated);}
     assert.equal(parsed[1]![10],'02108');assert.equal(parsed[1]![44],select(0).transactionId);assert.equal(parsed[1]![3],'Synthetic, "Blue" Shirt');
-    assert.equal(parsed[1]![0],parsed[2]![0]);assert.equal(exportedBytes.subarray(0,3).equals(Buffer.from([0xef,0xbb,0xbf])),false);
+    assert.equal(parsed[1]![0],parsed[5]![0]);assert.equal(parsed[5]![44],select(0,1).transactionId);
+    assert.equal(exportedBytes.subarray(0,3).equals(Buffer.from([0xef,0xbb,0xbf])),false);
     if(process.env.BP_SYNTHETIC_CSV_OUTPUT)await writeFile(process.env.BP_SYNTHETIC_CSV_OUTPUT,exportedBytes,{flag:'wx'});
     assert.equal(Number((await f.admin.query('SELECT count(*) FROM app_private.bp_export_memberships')).rows[0].count),8);
   });
@@ -712,7 +752,33 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     wrongImage=true;assert.equal((await call(`/drafts/${draft.id}/preview`,'POST',{expectedRevision:draft.revision})).body.code,'upstream_unavailable');wrongImage=false;
     draft=await preview(draft);assert.equal(draft.state,'ready');
   });
-  await t.test('all fifteen cells accept draft-only corrections and unavailable mockup remains editable',async()=>{
+  await t.test('legacy overrides remain visible but cannot silently replace purchased facts',async()=>{
+    let draft=await preview(await create([select(7)]));
+    assert.equal(draft.state,'ready');
+    const edits:Schema['FulfillmentEdit'][]=[
+      {...select(7),transactionId:null,field:'A',value:'123'},
+      {...select(7),field:'AS',value:'456'},
+      {...select(7),field:'C',value:'5'},
+    ];
+    const path=`/drafts/${draft.id}` as const;
+    for(const edit of edits) assert.equal((await call(path,'PATCH',{expectedRevision:draft.revision,edits:[edit]})).body.code,'invalid_request');
+    draft.edits=edits;
+    for(const edit of edits) draft.rows[0]!.cells[edit.field]={source:'manual',value:edit.value!};
+    await f.admin.query(`UPDATE app_private.bp_drafts SET document=jsonb_set(document,'{view}',$3::jsonb)
+      WHERE workspace_id=$1 AND id=$2`,[f.workspace,draft.id,JSON.stringify(draft)]);
+    const confirm={expectedRevision:draft.revision,idempotencyKey:randomUUID()};
+    assert.equal((await call(`${path}/export`,'POST',confirm)).body.code,'stale_preview');
+    draft=await preview(await ok(path));
+    assert.equal(draft.state,'reviewed');
+    assert.deepEqual(draft.edits,edits);
+    const row=draft.rows[0]!;
+    assert.deepEqual([row.cells.A.value,row.cells.AS.value,row.cells.C.value],[row.receiptId,row.transactionId,'1']);
+    for(const edit of edits) assert.ok(row.issues.some(issue=>issue.field===edit.field && issue.code==='invalid_value'));
+    draft=await preview(await ok(path,'PATCH',{expectedRevision:draft.revision,edits:edits.map(edit=>({...edit,value:null}))}));
+    assert.equal(draft.state,'ready');
+    assert.deepEqual(draft.edits,[]);
+  });
+  await t.test('non-purchased cells accept draft-only corrections and unavailable mockup remains editable',async()=>{
     receipts[7]!.second_line='Unit 4';receipts[7]!.transactions[0]!.shipping_method='unrecognized';missingImage=true;
     let draft=await preview(await create([select(7)]));
     assert.ok(draft.rows[0]!.issues.some(issue=>issue.code==='additional_address'));
@@ -721,10 +787,11 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
     const values:Record<Schema['FulfillmentField'],string>={A:'Manual order',C:'2',D:'Manual Unicode Tên',E:'Manual SKU',F:'Manual ref',
       G:'Synthetic Manual Recipient',H:'123 Fixture Street, Unit 4',J:'Boston',K:'02108',L:'MA',M:'US',
       O:'https://assets.example.invalid/manual-art.png',Q:'https://assets.example.invalid/manual-mock.png',AO:'express',AS:'123'};
-    const edits=fields.map(field=>({receiptId:select(7).receiptId,transactionId:receiptFields.includes(field)?null:select(7).transactionId,field,value:values[field]}));
+    const editable=fields.filter(field=>!['A','AS','C'].includes(field));
+    const edits=editable.map(field=>({receiptId:select(7).receiptId,transactionId:receiptFields.includes(field)?null:select(7).transactionId,field,value:values[field]}));
     draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,edits});
     draft=await preview(draft);assert.equal(draft.state,'ready');
-    for(const field of fields){assert.equal(draft.rows[0]!.cells[field].value,values[field]);assert.equal(draft.rows[0]!.cells[field].source,'manual');}
+    for(const field of editable){assert.equal(draft.rows[0]!.cells[field].value,values[field]);assert.equal(draft.rows[0]!.cells[field].source,'manual');}
     assert.equal(draft.rows[0]!.transactionId,select(7).transactionId);
     assert.equal(receipts[7]!.transactions[0]!.sku,'Shirt-Collection_01-BP');
     draft=await ok(`/drafts/${draft.id}`,'PATCH',{expectedRevision:draft.revision,edits:[{...select(7),field:'D',value:'=1+1'}]});
@@ -874,6 +941,7 @@ test('real Nest → authenticated PostgreSQL → synthetic Etsy complete fulfill
       assert.equal((await ok('/suppliers/bp/artwork')).revision,revision);
       assert.deepEqual(await storedCounts(),before);
       localRequest=fileRequest(Array.from({length:20},(_,i)=>fileRow(100+Math.floor(i/2),i%2)));
+      localRequest.rows[0]!.values.C='5';
       parseContract(localRequest,'FulfillmentFileExportRequest');
       localBatch=await ok('/file-exports','POST',localRequest);
       assert.equal(localBatch.itemCount,20);assert.equal(localBatch.orderCount,10);

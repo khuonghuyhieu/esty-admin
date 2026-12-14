@@ -697,7 +697,7 @@ export class EtsyService {
         return { ...selected,item,shipping:receipt.shipping,mockup };
       }));
       await this.database.transaction(signal,currentGrant);
-      return { items, currentGrant, revision:connection.revision };
+      return { items, receipts, currentGrant, revision:connection.revision };
     } catch (error) {
       controller.abort();
       if (error instanceof EtsyFailure && error.code === 'upstream_rate_limited')

@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type { TestContext } from 'node:test';
 import { runner } from 'node-pg-migrate';
 import { migrate, migrationsDirectory } from '../scripts/migrations.js';
-import { csvHeaders } from '../src/fulfillment/export.js';
+import { bpLayout } from '../src/fulfillment/layout.js';
 import { strictDatabaseFixture } from './etsy-fixture.js';
+import { exportClaims } from '../src/fulfillment/repository.js';
 
 export async function supplierUpgrade(t: TestContext) {
   const { client, database } = await strictDatabaseFixture(t);
@@ -35,7 +36,7 @@ export async function supplierUpgrade(t: TestContext) {
   assert.deepEqual(await baseline(),before);
   const seed = (await client.query(`SELECT s.id,v.id AS version,v.definition FROM suppliers s JOIN supplier_templates t
     ON (s.workspace_id,s.id)=(t.workspace_id,t.supplier_id) JOIN supplier_versions v ON v.id=t.current_version_id WHERE s.builtin_bp`)).rows[0];
-  assert.deepEqual(seed.definition.headers,csvHeaders);
+  assert.deepEqual(seed.definition.headers,bpLayout.headers);
   const max = '9223372036854775807';
   const claim = (id:string, parent:string|null, old:string|null, workspace:string=w, shop=8, quantity=2) => client.query(
     `INSERT INTO bp_export_memberships(workspace_id,shop_id,transaction_id,receipt_id,batch_id,output_id,quantity)
@@ -60,6 +61,15 @@ export async function supplierUpgrade(t: TestContext) {
     UPDATE supplier_groups SET state='saved',output_id='${output}';
     COMMIT`);
   await claim(max,output,null);
+  await client.query('SET ROLE app_runtime');
+  const ids = ['9007199254740993','9223372036854775806',max];
+  const claims = await exportClaims(client,w,'8',ids);
+  assert.equal(claims.get(ids[0]!),batch);
+  assert.equal(claims.get(ids[1]!),undefined);
+  assert.equal(claims.get(max),null);
+  assert.equal((await exportClaims(client,randomUUID(),'8',ids)).size,0);
+  assert.equal((await exportClaims(client,w,'9',ids)).size,0);
+  await client.query('RESET ROLE');
   await assert.rejects(legacy(max),{code:'23505'});
   await assert.rejects(claim('2',output,null),{code:'23505'});
   await assert.rejects(claim('4',null,null),{code:'23514'});

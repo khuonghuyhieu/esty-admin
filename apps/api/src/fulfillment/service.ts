@@ -5,7 +5,7 @@ import { AppError } from '../app-foundation/application/errors.js';
 import { record, uuid } from '../app-foundation/application/validation.js';
 import { etsyId } from '../etsy/provider.js';
 import { EtsyService } from '../etsy/service.js';
-import { FulfillmentRepository } from './repository.js';
+import { exportClaims, FulfillmentRepository } from './repository.js';
 import { FulfillmentDrafts } from './drafts.js';
 import { FulfillmentHistory } from './history.js';
 import { revision, rulesInput, artworkInput, catalogInput, ruleKey, variants, text, resolveMapping } from './configuration.js';
@@ -143,15 +143,16 @@ export class FulfillmentService {
     return this.repo.transaction(identity,signal,async client => {
       await this.repo.scope(client,shop,page.revision);
       const ids = page.results.flatMap(row => row.transactions.map(item => item.transaction_id));
-      const prior = (await client.query<{transaction_id:string;batch_id:string}>('SELECT transaction_id,batch_id FROM app_private.bp_export_memberships WHERE workspace_id=$1 AND shop_id=$2 AND transaction_id=ANY($3::bigint[])',[this.repo.workspaceId,shop,ids])).rows;
+      const claims = await exportClaims(client,this.repo.workspaceId,shop,ids);
       return {shopId:shop,connectionRevision:page.revision,count:page.count,offset:page.offset,maxCreated:page.maxCreated,nextOffset:page.nextOffset,
         orders:page.results.map(order => ({receiptId:order.receipt_id,status:order.status ?? null,isPaid:order.is_paid ?? null,isShipped:order.is_shipped ?? null,
           ...(newest ? {createdAt:order.create_timestamp} : {}),
           ...(pickerDetails ? {deliveryLocality:order.deliveryLocality} : {}),
-          items:order.transactions.map(item => {
+          // Output-only claims have no BP download target. Never present them as unclaimed.
+          items:order.transactions.filter(item => claims.get(item.transaction_id) !== null).map(item => {
             const url = page.images?.[`${item.listing_id}/${item.listing_image_id}`];
             return {receiptId:order.receipt_id,transactionId:item.transaction_id,title:item.title ?? null,sku:item.sku ?? null,
-              quantity:item.quantity ?? null,variants:itemVariants(item),previousBatchId:prior.find(row => row.transaction_id === item.transaction_id)?.batch_id ?? null,
+              quantity:item.quantity ?? null,variants:itemVariants(item),previousBatchId:claims.get(item.transaction_id) ?? null,
               ...(pickerDetails ? {details:{thumbnail:url ? {listingId:item.listing_id!,imageId:item.listing_image_id!,url} : null,
                 shippingMethod:pickerText(item.shipping_method),shippingUpgrade:pickerText(item.shipping_upgrade)}} : {})};
           })}))};

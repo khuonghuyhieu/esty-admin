@@ -22,7 +22,7 @@ test('BP Etsy export preserves the corrected receipt and both exact transaction 
 });
 
 interface Definition { $ref?:string; type?:string; nullable?:boolean; required?:string[]; properties?:Record<string,Definition>;
-  additionalProperties?:boolean; items?:Definition; anyOf?:Definition[]; oneOf?:Definition[]; enum?:unknown[]; const?:unknown;
+  additionalProperties?:boolean; items?:Definition; prefixItems?:Definition[]; anyOf?:Definition[]; oneOf?:Definition[]; enum?:unknown[]; const?:unknown;
   minItems?:number; maxItems?:number; minimum?:number; maximum?:number; minLength?:number; maxLength?:number; pattern?:string }
 const contract = JSON.parse(readFileSync(new URL('../../../../specs/001-connectivity-foundation/contracts/openapi.json',import.meta.url),'utf8')) as {components:{schemas:Record<string,Definition>}};
 function matches(value:unknown,schema:Definition):boolean {
@@ -37,7 +37,7 @@ function matches(value:unknown,schema:Definition):boolean {
     const record=value as Record<string,unknown>;
     return (schema.required??[]).every(key=>Object.hasOwn(record,key)) && Object.entries(record).every(([key,item])=>schema.properties?.[key] ? matches(item,schema.properties[key]) : schema.additionalProperties!==false);
   }
-  if(schema.type==='array')return Array.isArray(value) && value.length>=(schema.minItems??0) && value.length<=(schema.maxItems??Infinity) && value.every(item=>matches(item,schema.items!));
+  if(schema.type==='array')return Array.isArray(value) && value.length>=(schema.minItems??0) && value.length<=(schema.maxItems??Infinity) && value.every((item,index)=>matches(item,schema.prefixItems?.[index] ?? schema.items!));
   if(schema.type==='string')return typeof value==='string' && value.length>=(schema.minLength??0) && value.length<=(schema.maxLength??Infinity) && (!schema.pattern || new RegExp(schema.pattern).test(value));
   if(schema.type==='integer')return Number.isInteger(value) && Number(value)>=(schema.minimum??-Infinity) && Number(value)<=(schema.maximum??Infinity);
   if(schema.type==='boolean')return typeof value==='boolean';
@@ -48,6 +48,7 @@ export function parseContract<K extends keyof Schema>(value:unknown,name:K):Sche
   return value as Schema[K];
 }
 export type RouteSchema<P extends string> = P extends '/suppliers/bp/assignment' ? 'FulfillmentAssignment'
+  : P extends '/suppliers/bp/layout' ? 'FulfillmentBpLayout'
   : P extends '/suppliers/bp/mappings/preview' ? 'FulfillmentMappingPreview'
   : P extends '/suppliers/bp/mappings' ? 'FulfillmentMappings' : P extends '/suppliers/bp/artwork' ? 'FulfillmentArtwork'
   : P extends '/suppliers/bp/catalog-imports' ? 'FulfillmentCatalogImport'
@@ -57,6 +58,7 @@ export type RouteSchema<P extends string> = P extends '/suppliers/bp/assignment'
   : P extends `/drafts${string}` ? 'FulfillmentDraft' : P extends '/batches' ? 'FulfillmentBatchList' : 'FulfillmentBatchDetail';
 export function responseSchema<P extends string>(path:P):RouteSchema<P> {
   const name = path==='/suppliers/bp/assignment' ? 'FulfillmentAssignment'
+    : path==='/suppliers/bp/layout' ? 'FulfillmentBpLayout'
     : path==='/suppliers/bp/mappings/preview' ? 'FulfillmentMappingPreview'
     : path==='/suppliers/bp/mappings' ? 'FulfillmentMappings' : path==='/suppliers/bp/artwork' ? 'FulfillmentArtwork'
     : path==='/suppliers/bp/catalog-imports' ? 'FulfillmentCatalogImport' : path.startsWith('/suppliers/bp/catalog') ? 'FulfillmentCatalog'

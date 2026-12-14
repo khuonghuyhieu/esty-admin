@@ -13,6 +13,10 @@ export type Row = Schema['FulfillmentPreviewRow'];
 export type Field = Schema['FulfillmentField'];
 export const fields: readonly Field[] = ['A','C','D','E','F','G','H','J','K','L','M','O','Q','AO','AS'];
 export const receiptFields: readonly Field[] = ['A','G','H','J','K','L','M','AO'];
+export const purchasedFields = ['A','C','AS'] as const;
+export function isPurchasedField(field: Field): boolean {
+  return purchasedFields.some(key => key === field);
+}
 export function revision(value: unknown): number {
   if (!Number.isInteger(value) || Number(value) < 0 || Number(value) > 2147483646) throw new AppError('invalid_request');
   return Number(value);
