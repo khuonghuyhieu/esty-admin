@@ -5387,7 +5387,7 @@ test('required-checks operator staging exposes public cause only with explicit o
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
   for (const directory of ['scripts', 'build/scripts', 'build/src/generated']) await mkdir(join(root, directory), { recursive: true });
   for (const file of ['scripts/stage-operator.mjs', 'scripts/migration-files.mjs', 'build/src/generated/migrations.js',
-    'build/scripts/checks-diagnostics.js']) await cp(join('apps/api', file), join(root, file));
+    'build/scripts/checks-diagnostics.js']) await cp(new URL(`../../${file}`, import.meta.url), join(root, file));
   const invoke = (args: string[]) => childProcess.spawnSync(process.execPath, [join(root, 'scripts/stage-operator.mjs'), ...args],
     { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8', timeout: 5000 });
   const normal = invoke([]), diagnostic = invoke(['--checks-diagnostics']);
