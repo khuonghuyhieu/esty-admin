@@ -42,7 +42,7 @@ import { authorizeRoutineMigration, continueRoutineMigration } from '../scripts/
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import { rootCertificates } from 'node:tls';
 import approvedTarget from '../config/hosted-target.example.json' with { type: 'json' };
-import { fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { dispatchMainFixture } from './artifact-fixture.js';
 import type { HistoricalIo, HistoricalItem } from '../scripts/historical-release.js';
 
@@ -367,7 +367,7 @@ interface SupplierBundle {
 
 // Keep the retained lineage separate from the selected bridge and target bundles.
 function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigrationFixture>[0],
-  phase: 'install' | 'migration' | 'routine', artifact = f.artifact, fault = '', supplier = false,
+  phase: 'install' | 'migration' | 'routine' | 'reader' | 'reader-maintenance' | 'reader-routine', artifact = f.artifact, fault = '', supplier = false,
   bundles?: { bridge: SupplierBundle; candidate: SupplierBundle }) {
   const h = completedTeamReleaseFixture({ ...f, artifact }, fault);
   const five = migrationManifest.slice(0, 5), six = migrationManifest.slice(0, 6);
@@ -414,7 +414,7 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
     : { ...migration, mode: 'current-schema-only', controller: { ...h.run, run: '131' }, migration: null,
       schema: { before: six, target: six, beforeDigest: fulfillmentTransition.targetDigest, targetDigest: fulfillmentTransition.targetDigest } };
   if (supplier) {
-    const seven = [...migrationManifest];
+    const seven = migrationManifest.slice(0, 7);
     const binding = (bundle: SupplierBundle) => ({
       artifactDigest: bundle.approval.artifactDigest, sourceDigest: bundle.approval.sourceDigest,
       archiveDigest: bundle.approval.archiveDigest, operatorDigest: bundle.approval.operatorDigest,
@@ -422,28 +422,56 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
     });
     request = { ...migration, mode: 'current-schema-only', controller: { ...h.run, run: '132' }, migration: null,
       schemaCompatibility: supplierTransition.compatibility, configDigest: '8'.repeat(64),
-      ...(bundles && binding(bundles.bridge)),
+      ...(bundles && phase === 'migration' && binding(bundles.bridge)),
       schema: { before: six, target: six, beforeDigest: supplierTransition.beforeDigest, targetDigest: supplierTransition.beforeDigest } };
     if (phase !== 'install') {
-      if (fault === 'wrong-bridge') delete request.schemaCompatibility;
+      if (phase === 'migration' && fault === 'wrong-bridge') delete request.schemaCompatibility;
       const installed = identity(request, 'dpl_supplierbridge');
       previousEntry = h.append(9000000107, request, installed.id, previousEntry.id, previous);
       previous = installed;
       Object.assign(packet, { previous: six, migrations: seven, predecessor: { id: installed.id, revision: installed.revision,
         artifact: installed.artifactDigest, configDigest: installed.configDigest } });
       request = { ...migration, controller: { ...h.run, run: '133' }, configDigest: '9'.repeat(64),
-        ...(bundles && binding(bundles.candidate)),
+        ...(bundles && phase === 'migration' && binding(bundles.candidate)),
         schema: { before: six, target: seven, beforeDigest: supplierTransition.beforeDigest, targetDigest: supplierTransition.targetDigest },
         migration: { ...migration.migration!, packetDigest: sha256(canonical(packet)), predecessor: { id: installed.id,
           revision: installed.revision, artifactDigest: installed.artifactDigest, configDigest: installed.configDigest } } };
       if (fault === 'artifact') request.migration!.predecessor.artifactDigest = '0'.repeat(64);
-      if (phase === 'routine') {
+      if (phase === 'routine' || phase.startsWith('reader')) {
         const accepted = identity(request, 'dpl_strictseven');
         previousEntry = h.append(9000000108, request, accepted.id, previousEntry.id, previous);
         if (fault === 'missing-seven') h.data.journals.shift();
         previous = accepted;
         request = { ...request, mode: 'current-schema-only', controller: { ...h.run, run: '134' }, migration: null,
           schema: { ...request.schema, before: seven, beforeDigest: supplierTransition.targetDigest } };
+        if (phase.startsWith('reader')) {
+          request.schemaCompatibility = bpReaderTransition.compatibility;
+          request.configDigest = 'a'.repeat(64);
+          if (bundles) Object.assign(request, binding(bundles.bridge));
+        }
+        if (phase === 'reader-maintenance' || phase === 'reader-routine') {
+          if (fault === 'wrong-bridge') delete request.schemaCompatibility;
+          previous = identity(request, 'dpl_readerbridge');
+          previousEntry = h.append(9000000109, request, previous.id, previousEntry.id, accepted);
+          const eight = [...migrationManifest];
+          Object.assign(packet, { previous: seven, migrations: eight, predecessor: { id: previous.id,
+            revision: previous.revision, artifact: previous.artifactDigest, configDigest: previous.configDigest } });
+          request = { ...migration, controller: { ...h.run, run: '135' }, configDigest: 'b'.repeat(64),
+            ...(bundles && binding(bundles.candidate)),
+            schema: { before: seven, target: eight, beforeDigest: bpReaderTransition.beforeDigest, targetDigest: bpReaderTransition.targetDigest },
+            migration: { ...migration.migration!, packetDigest: sha256(canonical(packet)), predecessor: { id: previous.id,
+              revision: previous.revision, artifactDigest: previous.artifactDigest, configDigest: previous.configDigest } } };
+          if (fault === 'stale-reader') request.migration!.predecessor.id = accepted.id;
+          if (phase === 'reader-routine') {
+            const strictEight = identity(request, 'dpl_stricteight');
+            if (fault !== 'missing-eight') {
+              previousEntry = h.append(9000000110, request, strictEight.id, previousEntry.id, previous);
+              previous = strictEight;
+            }
+            request = { ...request, controller: { ...h.run, run: '136' }, mode: 'current-schema-only', migration: null,
+              schema: { ...request.schema, before: eight, beforeDigest: bpReaderTransition.targetDigest } };
+          }
+        }
       }
     }
   }
@@ -470,7 +498,7 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
   if (fault === 'fork') previousEntry.payload.historicalHandoff.predecessorRecord = completedEtsyRecovery.journal;
   if (fault === 'unresolved') h.data.records[`/deployments/${previousEntry.id}/statuses?per_page=100`][0].state = 'error';
   const schema = { digest: request.schema.targetDigest, configDigest: request.configDigest,
-    request, requestDigest: sha256(canonical(request)), ...(phase === 'migration' ? { migration: { packet, digest: sha256(canonical(packet)) } } : {}) };
+    request, requestDigest: sha256(canonical(request)), ...(request.mode === 'versioned-migration' ? { migration: { packet, digest: sha256(canonical(packet)) } } : {}) };
   const transport: typeof fetch = async (raw, init) => {
     const url = new URL(String(raw));
     if (url.hostname === 'api.vercel.com' && url.pathname === `/v13/deployments/${previous.id}`) {
@@ -493,7 +521,9 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
         response.headers.set('x-app-account-provisioning', 'hosted-v1');
         response.headers.set('cache-control', 'private, no-store');
         const bridge = predecessor ? phase === 'migration' : phase === 'install';
-        if (bridge) response.headers.set('x-app-schema-mode', supplier && fault !== 'old-marker' ? supplierTransition.mode : fulfillmentTransition.mode);
+        if ((predecessor && phase === 'reader-maintenance') || (!predecessor && phase === 'reader')) response.headers.set('x-app-schema-mode',
+          fault === 'old-marker' ? supplierTransition.mode : bpReaderTransition.mode);
+        else if (bridge) response.headers.set('x-app-schema-mode', supplier && fault !== 'old-marker' ? supplierTransition.mode : fulfillmentTransition.mode);
         else response.headers.delete('x-app-schema-mode');
         if (predecessor && fault === 'runtime-mode') response.headers.set('x-app-schema-mode', 'team-schema-bridge');
         if (!predecessor && (fault === 'candidate-bridge' || (fault === 'final-bridge' && h.counts().promotions > 0))) {
@@ -581,15 +611,16 @@ test('supplier transition requires accepted strict six, the latest bridge artifa
   }
 });
 
-test('approved six-to-seven continuation rechecks the bridge and promotes only a strict seven candidate', async t => {
+for (const transition of [supplierTransition, bpReaderTransition]) test(`approved ${transition.compatibility} continuation rechecks the bridge and promotes only a strict candidate`, async t => {
   const history = await bridgeInstallFixture(); t.after(history.dispose);
-  const bridge = await dispatchMainFixture(true, supplierTransition.compatibility); t.after(bridge.dispose);
-  const candidate = await dispatchMainFixture('seven'); t.after(candidate.dispose);
+  const bridge = await dispatchMainFixture(true, transition.compatibility); t.after(bridge.dispose);
+  const reader = transition === bpReaderTransition;
+  const candidate = await dispatchMainFixture(reader ? 'eight' : 'seven'); t.after(candidate.dispose);
   const artifact = candidate.artifact;
-  assert.equal(artifact.manifest.migrationDigest, supplierTransition.targetDigest);
-  assert.equal(bridge.artifact.manifest.migrationDigest, supplierTransition.beforeDigest);
+  assert.equal(artifact.manifest.migrationDigest, transition.targetDigest);
+  assert.equal(bridge.artifact.manifest.migrationDigest, transition.beforeDigest);
   for (const fault of ['', 'old-marker', 'wrong-report', 'postflight-mode', 'candidate-bridge', 'final-bridge']) {
-    const h = fulfillmentReleaseFixture(history, 'migration', artifact, fault, true, { bridge, candidate });
+    const h = fulfillmentReleaseFixture(history, reader ? 'reader-maintenance' : 'migration', artifact, fault, true, { bridge, candidate });
     const { run, schema, packet } = h, signal = AbortSignal.timeout(30000);
     const provider = createProvider(artifact, run, schema, h.credentials, signal, h.transport);
     const directory = join(candidate.root, `authorization-${fault || 'success'}`);
@@ -605,11 +636,11 @@ test('approved six-to-seven continuation rechecks the bridge and promotes only a
     const authorization = sha256(canonical(readEvidence(join(directory, 'migration-authorized.json')).value));
     // The disposable DB suite exercises SQL. Here supply the operator's retained report, never a cloud connection.
     const report: MigrationReport = { run_id: randomUUID(), source_revision: run.revision, target: packet.target,
-      manifest_digest: supplierTransition.targetDigest, started_at: '2026-12-01T00:00:00.000Z',
+      manifest_digest: transition.targetDigest, started_at: '2026-12-01T00:00:00.000Z',
       ended_at: '2026-12-01T00:00:01.000Z', duration_ms: 1000, result: 'success', stage: 'verification',
       failed_version: null, database_outcome: 'committed', reporting: 'written',
       before: packet.previous.map(row => row.name), after: packet.migrations.map(row => row.name),
-      attempted: [{ ...supplierTransition.migration, outcome: 'applied_committed' }] };
+      attempted: [{ ...transition.migration, outcome: 'applied_committed' }] };
     if (fault === 'wrong-report') report.after = report.before;
     writeReleaseEvidence(join(directory,'migration-outcome.json'), { authorization, report });
     writeReleaseEvidence(join(directory,'migration-confirmed.json'), { authorization, reportDigest: sha256(canonical(report)) });
@@ -630,6 +661,57 @@ test('approved six-to-seven continuation rechecks the bridge and promotes only a
       assert.equal(h.statuses[0]?.description, 'accepted:dpl_candidate');
       assert.deepEqual(h.counts(), { creates: 1, promotions: 1 });
     }
+  }
+});
+
+test('routine strict eight requires an accepted strict eight predecessor, never the reader bridge', async t => {
+  const history = await bridgeInstallFixture(); t.after(history.dispose);
+  const candidate = await dispatchMainFixture('eight'); t.after(candidate.dispose);
+  const bridge = await dispatchMainFixture(true, bpReaderTransition.compatibility); t.after(bridge.dispose);
+  for (const fault of ['', 'missing-eight', 'runtime-mode', 'runtime-provisioning']) {
+    const artifact = candidate.artifact;
+    const h = fulfillmentReleaseFixture(history, 'reader-routine', artifact, fault, true, { bridge, candidate });
+    const signal = AbortSignal.timeout(30000);
+    const provider = createProvider(artifact, h.run, h.schema, h.credentials, signal, h.transport);
+    const result = deliver({ artifact, run: h.run, schema: h.schema, provider, cli: h.cli, signal, receipt: h.receipt });
+    if (fault) {
+      await assert.rejects(result);
+      assert.deepEqual(h.counts(), { creates: 0, promotions: 0 });
+    } else assert.equal(await result, 'dpl_candidate');
+  }
+});
+
+test('BP reader maintenance handoff needs the latest accepted seven-entry bridge, not strict seven', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  for (const fault of ['', 'wrong-bridge', 'stale-reader']) {
+    const h = fulfillmentReleaseFixture(f, 'reader-maintenance', f.artifact, fault, true);
+    const signal = AbortSignal.timeout(30000);
+    const completed = await proveCompletedRecovery(h.items, h.request, h.io, signal);
+    const refused = await proveFailedAuthorizations(h.items, f.artifact, h.io, signal, completed);
+    const admission = proveHistoricalHandoff(h.items, h.request, h.io, signal, refused, completed);
+    if (fault) await assert.rejects(admission);
+    else {
+      const admitted = await admission;
+      assert.deepEqual(admitted.marker.predecessor, h.previous);
+      await admitted.recheck(); await admitted.dispose();
+    }
+    assert.equal(h.effects.posts, 0);
+  }
+});
+
+test('BP reader installation requires accepted strict seven and its own protected candidate marker', async t => {
+  const history = await bridgeInstallFixture(); t.after(history.dispose);
+  const candidate = await dispatchMainFixture(true, bpReaderTransition.compatibility); t.after(candidate.dispose);
+  for (const fault of ['', 'missing-seven', 'old-marker', 'runtime-provisioning', 'runtime-mode', 'runtime-cache']) {
+    const h = fulfillmentReleaseFixture(history, 'reader', candidate.artifact, fault, true);
+    const signal = AbortSignal.timeout(30000);
+    const provider = createProvider(candidate.artifact, h.run, h.schema, h.credentials, signal, h.transport);
+    const input = { artifact: candidate.artifact, run: h.run, schema: h.schema, provider, cli: h.cli, signal, receipt: h.receipt };
+    await assert.rejects(deliver({ ...input, schema: { ...h.schema, digest: bpReaderTransition.targetDigest } }), /Release contract refused/);
+    if (fault) {
+      await assert.rejects(deliver(input));
+      assert.deepEqual(h.counts(), { creates: fault === 'old-marker' ? 1 : 0, promotions: 0 });
+    } else assert.equal(await deliver(input), 'dpl_candidate');
   }
 });
 

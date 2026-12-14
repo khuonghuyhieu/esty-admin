@@ -4,6 +4,7 @@ import { batchView, draftView, mappingIssues, parseCatalog, previewRow } from ".
 import type { PickerResponse } from "./picker-response";
 import { utcSaleDate } from "./picker-filter";
 import { csvColumns } from "./csv-columns";
+export { dynamicClient, DynamicFailure, type DynamicClient, type DynamicInput, type DynamicResult } from "./dynamic-client";
 type Schemas = components["schemas"];
 
 export class FulfillmentFailure extends Error {

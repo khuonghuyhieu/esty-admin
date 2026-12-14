@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { expectedMigrations, migrationManifest } from '../generated/migrations.js';
-import { fulfillmentTransition, supplierTransition } from './fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplierTransition, transitions } from './fulfillment-transition.mjs';
 
 export type AppSchemaMode = 'strict' | 'activation-bridge' | 'team-schema-bridge'
-  | typeof fulfillmentTransition.mode | typeof supplierTransition.mode;
+  | typeof transitions[number]['mode'];
 export const activationSchema = Object.freeze({
   oldDigest: '243818c0ebe11bc6ea8b12b3224810c88e888b18ec30dd5bfe58394f1f209496',
   targetDigest: '149cb530551c0f0e2b734c1aa1086eac5615e01ebca152a8203490c8d93200c3',
@@ -51,9 +51,16 @@ export function assertFulfillmentBridgeManifest(): void {
 export function assertProvisioningManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
   const digest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
   if (digest !== fulfillmentTransition.beforeDigest && digest !== fulfillmentTransition.targetDigest
-    && digest !== supplierTransition.targetDigest) {
+    && digest !== supplierTransition.targetDigest && digest !== bpReaderTransition.targetDigest) {
     throw new Error('The exact provisioning migration identity differs.');
   }
+}
+const readerTargetNames = Object.freeze([...expectedMigrations, bpReaderTransition.migration.name]);
+const validReaderManifest = Number(migrationManifest.length) === 7
+  && createHash('sha256').update(JSON.stringify(migrationManifest)).digest('hex') === bpReaderTransition.beforeDigest
+  && createHash('sha256').update(JSON.stringify([...migrationManifest, bpReaderTransition.migration])).digest('hex') === bpReaderTransition.targetDigest;
+export function assertReaderBridgeManifest(): void {
+  if (!validReaderManifest) throw new Error('The BP reader bridge requires the exact seven-entry packaged manifest.');
 }
 const supplierBeforeNames = Object.freeze(expectedMigrations.slice(0, 6));
 const supplierTargetNames = Object.freeze([...supplierBeforeNames, supplierTransition.migration.name]);
@@ -79,6 +86,11 @@ export function exactHistory(history: readonly { name: string }[], expected: rea
 }
 export function readyHistory(history: readonly { name: string }[], expected: readonly string[], mode: AppSchemaMode): boolean {
   if (mode === 'strict') return exactHistory(history, expected);
+  if (mode === bpReaderTransition.mode) {
+    return validReaderManifest && expected.length === expectedMigrations.length
+      && expected.every((name, index) => name === expectedMigrations[index])
+      && (exactHistory(history, expectedMigrations) || exactHistory(history, readerTargetNames));
+  }
   if (mode === supplierTransition.mode) {
     if (!validSupplierManifest || expected.length !== supplierBeforeNames.length
       || expected.some((name, index) => name !== supplierBeforeNames[index])) return false;

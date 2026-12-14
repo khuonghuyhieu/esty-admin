@@ -102,7 +102,8 @@ export function renderSample(draftId: string, compiled: CompiledDefinition, valu
   const headers = columns.map(column => column.label);
   const bytes = format === 'csv' ? renderCsv(headers,grid) : xlsx?.(headers,grid,sheet!);
   if (!bytes) throw new AppError('dependency_unavailable');
-  if (!bytes.length || bytes.length > 2 * 1024 * 1024) throw new AppError('invalid_export');
+  if (!bytes.length) throw new AppError('invalid_export');
+  if (bytes.length > 2 * 1024 * 1024) throw new AppError('too_large');
   return { bytes,filename:`sample.${format}`,contentType:format === 'csv' ? 'text/csv; charset=utf-8'
     : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 }

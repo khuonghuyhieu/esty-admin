@@ -7,6 +7,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { migrationFiles, verifyMigrationFiles } from './migration-files.mjs';
 import { bounded } from './bounded.js';
+import { bpReaderTransition } from '../src/config/fulfillment-transition.mjs';
+import { verifyReaderRoles } from './reader-roles.js';
 
 export const migrationsDirectory = fileURLToPath(new URL('../../migrations/', import.meta.url));
 export type Manifest = ReadonlyArray<{ readonly name: string; readonly sha256: string }>;
@@ -104,6 +106,15 @@ export async function runMigrations(database: ClientConfig, options: {
     const directory = options.directory ?? migrationsDirectory;
     manifest = manifestFor(directory);
     report.manifest_digest = manifestDigest(manifest);
+    // Only unbound local setup may initialize a fresh database. Hosted eight must
+    // enter through the packet-bound runner, never the generic hosted CLI.
+    const readerUpgrade = report.manifest_digest === bpReaderTransition.targetDigest
+      && (options.expectedBefore !== undefined || report.target.startsWith('supabase:'));
+    if (readerUpgrade && (options.expectedBefore?.length !== 7
+      || manifestDigest(manifest.slice(0, 7)) !== bpReaderTransition.beforeDigest
+      || options.expectedBefore.some((name, index) => name !== manifest[index]!.name))) {
+      throw new Error('Reader predecessor differs.');
+    }
     report.stage = 'connect';
     client = connection(database);
     signal.addEventListener('abort', abort, { once: true });
@@ -118,6 +129,7 @@ export async function runMigrations(database: ClientConfig, options: {
         const text = typeof query === 'string' ? query : query.text;
         const command = text.trim().replace(/;$/, '').toUpperCase();
         if (command === 'BEGIN') active = true;
+        if (readerUpgrade && command === 'COMMIT') await verifyReaderRoles(db, true);
         if (command === 'COMMIT') { commitAttempted = true; report.stage = 'commit'; current = null; }
         const result = await db.query(query, values);
         if (command === 'COMMIT') { committed = true; active = false; }
@@ -130,6 +142,7 @@ export async function runMigrations(database: ClientConfig, options: {
             || before.applied.some((name, index) => name !== options.expectedBefore![index]))) {
             throw new Error('Approved pre-migration history changed.');
           }
+          if (readerUpgrade) await verifyReaderRoles(db, false);
         }
         return result;
       };
@@ -166,6 +179,7 @@ export async function runMigrations(database: ClientConfig, options: {
     const after = await history(db, manifest);
     report.after = after.applied;
     if (!after.ordered || after.pending.length || after.unexpected.length) throw new Error('Committed history is not current.');
+    if (readerUpgrade) await verifyReaderRoles(db, true);
     // A no-op run has no transaction, but verifies already committed history.
     report.database_outcome = 'committed';
     report.result = 'success';
