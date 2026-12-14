@@ -52,10 +52,27 @@ export class FulfillmentRepository {
   async scope(client: PoolClient, shopId: string, connectionRevision?: number) {
     const config = await this.configuration(client);
     if (!config.assignment.enabled || config.assignment.shopId !== shopId) throw new AppError('forbidden');
-    const connection = (await client.query<{ shop_id: string; state: string; revision: number; link_epoch: number }>('SELECT shop_id,state,revision,link_epoch FROM app_private.etsy_connections WHERE workspace_id=$1 FOR SHARE',[this.workspaceId])).rows[0];
-    if (!connection || connection.shop_id !== shopId || connection.state !== 'active') throw new AppError('reconnect_required');
+    const connection = await this.connectedShop(client);
+    if (connection.shop_id !== shopId) throw new AppError('reconnect_required');
     if (connectionRevision !== undefined && connection.revision !== connectionRevision) throw new AppError('connection_changed');
     return { config, connection };
+  }
+  async connectedShop(client: PoolClient) {
+    const connection = (await client.query<{ shop_id: string | null; state: string; revision: number; link_epoch: number }>(
+      'SELECT shop_id,state,revision,link_epoch FROM app_private.etsy_connections WHERE workspace_id=$1 FOR SHARE',[this.workspaceId])).rows[0];
+    if (!connection?.shop_id || connection.state !== 'active') throw new AppError('reconnect_required');
+    return { ...connection, shop_id: connection.shop_id };
+  }
+  async output(client: PoolClient, id: string) {
+    const shop = await this.connectedShop(client);
+    const row = (await client.query<{bytes:Buffer;sha256:Buffer;filename:string;content_type:string}>(`
+      SELECT o.bytes,o.sha256,o.filename,o.content_type FROM app_private.supplier_outputs o
+      WHERE o.workspace_id=$1 AND o.shop_id=$2 AND o.id=$3 AND EXISTS (
+        SELECT 1 FROM app_private.bp_export_memberships m
+        WHERE (m.workspace_id,m.shop_id,m.output_id)=(o.workspace_id,o.shop_id,o.id))`,
+      [this.workspaceId,shop.shop_id,id])).rows[0];
+    if (!row) throw new AppError('not_found');
+    return row;
   }
   async draft(client: PoolClient, id: string): Promise<StoredDraft> {
     const row = (await client.query<{ document: StoredDraft }>('SELECT document FROM app_private.bp_drafts WHERE workspace_id=$1 AND id=$2 FOR UPDATE',[this.workspaceId,id])).rows[0];
@@ -69,6 +86,17 @@ export class FulfillmentRepository {
     const row = (await client.query<{ summary: Schema['FulfillmentBatch']; rows: Schema['FulfillmentPreviewRow'][]; csv: Buffer; confirmation_key: string; draft_revision: number }>('SELECT summary,rows,csv,confirmation_key,draft_revision FROM app_private.bp_batches WHERE workspace_id=$1 AND id=$2',[this.workspaceId,id])).rows[0];
     if (!row) throw new AppError('not_found');
     await this.scope(client,row.summary.shopId);
+    return row;
+  }
+  async historicalBatch(client: PoolClient, id: string) {
+    const shop = await this.connectedShop(client);
+    const row = (await client.query<{csv:Buffer;sha256:string}>(`
+      SELECT b.csv,b.summary->>'csvSha256' AS sha256 FROM app_private.bp_batches b
+      WHERE b.workspace_id=$1 AND b.shop_id=$2 AND b.id=$3 AND EXISTS (
+        SELECT 1 FROM app_private.bp_export_memberships m
+        WHERE (m.workspace_id,m.shop_id,m.batch_id)=(b.workspace_id,b.shop_id,b.id))`,
+      [this.workspaceId,shop.shop_id,id])).rows[0];
+    if (!row) throw new AppError('not_found');
     return row;
   }
 }
