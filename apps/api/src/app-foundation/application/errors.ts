@@ -1,12 +1,12 @@
 export type AppErrorCode = 'invalid_request' | 'unauthenticated' | 'forbidden' | 'not_found'
-  | 'revision_conflict' | 'last_owner' | 'invitation_conflict' | 'account_conflict' | 'delivery_unavailable'
+  | 'too_large' | 'revision_conflict' | 'last_owner' | 'invitation_conflict' | 'account_conflict' | 'delivery_unavailable'
   | 'dependency_unavailable' | 'bootstrap_conflict' | 'configuration_unavailable'
   | 'upstream_unavailable' | 'upstream_rate_limited' | 'reconnect_required'
   | 'outcome_unknown' | 'connection_changed' | 'connection_busy'
   | 'stale_preview' | 'already_exported' | 'invalid_export' | 'duplicate_mapping' | 'duplicate_artwork' | 'catalog_conflict';
 
 const statuses: Record<AppErrorCode, number> = {
-  invalid_request: 400, unauthenticated: 401, forbidden: 403, not_found: 404,
+  invalid_request: 400, unauthenticated: 401, forbidden: 403, not_found: 404, too_large: 413,
   revision_conflict: 409, last_owner: 409, invitation_conflict: 409, account_conflict: 409,
   delivery_unavailable: 503, dependency_unavailable: 503, bootstrap_conflict: 409,
   configuration_unavailable: 503, upstream_unavailable: 503, upstream_rate_limited: 429,
