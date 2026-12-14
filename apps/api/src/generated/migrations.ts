@@ -23,6 +23,10 @@ export const migrationManifest = [
   {
     "name": "1796860800000-burgerprints-fulfillment",
     "sha256": "ab4dc2813f80dc35b95a8dd804d3d496460ceae551f5eec3580fcfbee1a88fd7"
+  },
+  {
+    "name": "1796860800001-dynamic-suppliers",
+    "sha256": "148f9565099eedf5513026e01fddb1bc353a5bee419e324ef50e0a918a4bc467"
   }
 ] as const;
 export const expectedMigrations: readonly string[] = migrationManifest.map(entry => entry.name);
