@@ -4,9 +4,8 @@
   gap: var(--ui-gap);
   min-width: 0;
 }
-.setup { padding: var(--ui-page); max-width: 1240px; margin-inline: auto; overflow-wrap: anywhere; }
+.setup { overflow-wrap: anywhere; font-size: var(--ui-body); }
 .setup fieldset { border: 0; padding: 0; margin: 0; }
-.setup h1 { font-size: var(--ui-title); }
 .setup h2 { font-size: var(--ui-heading); }
 .setup :is(ol, ul) { margin: 0; padding-left: 22px; }
 .setup p + p { margin-top: 0; }
@@ -25,5 +24,4 @@
 .label { white-space: pre-wrap; }
 @media (max-width: 600px) {
   .row > label { width: 100%; }
-  .setup { padding: var(--ui-gap); }
 }

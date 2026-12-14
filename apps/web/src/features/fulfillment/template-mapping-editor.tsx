@@ -33,7 +33,9 @@ export function MappingEditor({ template, port, run, update, selection, review }
       const manual = data.get(`manual${position}`);
       if (manual) examples.manual[position] = String(manual);
       const allowed = choices ?? lines(String(data.get(`choices${position}`) ?? ""));
-      columns.push({ ...rule, map: rule.map, position, label, choices: allowed.length ? allowed : undefined });
+      const { requiredWhen, maxLength, ...rest } = rule;
+      columns.push({ ...rest, map: rule.map, position, label, ...(allowed.length && { choices: allowed }),
+        ...(requiredWhen && { requiredWhen }), ...(maxLength !== undefined && { maxLength }) });
     }
     const { sheet, first, last, header, excluded } = selection;
     let lookups: Definition["lookups"];

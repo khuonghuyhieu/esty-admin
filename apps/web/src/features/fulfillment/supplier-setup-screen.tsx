@@ -1,32 +1,84 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { setupFailure } from "./supplier-setup-adapter";
-import { adminClass, adminSurface, Button, Input, Panel, Select } from "@/components/ui";
+import { setupAdapter, setupFailure } from "./supplier-setup-adapter";
+import { dynamicClient } from "./dynamic-client";
+import { requestEtsy } from "../etsy-connection/client";
+import { useAppSession } from "../app-session/session-provider";
+import { Button, Input, Panel, Select } from "@/components/ui";
 import { rangeLabel, supplierIssue, type Definition, type SetupPort, type Supplier, type Template } from "./supplier-setup";
 import { TemplateImport } from "./template-import-panel";
 import styles from "./supplier-setup.module.css";
 
-export function SupplierSetup({ shop, port }: { shop: string; port: SetupPort }) {
-  const [generation, reload] = useState(0);
-  return <Directory key={`${shop}:${generation}`} shop={shop} port={port} refresh={() => reload(generation + 1)} />;
+type SetupProps = { generation: string; close: () => void };
+
+export function SupplierSetup(props: SetupProps) {
+  const [attempt, retry] = useState(0);
+  const { revalidate } = useAppSession();
+  const [denied, deny] = useState(false);
+  if (denied) return <section aria-label="Supplier setup" className={styles.setup}>
+    <p role="alert">Access changed. Check your session to continue.</p>
+    <Button type="button" onClick={() => void revalidate().then(props.close)}>Check session</Button>
+  </section>;
+  return <ShopSetup key={attempt} {...props} deny={deny} retry={() => retry(attempt + 1)} />;
 }
 
-function Directory({ shop, port, refresh }: { shop: string; port: SetupPort; refresh: () => void }) {
+function ShopSetup({ generation, close, deny, retry }: SetupProps & { deny: (denied: boolean) => void; retry: () => void }) {
+  const [connection, connect] = useState<string | null>();
+  const [busy, setBusy] = useState(false);
+  const [shop, select] = useState("");
+  const [error, fail] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void requestEtsy("status", undefined, generation, signal).then(status => {
+      if (!signal.aborted) connect(status.state === "active" ? status.shopId : null);
+    }, error => {
+      if (signal.aborted) return;
+      if (setupFailure(error).denied) deny(true);
+      else fail(true);
+    });
+    return () => controller.abort();
+  }, [generation, deny]);
+  const [revision, reload] = useState(0);
+  return <section className={styles.setup} aria-label="Supplier setup">
+    <div className={styles.row}>
+      <Button type="button" disabled={busy} onClick={close}>Back to supplier list</Button>
+      {connection && <label>Connected Etsy shop<Select disabled={busy} value={shop} onChange={event => select(event.target.value)}>
+        <option value="">Choose a shop</option>
+        <option value={connection}>Etsy shop {connection}</option>
+      </Select></label>}
+      {shop && <Button type="button" disabled={busy} onClick={() => reload(revision + 1)}>Reload settings</Button>}
+    </div>
+    {error ? <p role="alert">Could not load the connected shop.</p> : connection === undefined ? <p role="status">Checking shop connection…</p>
+      : !connection && <p role="status">Connect an Etsy shop before setting up suppliers.</p>}
+    {(error || connection === null) && <Button type="button" onClick={retry}>Check connection</Button>}
+    {shop && <Editor key={`${shop}:${revision}`} {...{ generation, shop, deny, busy, setBusy }} />}
+  </section>;
+}
+
+function Editor({ shop, generation, deny, busy, setBusy }: {
+  shop: string; generation: string; deny: (denied: boolean) => void; busy: boolean; setBusy: (busy: boolean) => void;
+}) {
   const [directory, setDirectory] = useState<Supplier[]>([]);
-  const [ready, setReady] = useState(false);
+  const [port, setPort] = useState<SetupPort>();
   const [id, select] = useState("");
   const [templateId, choose] = useState("");
   const [version, show] = useState<Definition>();
-  const [busy, setBusy] = useState(false);
   const [message, notify] = useState("");
   useEffect(() => {
-    let current = true;
-    port.directory(shop).then(rows => {
-      if (current) { setDirectory(rows); setReady(true); }
-    }, error => { if (current) notify(setupFailure(error).message); });
-    return () => { current = false; };
-  }, [port, shop]);
+    const controller = new AbortController();
+    const client = setupAdapter(dynamicClient(generation, controller.signal));
+    client.directory(shop).then(rows => {
+      if (!controller.signal.aborted) { setDirectory(rows); setPort(client); }
+    }, error => {
+      if (controller.signal.aborted) return;
+      const failure = setupFailure(error);
+      if (failure.denied) deny(true);
+      else notify(failure.message);
+    });
+    return () => controller.abort();
+  }, [generation, shop, deny]);
   const supplier = directory.find(item => item.id === id);
   const template = supplier?.templates.find(item => item.id === templateId);
   function update(item: Supplier) {
@@ -43,17 +95,15 @@ function Directory({ shop, port, refresh }: { shop: string; port: SetupPort; ref
     setBusy(true); notify("");
     try { await action(); } catch (error) {
       const failure = setupFailure(error);
-      if (failure.denied) { setReady(false); setDirectory([]); }
-      notify(failure.message);
+      if (failure.denied) deny(true);
+      else notify(failure.message);
     }
     finally { setBusy(false); }
   }
-  return <main {...adminSurface} className={`${adminClass} ${styles.setup}`}>
-    <h1>Supplier setup</h1>
+  return <>
     {message && <p role="alert">{message}</p>}
-    <Button type="button" disabled={busy} onClick={refresh}>Reload settings</Button>
-    {!ready && !message && <p role="status">Loading settings…</p>}
-    {ready && <fieldset disabled={busy} aria-busy={busy}>
+    {!port && !message && <p role="status">Loading settings…</p>}
+    {port && <fieldset disabled={busy} aria-busy={busy}>
       <Panel className={styles.stack}>
         <h2>Supplier & shop access</h2>
         <form key={id} className={styles.row} onSubmit={event => {
@@ -113,5 +163,5 @@ function Directory({ shop, port, refresh }: { shop: string; port: SetupPort; ref
       </Panel>}
       {template && <TemplateImport key={`${id}:${template.id}:${template.currentVersionId}`} template={template} port={port} run={run} update={next => { updateTemplate(next); show(undefined); }} />}
     </fieldset>}
-  </main>;
+  </>;
 }

@@ -1,13 +1,21 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
 import { installProbe, workbook } from "./probe";
 import type { Definition } from "../../src/features/fulfillment/supplier-setup";
 
+async function openSetup(page: Page) {
+  await page.goto("/suppliers");
+  const manage = page.getByRole("button", { name: "Manage suppliers & templates" });
+  await manage.focus();
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Connected Etsy shop").selectOption("71");
+}
+
 for (const width of [1440, 390, 360]) test(`Owner reviews and replaces a layout at ${width}`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 850 });
   await installProbe(page);
-  await page.goto("/");
+  await openSetup(page);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const label = (name: string) => page.getByLabel(name, { exact: true });
   const select = (name: string) => page.getByRole("combobox", { name, exact: true });
@@ -107,6 +115,57 @@ for (const width of [1440, 390, 360]) test(`Owner reviews and replaces a layout 
   }
 });
 
+test("BP remains keyboard accessible and shop selection resets the editor", async ({ page }) => {
+  await installProbe(page);
+  await openSetup(page);
+  await page.getByLabel("Supplier name").fill("Unsaved");
+  await page.getByLabel("Connected Etsy shop").selectOption("");
+  await expect(page.getByLabel("Supplier name")).toHaveCount(0);
+  await page.getByLabel("Connected Etsy shop").selectOption("71");
+  await expect(page.getByLabel("Supplier name")).toHaveValue("");
+  await page.getByRole("button", { name: "Back to supplier list" }).click();
+  const region = page.getByRole("region", { name: "Supported suppliers" });
+  await expect(region.getByRole("cell", { name: "Enabled" })).toBeVisible();
+  await region.focus();
+  await page.keyboard.press("Tab");
+  await expect(region.getByRole("link", { name: "BurgerPrints" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/suppliers\/bp$/);
+  await expect(page.getByLabel("Rule 1 BP SKU")).toHaveValue("SYNTH-NATURAL-M");
+  await page.getByRole("link", { name: "Back to suppliers" }).click();
+  await expect(region).toBeVisible();
+});
+
+test("member and signed-out visits cannot read supplier data", async ({ page }) => {
+  await installProbe(page, true);
+  const reads: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/app/fulfillment/") || request.url().endsWith("/api/app/integrations/etsy")) reads.push(request.url());
+  });
+  await page.goto("/suppliers");
+  await expect(page.getByText(/Only an Owner/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Manage suppliers & templates" })).toHaveCount(0);
+  await page.context().clearCookies();
+  await page.goto("/suppliers");
+  await expect(page).toHaveURL("/login?returnTo=%2Fsuppliers");
+  expect(reads).toEqual([]);
+});
+
+test("disconnected shops cannot load management; checking again recovers", async ({ page }) => {
+  await installProbe(page);
+  await page.route("**/api/app/integrations/etsy", route => route.fulfill({ json: {
+    connectionId: null, state: "unconnected", revision: 0, shopId: null, etsyUserId: null,
+    verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null,
+  } }), { times: 1 });
+  await page.goto("/suppliers");
+  await page.getByRole("button", { name: "Manage suppliers & templates" }).click();
+  await expect(page.getByText(/Connect an Etsy shop/)).toBeVisible();
+  await expect(page.getByLabel("Connected Etsy shop")).toHaveCount(0);
+  await page.getByRole("button", { name: "Check connection" }).click();
+  await page.getByLabel("Connected Etsy shop").selectOption("71");
+  await expect(page.getByLabel("Supplier name")).toBeVisible();
+});
+
 test("receipts cannot cross suppliers, templates or revisions", async ({ page }) => {
   const port = await installProbe(page);
   const metadata = { name: "Print", active: true, expectedRevision: 0 };
@@ -144,7 +203,7 @@ test("stale supplier edits require a fresh directory before retry", async ({ pag
   const id = crypto.randomUUID();
   const input = { name: "Studio", code: "ART", active: true, expectedRevision: 0 };
   await probe.supplier(id, input);
-  await page.goto("/");
+  await openSetup(page);
   const supplier = page.getByRole("combobox", { name: "Supplier", exact: true });
   await supplier.selectOption(id);
   await probe.supplier(id, { ...input, expectedRevision: 1, name: "Other editor" });
@@ -165,7 +224,7 @@ test("stale draft cannot be tested; reload uses the new management revision", as
   const metadata = { name: "Studio", active: true, expectedRevision: 0 };
   await probe.supplier(supplier, { ...metadata, code: "ART" });
   await probe.template(supplier, template, metadata);
-  await page.goto("/");
+  await openSetup(page);
   async function prepare() {
     await page.getByRole("combobox", { name: "Supplier", exact: true }).selectOption(supplier);
     await page.getByRole("combobox", { name: "Template", exact: true }).selectOption(template);
@@ -180,7 +239,9 @@ test("stale draft cannot be tested; reload uses the new management revision", as
     const body = (await request).postData()!;
     expect(body).not.toMatch(/private[.]csv|PRIVATE-ROW|TEST-ONLY|sampleValues/i);
     await expect(page.getByRole("button", { name: "Download test" })).toBeEnabled();
-    return JSON.parse(body);
+    const input = JSON.parse(body);
+    delete input.generation;
+    return input;
   }
   const saved = await prepare();
   await probe.draft(template, { ...saved, expectedRevision: 1 });
@@ -200,8 +261,8 @@ for (const [code, status] of [["forbidden", 403], ["session_changed", 409]] as c
     const supplier = crypto.randomUUID(), template = crypto.randomUUID();
     await probe.supplier(supplier, { name: "Private studio", code: "STUDIO", active: true, expectedRevision: 0 });
     await probe.template(supplier, template, { name: "Private layout", active: true, expectedRevision: 0 });
-    await page.goto("/");
-    const main = page.getByRole("main");
+    await openSetup(page);
+    const main = page.getByRole("region", { name: "Supplier setup", exact: true });
     await main.getByRole("combobox", { name: "Supplier", exact: true }).selectOption(supplier);
     await main.getByRole("combobox", { name: "Template", exact: true }).selectOption(template);
     await main.getByLabel(/Template file/).setInputFiles({ name: "private.csv", mimeType: "text/csv", buffer: Buffer.from("SKU") });
@@ -220,6 +281,9 @@ for (const [code, status] of [["forbidden", 403], ["session_changed", 409]] as c
     await expect(main.getByRole("alert")).toContainText("Access changed");
     await expect(main.locator("input, select, textarea, table, details")).toHaveCount(0);
     await expect(main).not.toContainText(/Private studio|Private layout|private[.]csv|SAMPLE-ONLY|Etsy shop 71/i);
-    await expect(main.getByRole("button")).toHaveText(["Reload settings"]);
+    await expect(main.getByRole("button")).toHaveText(["Check session"]);
+    await main.getByRole("button", { name: "Check session" }).click();
+    await expect(page.getByRole("link", { name: "BurgerPrints" })).toBeVisible();
+    await expect(main).toHaveCount(0);
   });
 }

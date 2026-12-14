@@ -1,22 +1,7 @@
-import type { Definition, SetupPort, Supplier, Template } from "./supplier-setup.ts";
+import type { DynamicClient } from "./dynamic-client.ts";
+import type { SetupPort, Supplier } from "./supplier-setup.ts";
 
-type DirectoryEntry = Omit<Supplier, "assignments" | "templates"> & {
-  builtinBp: boolean;
-  assignment: { enabled: boolean; revision: number };
-  templates: (Omit<Template, "digest" | "draftRevision"> & { format: Definition["format"] | null; draftRevision?: number })[];
-};
-
-// Structural subset of the authenticated dynamic client. The host owns session and CSRF handling.
-export interface SetupClient {
-  directory(shopId: string, cursor?: string, limit?: number, view?: "management"): Promise<{ suppliers: DirectoryEntry[]; nextCursor: string | null }>;
-  version(id: string): Promise<{ versionId: string; supplierId: string; templateId: string; supplierRevision: number; templateRevision: number; digest: string; definition: unknown }>;
-  putSupplier: SetupPort["supplier"];
-  putAssignment: SetupPort["assign"];
-  putTemplate: SetupPort["template"];
-  saveDraft: SetupPort["draft"];
-  testDraft(id: string, body: Parameters<SetupPort["test"]>[1]): Promise<{ blob: Blob; filename: string; sha256: string; receipt: string }>;
-  publishDraft: SetupPort["publish"];
-}
+export type SetupClient = Pick<DynamicClient, "directory" | "version" | "putSupplier" | "putAssignment" | "putTemplate" | "saveDraft" | "testDraft" | "publishDraft">;
 
 const messages: Record<string, string> = {
   revision_conflict: "Settings changed or the supplier code is taken. Reload settings before editing again.",
@@ -25,6 +10,9 @@ const messages: Record<string, string> = {
   too_large: "The request is too large. Reduce the layout, lookup rows or synthetic values.",
   invalid_export: "The sample failed validation. Check required fields, manual values and allowed choices.",
   reconnect_required: "Reconnect the Etsy shop before changing assignments.",
+  connection_changed: "The Etsy connection changed. Return to the supplier list and check the connected shop again.",
+  code_taken: "This supplier code is already in use. Choose another code.",
+  unsafe_template: "Remove unsafe content from the layout before saving.",
   dependency_unavailable: "The service is unavailable. Check settings before retrying.",
 };
 export function setupFailure(error: unknown) {
@@ -74,8 +62,8 @@ export function setupAdapter(client: SetupClient): SetupPort {
     async version(id, supplierId, templateId) {
       const version = await client.version(id);
       if (version.versionId !== id || version.supplierId !== supplierId || version.templateId !== templateId) throw new Error("Invalid version");
-      const definition = version.definition as Definition;
-      if (definition.language !== 1 || !Array.isArray(definition.columns)) throw new Error("Invalid layout");
+      const definition = version.definition;
+      if ("renderer" in definition) throw new Error("Use BP settings");
       return definition;
     },
     async draft(id, { expectedRevision, baseVersionId, definition, mappingsConfirmed }) {

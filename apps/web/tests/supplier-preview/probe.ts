@@ -1,4 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { installSession } from "./session";
+import { FulfillmentFixture } from "../e2e/fulfillment-fixture";
+import type { DynamicResult } from "../../src/features/fulfillment/dynamic-client";
 import { strict as assert } from "node:assert";
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
@@ -30,7 +33,14 @@ export function workbook(rows: string[][], input = false, name = "Supplier") {
   return Buffer.from(zipSync(parts));
 }
 
-export async function installProbe(page: Page) {
+export async function installProbe(page: Page, member = false) {
+  const auth = await installSession(page, member);
+  const legacy = new FulfillmentFixture();
+  legacy.assignment.shopId = "71";
+  await page.route("**/api/app/integrations/etsy", route => route.fulfill({ json: {
+    connectionId: randomUUID(), state: "active", revision: 1, shopId: "71", etsyUserId: "72",
+    verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null,
+  } }));
   // Load in Playwright's Node runtime, not the ES2017 web compilation graph.
   const api = "../../../api/src/fulfillment";
   const { normalizedDefinition, renderSample } = await import(`${api}/management-definition.ts`);
@@ -133,7 +143,14 @@ export async function installProbe(page: Page) {
     const request = route.request(), url = new URL(request.url());
     const [resource, id, action, target] = url.pathname.split("/").slice(4);
     const method = request.method();
+    if (resource === "suppliers") return route.fulfill(await legacy.respond(request.url(), method, request.postDataJSON()));
+    assert.equal(request.headers()["x-session-generation"], auth.generation);
     const body = request.postDataJSON();
+    if (method !== "GET") {
+      assert.equal(request.headers()["x-csrf-token"], auth.csrf);
+      assert.equal(body.generation, auth.generation);
+      delete body.generation;
+    }
     const json = (value: unknown) => route.fulfill({ status: 200, json: value });
     try {
       if (method === "GET" && resource === "directory") {
@@ -152,7 +169,7 @@ export async function installProbe(page: Page) {
         const binding = [...templates.values()].find(entry => entry.template.currentVersionId === id)!;
         return json({ versionId: id, templateId: binding.template.id, supplierId: binding.supplierId,
           templateRevision: binding.template.revision, supplierRevision: suppliers.get(binding.supplierId)!.revision,
-          digest: templateDigest(definition), definition });
+          configurationRevision: 1, digest: templateDigest(definition), definition } satisfies DynamicResult<"version">);
       }
       if (method === "PUT" && resource === "directory") {
         if (action === "shops") return json(await probe.assign(id, target, body));
@@ -165,7 +182,8 @@ export async function installProbe(page: Page) {
         if (action === "test") {
           const result = await download(id, body);
           return route.fulfill({ status: 200, body: result.bytes, contentType: result.contentType,
-            headers: { "X-Test-Receipt": result.receipt, "Content-Disposition": `attachment; filename="${result.filename}"` } });
+            headers: { "X-Test-Receipt": result.receipt, "Content-Disposition": `attachment; filename="${result.filename}"`,
+              "Content-Length": String(result.bytes.length), "X-Content-SHA256": createHash("sha256").update(result.bytes).digest("hex") } });
         }
       }
       throw new Error("Unexpected setup request");
