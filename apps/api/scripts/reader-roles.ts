@@ -1,8 +1,22 @@
 import type { Client } from 'pg';
 
+export function verifyReaderRoles(db: Client, installed: boolean): Promise<void> {
+  return verifyRoles(db, installed ? 8 : 7);
+}
+
+export function verifySupplierPreflight(db: Client): Promise<void> {
+  return verifyRoles(db, 7);
+}
+
+export async function verifySupplierPostflight(db: Client, checkpoint: 8 | 9): Promise<void> {
+  if (checkpoint !== 8 && checkpoint !== 9) throw new Error('Invalid supplier ACL checkpoint.');
+  await verifyRoles(db, checkpoint);
+}
+
 // Compare the complete application ACL, not a sample of queries that happen to work.
 // With membership, ownership and PUBLIC grants excluded, these are the effective rights.
-export async function verifyReaderRoles(db: Client, installed: boolean): Promise<void> {
+async function verifyRoles(db: Client, checkpoint: 7 | 8 | 9): Promise<void> {
+  const installed = checkpoint !== 7;
   const refuse = (): never => { throw new Error('BP reader role contract differs.'); };
   const runtime = 'app_runtime', operator = 'app_operator';
   const state = await db.query(`SELECT 'bp_seed_' || oid AS seed,
@@ -11,7 +25,7 @@ export async function verifyReaderRoles(db: Client, installed: boolean): Promise
   const seed: string = state.rows[0].seed;
   if (!installed && !state.rows[0].authority) refuse();
   const roles = await db.query(`SELECT rolname, rolcanlogin, rolinherit OR rolsuper OR rolcreatedb OR rolcreaterole
-      OR rolreplication OR rolbypassrls OR rolvaliduntil IS NOT NULL OR rolname=current_user
+      OR rolreplication OR rolbypassrls OR rolvaliduntil IS NOT NULL OR rolname=current_user OR rolconnlimit=0
       OR has_database_privilege(r.oid,current_database(),'CREATE')
       OR (r.rolname<>$2 AND NOT has_database_privilege(r.oid,current_database(),'CONNECT'))
       OR EXISTS (SELECT FROM pg_database WHERE datdba=r.oid)
@@ -21,7 +35,8 @@ export async function verifyReaderRoles(db: Client, installed: boolean): Promise
         WHERE a.grantee=r.oid AND (a.is_grantable OR a.privilege_type<>'CONNECT'
           OR r.rolname=$2 OR d.datname<>current_database()))
       OR EXISTS (SELECT FROM pg_namespace n WHERE has_schema_privilege(r.oid,n.oid,'CREATE') AND n.nspname !~ '^pg_')
-      OR EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid OR (roleid=r.oid AND member<>current_user::regrole))
+      OR EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid OR (roleid=r.oid AND
+        (member<>current_user::regrole OR r.rolname<>$2 OR inherit_option OR set_option OR NOT admin_option)))
       OR EXISTS (SELECT FROM pg_db_role_setting WHERE setrole=r.oid)
       OR EXISTS (SELECT FROM pg_class WHERE relowner=r.oid)
       OR EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -33,7 +48,7 @@ export async function verifyReaderRoles(db: Client, installed: boolean): Promise
           AND c.oid<>'public.foundation_migrations'::regclass AND CASE
             WHEN c.relkind='S' THEN has_sequence_privilege(r.oid,c.oid,'USAGE,SELECT,UPDATE')
             WHEN c.relkind IN ('r','p','v','m','f') AND has_schema_privilege(r.oid,n.oid,'USAGE') THEN
-              has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+              has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
               OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
             ELSE false END)
       AS unsafe FROM pg_roles r WHERE rolname=ANY($1::text[])`, [[runtime,operator,seed],seed]);
@@ -76,6 +91,35 @@ export async function verifyReaderRoles(db: Client, installed: boolean): Promise
     grant(seed,'supplier_templates','SELECT','workspace_id id');
     grant(seed,'supplier_templates','UPDATE','current_version_id');
     grant(seed,'supplier_versions','INSERT','workspace_id id supplier_id template_id definition digest');
+  }
+  if (checkpoint === 9) {
+    grant(runtime,'suppliers','SELECT','workspace_id id name code active builtin_bp revision configuration_revision routing_revision');
+    grant(runtime,'suppliers','INSERT','workspace_id id name code active');
+    grant(runtime,'suppliers','UPDATE','name code active revision routing_revision');
+    grant(runtime,'supplier_assignments','SELECT INSERT','workspace_id supplier_id shop_id enabled revision');
+    grant(runtime,'supplier_assignments','UPDATE','enabled revision');
+    grant(runtime,'supplier_templates','SELECT','workspace_id id supplier_id name active revision current_version_id');
+    grant(runtime,'supplier_templates','INSERT','workspace_id id supplier_id name active');
+    grant(runtime,'supplier_templates','UPDATE','name active revision current_version_id');
+    grant(runtime,'supplier_template_drafts','SELECT INSERT','workspace_id id template_id base_version_id revision definition digest');
+    grant(runtime,'supplier_template_drafts','UPDATE','definition digest revision');
+    grant(runtime,'supplier_test_receipts','SELECT INSERT','workspace_id id draft_id actor_id revision digest');
+    grant(runtime,'supplier_versions','SELECT','workspace_id id template_id supplier_id digest definition');
+    grant(runtime,'supplier_versions','INSERT','workspace_id id supplier_id template_id definition digest test_receipt_id');
+    grant(runtime,'supplier_runs','SELECT INSERT','workspace_id id shop_id actor_id revision connection_revision document');
+    grant(runtime,'supplier_runs','UPDATE','revision document');
+    const issue = 'workspace_id id shop_id actor_id', reserve = 'state source request_digest connection_revision run_id run_revision';
+    grant(runtime,'supplier_operations','SELECT',`${issue} issued_at ${reserve}`);
+    grant(runtime,'supplier_operations','INSERT',issue);
+    grant(runtime,'supplier_operations','UPDATE',reserve);
+    const group = 'workspace_id operation_id group_id ordinal attempt_id supplier_id version_id supplier_revision assignment_revision configuration_revision template_revision routing_revision grid_digest identity_digest retry_of';
+    const terminal = 'state failure_code output_id';
+    grant(runtime,'supplier_groups','SELECT',`${group} ${terminal}`);
+    grant(runtime,'supplier_groups','INSERT',group);
+    grant(runtime,'supplier_groups','UPDATE',terminal);
+    grant(runtime,'supplier_outputs','SELECT','exported_at supplier_name operation_id group_id final_rows');
+    grant(runtime,'supplier_outputs','INSERT','workspace_id id shop_id operation_id group_id supplier_name supplier_code layout final_rows filename content_type bytes');
+    grant(runtime,'bp_export_memberships','INSERT','output_id quantity');
   }
   const acl = await db.query(`WITH relations AS (
       SELECT oid,relowner,relacl,CASE WHEN relnamespace='public'::regnamespace THEN 'public.' ELSE '' END || relname AS object

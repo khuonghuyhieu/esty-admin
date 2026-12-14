@@ -78,12 +78,14 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
       try { await control.query('DROP ROLE app_runtime,app_operator'); } finally { await control.end(); }
     });
     const execution = mode !== 'setup', setup = mode !== 'execution';
-    await runner({ dbClient:db,dir:migrationsDirectory,direction:'up',count:8,migrationsTable:'foundation_migrations',schema:'public',verbose:false });
-    await verifyReaderRoles(db,true);
+    await runner({ dbClient:db,dir:migrationsDirectory,direction:'up',count:mode === 'combined' ? 7 : 8,
+      migrationsTable:'foundation_migrations',schema:'public',verbose:false });
     if (mode === 'combined') {
-      const report = await runMigrations(database,{ expectedBefore:expectedMigrations.slice(0,8) });
-      assert.deepEqual(report.attempted.map(entry => entry.name),['1796860800003-supplier-writers']);
+      const report = await runMigrations(database,{ expectedBefore:expectedMigrations.slice(0,7) });
+      assert.equal(report.result,'success');
+      assert.deepEqual(report.attempted.map(entry => entry.name),expectedMigrations.slice(7,9));
     } else {
+      await verifyReaderRoles(db,true);
       const parts: string[] = [];
       // Load the runner's actual migration asset, not a TypeScript build copy.
       const candidate = await import(join(migrationsDirectory,'1796860800003-supplier-writers.mjs'));

@@ -8,7 +8,9 @@ import { migrationManifest } from '../src/generated/migrations.js';
 import { migrationFiles, verifyMigrationFiles } from './migration-files.mjs';
 import { bounded } from './bounded.js';
 import { bpReaderTransition } from '../src/config/fulfillment-transition.mjs';
-import { verifyReaderRoles } from './reader-roles.js';
+import { verifyReaderRoles, verifySupplierPostflight, verifySupplierPreflight } from './reader-roles.js';
+
+const supplierTargetDigest = '17d5dbc2e6b3e593cdece47f463e97f46e525847ab255ce87fed034b364a4f7d';
 
 export const migrationsDirectory = fileURLToPath(new URL('../../migrations/', import.meta.url));
 export type Manifest = ReadonlyArray<{ readonly name: string; readonly sha256: string }>;
@@ -106,14 +108,20 @@ export async function runMigrations(database: ClientConfig, options: {
     const directory = options.directory ?? migrationsDirectory;
     manifest = manifestFor(directory);
     report.manifest_digest = manifestDigest(manifest);
-    // Only unbound local setup may initialize a fresh database. Hosted eight must
-    // enter through the packet-bound runner, never the generic hosted CLI.
-    const readerUpgrade = report.manifest_digest === bpReaderTransition.targetDigest
-      && (options.expectedBefore !== undefined || report.target.startsWith('supabase:'));
-    if (readerUpgrade && (options.expectedBefore?.length !== 7
+    // Eight is a historical local fixture, never a hosted maintenance destination.
+    const hosted = report.target.startsWith('supabase:');
+    const readerUpgrade = !hosted && options.expectedBefore !== undefined
+      && report.manifest_digest === bpReaderTransition.targetDigest;
+    const supplierUpgrade = !readerUpgrade && (hosted || options.expectedBefore !== undefined)
+      && (manifest.length >= 8 || options.expectedBefore?.length === 7);
+    if (supplierUpgrade && (manifest.length !== 9 || report.manifest_digest !== supplierTargetDigest
+      || manifestDigest(manifest.slice(0, 8)) !== bpReaderTransition.targetDigest)) {
+      throw new Error('Supplier target differs.');
+    }
+    if ((readerUpgrade || supplierUpgrade) && (options.expectedBefore?.length !== 7
       || manifestDigest(manifest.slice(0, 7)) !== bpReaderTransition.beforeDigest
-      || options.expectedBefore.some((name, index) => name !== manifest[index]!.name))) {
-      throw new Error('Reader predecessor differs.');
+      || manifest.slice(0, 7).some((entry, index) => entry.name !== options.expectedBefore![index]))) {
+      throw new Error('Supplier predecessor differs.');
     }
     report.stage = 'connect';
     client = connection(database);
@@ -121,6 +129,12 @@ export async function runMigrations(database: ClientConfig, options: {
     await client.connect();
     report.stage = 'lock/order';
     const db = client;
+    const checkpoint = async (connection: Client, version: 8 | 9) => {
+      const status = await history(connection, manifest);
+      if (!status.ordered || status.applied.length !== version) throw new Error('Supplier history checkpoint differs.');
+      await verifySupplierPostflight(connection, version);
+      return status.applied;
+    };
     // v9 accepts a connected client. Observe transaction acknowledgements, never
     // upstream SQL/error text. The runner retains its own advisory lock and batch.
     const observed = new Proxy(db, { get(target, property) {
@@ -130,6 +144,10 @@ export async function runMigrations(database: ClientConfig, options: {
         const command = text.trim().replace(/;$/, '').toUpperCase();
         if (command === 'BEGIN') active = true;
         if (readerUpgrade && command === 'COMMIT') await verifyReaderRoles(db, true);
+        if (supplierUpgrade && command === 'COMMIT') {
+          if (!active || report.attempted.length !== 2) throw new Error('Incomplete supplier transaction.');
+          await checkpoint(db, 9);
+        }
         if (command === 'COMMIT') { commitAttempted = true; report.stage = 'commit'; current = null; }
         const result = await db.query(query, values);
         if (command === 'COMMIT') { committed = true; active = false; }
@@ -143,6 +161,7 @@ export async function runMigrations(database: ClientConfig, options: {
             throw new Error('Approved pre-migration history changed.');
           }
           if (readerUpgrade) await verifyReaderRoles(db, false);
+          if (supplierUpgrade) await verifySupplierPreflight(db);
         }
         return result;
       };
@@ -162,6 +181,14 @@ export async function runMigrations(database: ClientConfig, options: {
           if (typeof module.up !== 'function') throw new Error('Migration has no up action.');
           units.push({ id: path, filePaths: [path], actions: { ...module, up: async (pgm: import('node-pg-migrate').MigrationBuilder) => {
             signal.throwIfAborted();
+            if (supplierUpgrade) {
+              if (!active || !report.before || name !== manifest[7 + report.attempted.length]?.name) {
+                throw new Error('Unexpected supplier migration order.');
+              }
+              // The runner awaits each migration's SQL and history insert before
+              // invoking the next action. Attribute a failed reader check to eight.
+              if (report.attempted.length === 1) await checkpoint(db, 8);
+            }
             current = name;
             report.stage = 'migration';
             report.attempted.push({ ...entry, outcome: 'executed_uncommitted' });
@@ -176,10 +203,21 @@ export async function runMigrations(database: ClientConfig, options: {
     });
     report.stage = 'verification';
     current = null;
-    const after = await history(db, manifest);
-    report.after = after.applied;
-    if (!after.ordered || after.pending.length || after.unexpected.length) throw new Error('Committed history is not current.');
-    if (readerUpgrade) await verifyReaderRoles(db, true);
+    if (supplierUpgrade) {
+      if (!committed) throw new Error('Missing supplier commit acknowledgement.');
+      await db.end();
+      signal.throwIfAborted();
+      client = connection(database);
+      await client.connect();
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      report.after = await checkpoint(client, 9);
+      await client.query('COMMIT');
+    } else {
+      const after = await history(db, manifest);
+      report.after = after.applied;
+      if (!after.ordered || after.pending.length || after.unexpected.length) throw new Error('Committed history is not current.');
+      if (readerUpgrade) await verifyReaderRoles(db, true);
+    }
     // A no-op run has no transaction, but verifies already committed history.
     report.database_outcome = 'committed';
     report.result = 'success';
