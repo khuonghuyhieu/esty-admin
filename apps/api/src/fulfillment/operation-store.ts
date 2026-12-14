@@ -4,7 +4,7 @@ import type { VerifiedIdentity } from '../app-foundation/adapters/auth-verifier.
 import { AppError } from '../app-foundation/application/errors.js';
 import { uuid } from '../app-foundation/application/validation.js';
 import { etsyId } from '../etsy/provider.js';
-import { closeUnseen, commitCsvGroup, failGroup, issueOperation, operationReceipt, OperationSizeError,
+import { closeUnseen, commitGroup, failGroup, issueOperation, operationReceipt, OperationSizeError,
   operationStatus, reserveOperation } from './operations.js';
 import { loadCurrent, loadOperations, persistReservation, required, settle, type Reserved, type Scope } from './operation-snapshots.js';
 import { exportClaims, type FulfillmentRepository } from './repository.js';
@@ -102,11 +102,11 @@ export class OperationStore {
     });
   }
 
-  closeGroup(id: string, groupId: string) {
+  closeGroup(id: string, groupId: string, reason: 'closed' | 'stale_preview' | 'connection_changed' = 'closed') {
     return this.transaction(async client => {
       const op = await this.locked(client, id);
       if (op.state !== 'reserved') throw new AppError('not_found');
-      const next = failGroup(this.scope, op, groupId, 'closed');
+      const next = failGroup(this.scope, op, groupId, reason);
       if (next !== op) await settle(client, next, groupId);
       return operationReceipt(this.scope, next);
     });
@@ -155,7 +155,7 @@ export class OperationStore {
       const outputId = randomUUID();
       let result;
       try {
-        result = commitCsvGroup(this.scope, op, groupId, { attemptId: group.attemptId, outputId, current,
+        result = commitGroup(this.scope, op, groupId, { attemptId: group.attemptId, outputId, current,
           refresh: evidence?.refresh, etsyRows: evidence?.rows, now: Date.now(), request, wireBytes: wire.length,
           memberships: new Set(claims.keys()) });
       } catch (error) {
@@ -166,13 +166,16 @@ export class OperationStore {
       let next = result.operation;
       if (result.bytes) {
         const version = required(current.versions.get(group.versionId));
-        const layout = { format: 'csv', headers: version.definition.columns.map(column => column.label) };
+        const { format, sheet, columns } = version.definition;
+        const layout = { format, sheet, headers: columns.map(column => column.label) };
+        const contentType = format === 'csv' ? 'text/csv; charset=utf-8'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
         await client.query('SAVEPOINT original');
         await client.query(`INSERT INTO app_private.supplier_outputs(workspace_id,id,shop_id,operation_id,group_id,
           supplier_name,supplier_code,layout,final_rows,filename,content_type,bytes)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'text/csv; charset=utf-8',$11)`,
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [op.workspaceId, outputId, op.shopId, op.operationId, groupId, version.name, version.code, layout,
-          JSON.stringify(rows), `${version.code}-${outputId}.csv`, result.bytes]);
+          JSON.stringify(rows), `${version.code}-${outputId}.${format}`, contentType, result.bytes]);
         if (!await claimAll(client, op, outputId, rows)) {
           await client.query('ROLLBACK TO SAVEPOINT original');
           const winner = await exportClaims(client, op.workspaceId, op.shopId, ids);
