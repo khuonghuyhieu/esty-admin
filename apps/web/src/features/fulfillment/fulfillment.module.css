@@ -62,8 +62,8 @@
 .previewTable :is(th, td) { vertical-align: top; }
 .previewTable :is(th, td):not(:last-child) { border-right: 1px solid var(--line); }
 .previewTable td { min-width: 18ch; }
-.previewTable td:has([name^="C-"], [name^="K-"], [name^="M-"]) { min-width: 12ch; }
-.previewTable td:has([name^="D-"], [name^="H-"], [name^="O-"], [name^="Q-"]) { min-width: 28ch; }
+.previewTable td:is([data-field="C"], [data-field="K"], [data-field="M"]) { min-width: 12ch; }
+.previewTable td:is([data-field="D"], [data-field="H"], [data-field="O"], [data-field="Q"]) { min-width: 28ch; }
 .previewTable td :is(input, select) { font-size: var(--ui-data); }
 .previewTable td { overflow-wrap: anywhere; }
 .previewTable th:first-child { min-width: 24ch; max-width: 30ch; overflow-wrap: anywhere; }
@@ -143,16 +143,8 @@
 @container (max-width: 380px) {
   .pickerFilters { grid-template-columns: minmax(0, 1fr); }
 }
-.finalOrders, .finalOrders ul { list-style: none; padding: 0; margin: 0; overflow-wrap: anywhere; }
-.finalOrders > li { padding-top: var(--ui-gap); border-top: 1px solid var(--ink); margin-top: var(--ui-gap); }
-.orderHeading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space); }
-.orderHeading h3 { font-size: var(--ui-heading); margin: 0; }
-.destination, .finalOrders ul { white-space: pre-wrap; }
-.finalOrders ul > li { display: flex; flex-wrap: wrap; gap: var(--ui-tight) var(--ui-gap); border-top: 1px solid var(--line); padding-block: var(--ui-space); }
-.finalOrders ul span, .finalOrders dl { font-size: var(--ui-data); }
-.finalOrders dl { flex: 1 0 100%; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ui-tight) var(--ui-space); margin: 0; }
-.finalOrders dt { color: var(--muted); }
-.finalOrders dd { margin: 0; }
+.finalValue { white-space: pre-wrap; max-width: 36ch; }
+
 .reviewReason { flex: 1 1 18rem; overflow-wrap: anywhere; }
 .root .confirmExport { margin-inline-start: auto; }
 @media (max-width: 700px) {

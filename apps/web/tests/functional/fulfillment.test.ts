@@ -7,6 +7,7 @@ import { fulfillmentSection } from "../../src/features/fulfillment/navigation.ts
 import { filterItems, utcSaleDate } from "../../src/features/fulfillment/picker-filter.ts";
 import { validateExport, type ExportIntent } from "../../src/features/fulfillment/export-validation.ts";
 import type { components } from "../../src/lib/api/generated.ts";
+import { isFulfillment } from "../../src/features/fulfillment/contract.ts";
 import { fileCellIssue, fileReviewRows, finalizedFileRows } from "../../src/features/fulfillment/file-review.ts";
 import { normalizeEtsyRows, parseEtsyCsv, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
 import { parseEtsyWorkbook } from "../../src/features/fulfillment/etsy-workbook.ts";
@@ -288,6 +289,23 @@ test("CSV shipping defaults by receipt without fee inference; XLSX requires manu
       assert.equal(restored[1].cells.AO.value, "");
       assert.ok(restored[1].cells.AO.issue);
       assert.equal(finalizedFileRows(manual.slice(0, 2))[1].values.AO, "express");
+    }
+  }
+});
+
+test("file review agrees with the BFF on exact asset prefixes and required final mockup", () => {
+  const item = localItem(), config = localConfiguration();
+  const rows = fileReviewRows([item], config, {});
+  const [row] = finalizedFileRows(rows);
+  assert.equal(row.values.Q, row.values.O);
+  assert.ok(isFulfillment(row, "FulfillmentFileExportRow"));
+  for (const field of ["O", "Q"] as const) {
+    for (const value of ["HTTPS://assets.example.test/front.png", " https://assets.example.test/front.png", ""]) {
+      const edited = fileReviewRows([item], config, { [`item:${item.transactionId}:${field}`]: value });
+      assert.equal(edited[0].cells[field].value, value);
+      assert.ok(edited[0].cells[field].issue);
+      assert.throws(() => finalizedFileRows(edited), /required/);
+      assert.equal(isFulfillment({ ...row.values, [field]: value }, "FulfillmentFileExportValues"), false);
     }
   }
 });

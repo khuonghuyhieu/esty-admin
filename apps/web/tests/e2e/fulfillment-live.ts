@@ -188,11 +188,13 @@ export function fulfillmentLiveTests() {
         await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/app/fulfillment/file-exports", requestStage: "Response" }] });
       }
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-      await expect(page.getByRole("list", { name: "Final orders" })).toContainText("Manual City");
+      await expect(page.getByRole("table", { name: "Final CSV rows" })).toContainText("Manual City");
       const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "Save & download CSV" }).click();
       if (extension === "csv") {
         await expect(page.getByRole("status").filter({ hasText: "BP settings changed" })).toBeVisible();
+        await expect(page.getByRole("table", { name: "Final CSV rows" })).toContainText("Manual City");
+        await page.getByRole("button", { name: "Back to review" }).click();
         await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
         expect(await control("counts")).toMatchObject({ drafts: 0, batches: 0, providerReads: 0 });
         await page.getByRole("button", { name: "Reload BP settings" }).click(); await idle(page);
@@ -203,7 +205,7 @@ export function fulfillmentLiveTests() {
       } else {
         expect(await droppedResponse).toBe(200);
         await expect(page.getByRole("button", { name: "Continue export confirmation" })).toBeEnabled();
-        await expect(cell("Shipping City")).toBeDisabled(); await expect(page.getByRole("button", { name: "Select items", exact: true })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Back to review" })).toBeDisabled(); await expect(page.getByRole("button", { name: "Select items", exact: true })).toBeDisabled();
         await expect(page.getByRole("link", { name: "View exports in a new tab" })).toHaveAttribute("target", "_blank");
         expect(await control("counts")).toMatchObject({ batches: 1, memberships: 1, providerReads: 0 });
         await control("configuration-change");
@@ -506,7 +508,7 @@ export function fulfillmentLiveTests() {
       expect((await control("counts")).originalZip).toBeNull();
       await screenshot(page, info, "live-preview.png");
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-      await expect(page.getByRole("list", { name: "Final orders" }).getByRole("heading")).toHaveCount(7);
+      await expect(page.getByRole("table", { name: "Final CSV rows" }).locator("tbody tr")).toHaveCount(8);
       const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "Save & download CSV" }).click();
       const file = await download;
@@ -555,7 +557,7 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("textbox", { name: `Lineitem name for item ${item(0)}`, exact: true })).toHaveValue('Synthetic, "Blue" Shirt');
       await control("source", { mode: "changed" });
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save & download CSV" }).click();
-      await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+      await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("table", { name: "Final CSV rows" })).toBeVisible(); await page.getByRole("button", { name: "Back to review" }).click(); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
       await control("source", { mode: "unavailable" }); await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await idle(page);
       await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled(); expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
       await control("source", { mode: "changed" }); await preview(page);

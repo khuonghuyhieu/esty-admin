@@ -37,7 +37,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
   const [draft, setDraft] = useState<Draft | null>(null);
   const [edits, setEdits] = useState<Record<string, string | null>>({});
   const [review, setReview] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<false | true | "rejected" | "duplicate">(false);
   const [intent, setIntent] = useState<ExportIntent | null>(null);
   const [downloadStarted, setDownloadStarted] = useState(false);
   const [fileIntent, setFileIntent] = useState<FileExportRequest | null>(null);
@@ -57,13 +57,13 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
     (target ?? tracker.current)?.focus();
   }, [step, confirm, review]);
   useEffect(() => {
-    if (!confirm) return;
+    if (!confirm || busy || locked) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) setConfirm(false);
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [confirm]);
+  }, [confirm, busy, locked]);
   const dirty = Object.keys(edits).length > 0;
   useUnsavedWarning(!batch && (locked || dirty || (source === "file" && !!file)));
   const load = useEffectEvent(() => { void run(client => client.configuration(), value => { setConfig(value); setShopId(value.shopId ?? ""); }); });
@@ -154,9 +154,8 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
     setDownloadStarted(true);
   }
   async function exportConfirmed() {
-    if (busy || batch || (!locked && (!confirm || !ready)) || !config) return;
+    if (busy || batch || (!locked && (confirm !== true || !ready)) || !config) return;
     await run(async client => {
-      setConfirm(false);
       let saved: Batch | null;
       try {
         if (source === "file") {
@@ -171,14 +170,16 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
         }
       } catch (error) {
         if (error instanceof FulfillmentFailure && ["stale_preview", "already_exported", "revision_conflict", "invalid_request", "invalid_export"].includes(error.code)) {
+          setConfirm(error.code === "already_exported" ? "duplicate" : "rejected");
           setFileIntent(null); setIntent(null);
           if (source === "api") setDraft(value => value ? { ...value, state: "editing", previewComplete: false } : value);
           else if (error.code === "stale_preview") { setFileSettingsStale(true); throw new FulfillmentFailure("file_configuration_changed"); }
+          if (error.code === "invalid_export" || error.code === "invalid_request") throw new FulfillmentFailure("export_rejected");
         }
         throw error;
       }
       // A failed file GET must never restore the save action or replay the export.
-      setBatch(saved); setFileIntent(null); setIntent(null);
+      setConfirm(false); setBatch(saved); setFileIntent(null); setIntent(null);
       setDraft(null); setEdits({}); setFile(null); setSelected({});
       return { file: await client.file(saved.id), id: saved.id };
     }, download);
@@ -244,7 +245,14 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
         </ItemPickerPanel>}
       </>}
     </>}
-    {(source === "file" || draft) && review && !batch && !confirm && <>
+    {(source === "file" || draft) && review && !batch && <>
+      {confirm ? <section aria-labelledby="export-consent">
+        <h2 id="export-consent">Confirm CSV export</h2>
+        <p>{countLabel(orderCount, "order")} · {countLabel(rows.length, "item")}. The saved CSV cannot be changed. Nothing is sent to BurgerPrints.</p>
+        {confirm === "duplicate" && <Link href="/fulfillment" prefetch={false} target="_blank" rel="noopener noreferrer">Open export history in a new tab</Link>}
+        <ExportSummary rows={rows} />
+        {locked && <p role="status">{busy ? "Saving CSV…" : "The result is unconfirmed. Continue with the same confirmation or check export history."}</p>}
+      </section> : <>
       <div className={styles.summary}><div><strong>{countLabel(reviewSelection.length, "item")} / {countLabel(orderCount, "order")}</strong>
         <p aria-live="polite">{issueCount === 1 ? "1 field needs attention" : `${issueCount} fields need attention`} · {source === "file" ? "Local review; not saved" : `Draft revision ${draft!.revision}${dirty ? " · Confirm CSV export saves and checks corrections first." : ""}`}</p>
       </div><div className={styles.actions}>{source === "file" ? <Button disabled={busy || locked} onClick={() => void run(client => client.configuration(), value => { setConfig(value); setFileSettingsStale(false); }, "BP settings reloaded. Review the local values before export.")}>Reload BP settings</Button> : <Button disabled={busy || locked} onClick={() => void refreshPreview()}>{dirty ? "Save corrections and refresh" : draft!.previewComplete ? "Refresh preview" : "Continue preview"}</Button>}</div></div>
@@ -254,8 +262,14 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
         {busy ? `Checking items (${draft.rows.length}/${draft.selection.length}).` : "Continue preview to load current values. Saved corrections are preserved."}
       </p>}
       {rows.map(row => row.additionalAddress ? <p className={styles.warning} key={row.transactionId}>Order {row.receiptId} additional delivery details: <strong>{row.additionalAddress}</strong>. Include these in Shipping Address1 before export.</p> : null)}
-      <Table regionLabel="Editable export preview" scrollRef={grid} className={styles.previewTable}
-        toolbar={!locked && <>
+      </>}
+      <Table key={step} regionLabel={confirm ? "Final CSV rows" : "Editable export preview"} scrollRef={grid} className={styles.previewTable}
+        toolbar={confirm ? <>
+          <Button ref={backButton} disabled={busy || locked} onClick={() => setConfirm(false)}>Back to review</Button>
+          <Button className={`${styles.primary} ${styles.confirmExport}`} disabled={busy || (!locked && (!ready || confirm !== true))} onClick={() => void exportConfirmed()}>
+            {locked ? "Continue export confirmation" : "Save & download CSV"}
+          </Button>
+        </> : <>
           {!canConfirm && reason && <span className={styles.reviewReason}>{reason}</span>}
           {firstIssue && <Button disabled={busy} onClick={() => grid.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()}>Go to first issue</Button>}
           <Button ref={confirmButton} className={`${styles.primary} ${styles.confirmExport}`} disabled={busy || !canConfirm} onClick={() => {
@@ -265,8 +279,8 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
         </>}>
         <thead><tr><th scope="col">Etsy item</th>{fields.map(field => <th scope="col" key={field.key}><span className={styles.column}>{field.key}</span> {field.label}{field.shared && <span className={styles.itemMeta}>Shared order field</span>}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.transactionId}><th scope="row"><strong>{row.title || "Untitled item"}</strong><span className={styles.itemMeta}>Order {row.receiptId}</span><span className={styles.itemMeta}>Item {row.transactionId}</span>
-            {source === "file" && selected[row.transactionId]?.variantsUnavailable && <span className={styles.itemMeta}>Original variations: {(selected[row.transactionId] as FileItem).rawVariations}</span>}
-            <Button disabled={busy || locked || reviewSelection.length === 1} onClick={() => {
+            {!confirm && source === "file" && selected[row.transactionId]?.variantsUnavailable && <span className={styles.itemMeta}>Original variations: {(selected[row.transactionId] as FileItem).rawVariations}</span>}
+            {!confirm && <Button disabled={busy || locked || reviewSelection.length === 1} onClick={() => {
             if (source === "file") { toggleItem(selected[row.transactionId], false); return; }
             void run(async client => {
               const next = draft!.selection.filter(item => item.transactionId !== row.transactionId);
@@ -274,35 +288,26 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
               setDraft(current); setEdits({}); setSelected(values => { const result = { ...values }; delete result[row.transactionId]; return result; });
               return client.preview(current);
             }, setDraft);
-          }}>Remove item {row.transactionId}</Button></th>{fields.map(field => {
+          }}>Remove item {row.transactionId}</Button>}</th>{fields.map(field => {
+            if (confirm) return <td key={field.key} data-field={field.key} className={styles.finalValue}>{row.cells[field.key].value}</td>;
             const key = editKey(row, field), cell = row.cells[field.key], changed = source === "api" && Object.hasOwn(edits, key), pending = edits[key];
             const { value, issue } = cell;
             const label = `${field.label} for item ${row.transactionId}`;
             const issueId = `issue-${row.transactionId}-${field.key}`;
             const control = { name: `${field.key}-${row.transactionId}`, 'aria-label': label, 'aria-invalid': !!issue, 'aria-describedby': issue ? issueId : undefined,
               value, disabled: busy || locked, onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setEdits(values => ({ ...values, [key]: event.target.value })) };
-            return <td key={field.key} className={issue ? styles.invalidCell : undefined}>{field.key === "AO" ? <Select {...control}><option value="">Choose service</option><option value="standard">standard</option><option value="express">express</option></Select> : <Input {...control} readOnly={source === "file" && (field.key === "A" || field.key === "AS")} autoComplete="off" spellCheck={false} inputMode={field.key === "C" ? "numeric" : undefined} />}
+            return <td key={field.key} data-field={field.key} className={issue ? styles.invalidCell : undefined}>{field.key === "AO" ? <Select {...control}><option value="">Choose service</option><option value="standard">standard</option><option value="express">express</option></Select> : <Input {...control} readOnly={source === "file" && (field.key === "A" || field.key === "AS")} autoComplete="off" spellCheck={false} inputMode={field.key === "C" ? "numeric" : undefined} />}
               <span className={styles.source}>{changed ? pending === null ? "Automatic after refresh" : "Manual · unsaved" : cell.source}</span>
               {issue && <span id={issueId} className={styles.fieldIssue}>{issue}</span>}
               {(cell.source === "Manual" || changed) && <Button disabled={busy || locked} aria-label={`Use automatic ${field.label} for item ${row.transactionId}`} onClick={() => setEdits(values => ({ ...values, [key]: null }))}>Use automatic</Button>}
             </td>;
           })}</tr>)}</tbody>
         </Table>
-      {fileIntent ? <Panel className={styles.panel}><h3>Confirming this export</h3><p role="status">The result is unconfirmed. Retry the same confirmation or check history.</p><p>The finalized rows and confirmation key stay locked in this tab. Retrying cannot create a second batch.</p><Button disabled={busy} onClick={() => void exportConfirmed()}>Continue export confirmation</Button></Panel> : intent && <Panel className={styles.panel}><h3>Confirming this export</h3><p role="status">{intent.remaining === null ? "The result is unconfirmed. Retry the same confirmation or check history." : `Validating export: ${intent.remaining.length} receipts remaining.`}</p><p>The reviewed revision and confirmation key are preserved. No file is available until all receipts are validated and the batch is saved.</p><Button disabled={busy} onClick={() => void exportConfirmed()}>Continue export confirmation</Button></Panel>}
     </>}
     {batch && <Panel className={styles.panel}><h2>CSV export saved</h2><p>{countLabel(batch.orderCount, "order")} / {countLabel(batch.itemCount, "item")}. BurgerPrints has not received this file.</p>
       {!busy && !downloadStarted && <p role="alert">Download failed. Your export is saved. Download the original without saving again.</p>}
       <Button className={styles.primary} disabled={busy} onClick={() => void run(client => client.file(batch.id), file => download({ file, id: batch.id }))}>Download CSV</Button>
       <p>The original file is also available in Export history.</p></Panel>}
-    {confirm && <Panel className={styles.panel} aria-labelledby="export-consent">
-      <h2 id="export-consent">Confirm CSV export</h2>
-      <p>{countLabel(orderCount, "order")} · {countLabel(rows.length, "item")}. The saved CSV cannot be changed. Nothing is sent to BurgerPrints.</p>
-      <div className={styles.actions}>
-        <Button ref={backButton} onClick={() => setConfirm(false)}>Back to review</Button>
-        <Button className={styles.primary} disabled={busy || !ready} onClick={() => void exportConfirmed()}>Save &amp; download CSV</Button>
-      </div>
-      <ExportSummary rows={rows} />
-    </Panel>}
   </>;
 }
 export function DraftScreen({ onBack }: { onBack?: () => void }) {
