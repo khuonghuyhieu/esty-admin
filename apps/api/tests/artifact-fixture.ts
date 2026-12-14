@@ -26,7 +26,7 @@ import { bridgeProposal, bridgeHttpAuthority, bridgeWitness, assertBridgeRuntime
 import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import bridgeRuntimeSnapshot from './team-bridge-runtime-fixture.json' with { type: 'json' };
-import { supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
   const chunks: Buffer[] = [];
   for (const entry of entries) {
@@ -323,7 +323,7 @@ export async function dispatchMainFixture(provisioning: boolean | 'seven' = fals
   const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture',
     APP_SCHEMA_MODE: transition?.mode ?? 'strict' } : routineRuntime;
-  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'seven' ? 'seven'
+  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'seven' || transition === bpReaderTransition ? 'seven'
     : transition === supplierTransition ? 'six' : provisioning ? 'team' : false) };
   Object.assign(f.env, { BE_DELIVERY_CONFIG_SHA256: runtimeConfigDigest(runtime),
     BE_DELIVERY_SCHEMA_SHA256: f.artifact.manifest.migrationDigest, GITHUB_EVENT_PATH: join(f.root, 'event.json') });
