@@ -26,7 +26,7 @@ import { bridgeProposal, bridgeHttpAuthority, bridgeWitness, assertBridgeRuntime
 import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import bridgeRuntimeSnapshot from './team-bridge-runtime-fixture.json' with { type: 'json' };
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
   const chunks: Buffer[] = [];
   for (const entry of entries) {
@@ -241,14 +241,14 @@ function assertFixturePath(path: string, records: Record<string, unknown>): void
   if (!Object.hasOwn(records, path)) throw new Error('Unexpected synthetic GitHub request; no network fallback.');
 }
 
-export async function routineIngressFixture(configDigest = 'c'.repeat(64), strict: boolean | 'bridge' | 'team' = false) {
+async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six') {
   const currentSource = fileURLToPath(new URL('../../../../', import.meta.url));
   let sourceRoot = currentSource;
   const migration = await readFile(new URL('../../migrations/1792972800000-foundation.mjs', import.meta.url), 'utf8');
   const base = await artifactFixture('release', migration), bundle = join(base.root, 'bundle'), transfer = join(base.root, 'transfer');
   // These retained modes exercise the archived Team4→5 approval, not the current application schema.
   const migrations = strict === 'bridge' || strict === 'team' ? migrationManifest.slice(0, 5)
-    : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations;
+    : strict === 'six' ? migrationManifest.slice(0, 6) : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations;
   if (strict === 'bridge' || strict === 'team') assertTeamTransitionManifest(migrations);
   await mkdir(bundle); await mkdir(transfer, { mode: 0o700 });
   if (strict === 'bridge') {
@@ -301,21 +301,30 @@ export async function routineIngressFixture(configDigest = 'c'.repeat(64), stric
     artifactDigest: artifact.digest, sourceDigest: artifact.manifest.source.digest, archiveDigest: sha256(archive),
     operatorDigest: sha256(canonical(runner)), schemaDigest: artifact.manifest.migrationDigest };
   const bytes = canonical(approval) + '\n';
-  const metadata = routineMetadataFixture(sha256(bytes), artifact.manifest.migrationDigest, configDigest);
-  const selection = await selectRoutine(metadata.context, metadata.read, metadata.now), selectionBytes = canonical(selection) + '\n';
   await writeFile(join(transfer, 'be-release-approval.json'), bytes, { mode: 0o600 });
+  return { artifact, sourceRoot, bundle, transfer, approval, archive, root: base.root, dispose: base.dispose };
+}
+
+export async function routineIngressFixture(configDigest = 'c'.repeat(64), strict: boolean | 'bridge' | 'team' = false) {
+  const base = await routineBundle(strict);
+  const { artifact, transfer, approval } = base;
+  const metadata = routineMetadataFixture(sha256(canonical(approval) + '\n'), artifact.manifest.migrationDigest, configDigest);
+  const selection = await selectRoutine(metadata.context, metadata.read, metadata.now), selectionBytes = canonical(selection) + '\n';
   await writeFile(join(transfer, 'selection.json'), selectionBytes, { mode: 0o600 });
   const eventPath = join(base.root, 'event.json');
   await writeFile(eventPath, JSON.stringify(metadata.event), { mode: 0o600 });
   Object.assign(metadata.env, { GITHUB_EVENT_PATH: eventPath, BE_RELEASE_SELECTION_SHA256: sha256(selectionBytes) });
-  return { ...metadata, artifact, sourceRoot, bundle, transfer, selection, approval, archive, root: base.root, dispose: base.dispose };
+  return { ...metadata, ...base, selection };
 }
 
-export async function dispatchMainFixture(provisioning = false, compatibility?: 'fulfillment-5-to-6') {
+export async function dispatchMainFixture(provisioning = false, compatibility?: ReleaseRequest['schemaCompatibility']) {
+  const transition = transitions.find(entry => entry.compatibility === compatibility);
   const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture',
-    ...(compatibility ? { APP_SCHEMA_MODE: fulfillmentTransition.mode } : {}) } : routineRuntime;
-  const f = await routineIngressFixture(runtimeConfigDigest(runtime), provisioning ? 'team' : false);
+    ...(transition ? { APP_SCHEMA_MODE: transition.mode } : {}) } : routineRuntime;
+  const f = { ...routineMetadataFixture(), ...await routineBundle(transition === supplierTransition ? 'six' : provisioning ? 'team' : false) };
+  Object.assign(f.env, { BE_DELIVERY_CONFIG_SHA256: runtimeConfigDigest(runtime),
+    BE_DELIVERY_SCHEMA_SHA256: f.artifact.manifest.migrationDigest, GITHUB_EVENT_PATH: join(f.root, 'event.json') });
   Object.assign(f.env, { BE_ROUTINE_SELECTION: 'dispatch-main', BE_ROUTINE_MAIN_ENABLED: 'true', GITHUB_JOB: 'production',
     GITHUB_WORKFLOW_REF: 'khuonghuyhieu/esty-admin/.github/workflows/be-deploy.yml@refs/heads/main' });
   if (provisioning) Object.assign(f.env, { BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', BE_RELEASE_TARGET: retainedActivation.target });

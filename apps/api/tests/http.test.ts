@@ -18,7 +18,7 @@ import { AppError } from '../src/app-foundation/application/errors.js';
 import { capabilities, capabilitiesFor, permits } from '../src/app-foundation/application/policy.js';
 import { displayName, record, revision } from '../src/app-foundation/application/validation.js';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { fulfillmentTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 
 function url(port: number) {
   return `postgresql://fixture:private-test-password@127.0.0.1:${port}/fixture`;
@@ -410,11 +410,12 @@ test('app-enabled local HTTP enforces both credential boundaries before DB and k
   assert.equal(app.get(PostgresProbe).pool.totalCount, 0);
 });
 
-test('hosted strict six and historical bridge preserve protected provisioning across exact histories', async t => {
+test('hosted strict six and distinct provisioning bridges preserve protected health across exact histories', async t => {
   const historical = await historicalTeamRuntime(t, true);
   const five = historical.names, six = expectedMigrations;
-  for (const mode of ['strict', 'fulfillment-schema-bridge'] as const) await t.test(mode, async t => {
-  let history: readonly string[] = mode === 'strict' ? six : five;
+  const seven = [...six, supplierTransition.migration.name];
+  for (const mode of ['strict', fulfillmentTransition.mode, supplierTransition.mode] as const) await t.test(mode, async t => {
+  let history: readonly string[] = mode === fulfillmentTransition.mode ? five : six;
   const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history));
   const values = {
     API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
@@ -428,12 +429,12 @@ test('hosted strict six and historical bridge preserve protected provisioning ac
     APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_health_canary',
   };
   const digest = runtimeConfigDigest(values);
-  const parse = mode === 'strict' ? parseConfig : historical.parseConfig;
+  const parse = mode === fulfillmentTransition.mode ? historical.parseConfig : parseConfig;
   const config = parse({ ...values, APP_ACTIVATION_CONFIG_DIGEST: digest });
   // Production parsing/attestation is real; only the DB transport is replaced by
   // a verified, loopback-only PostgreSQL wire peer, never the configured host.
   const database = { ...parseConfig({ DATABASE_URL: url(peer.port) }).database, host: 'localhost', ssl: { ca: peer.ca } };
-  const create = mode === 'strict' ? createApplication : historical.createApplication;
+  const create = mode === fulfillmentTransition.mode ? historical.createApplication : createApplication;
   const app = await create({ ...config, database });
   t.after(() => app.close());
   await app.listen(0, '127.0.0.1');
@@ -455,11 +456,13 @@ test('hosted strict six and historical bridge preserve protected provisioning ac
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.doesNotMatch(JSON.stringify([...response.headers]) + await response.text(), /sb_secret_|owned_health_canary/);
   }
-  for (const next of [five, six, [...six, '1796860800001-extra'], [...five, '1796860800000-unapproved'],
+  for (const next of [five, six, seven, [...seven, '1796860800002-extra'], [...five, seven[6]!],
+    [...six, six[5]!], [...six, '1796860800001-extra'], [...five, '1796860800000-unapproved'],
     [six[1]!, six[0]!, ...six.slice(2)], [...five, five[4]!], five.slice(0, 4)]) {
     history = next;
     const response = await fetch(origin + '/health/ready', { headers });
-    const ready = next === six || (next === five && mode === fulfillmentTransition.mode);
+    const ready = next === six || (next === five && mode === fulfillmentTransition.mode)
+      || (next === seven && mode === supplierTransition.mode);
     assert.equal(response.status, ready ? 200 : 503);
     assert.deepEqual(await response.json(), ready ? { status: 'ready', database: 'up', migrations: 'current' }
       : { status: 'degraded', reason: 'migrations_pending' });

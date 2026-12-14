@@ -3,7 +3,8 @@ import { X509Certificate } from 'node:crypto';
 import { parseEnv } from 'node:util';
 import type { ClientConfig } from 'pg';
 import approvedTarget from '../../config/hosted-target.example.json' with { type: 'json' };
-import { assertActivationManifest, assertAppManifest, assertTeamTransitionManifest, assertFulfillmentBridgeManifest, assertProvisioningManifest } from './schema-transition.js';
+import { assertActivationManifest, assertAppManifest, assertTeamTransitionManifest, assertFulfillmentBridgeManifest,
+  assertSupplierBridgeManifest, assertProvisioningManifest } from './schema-transition.js';
 import type { AppSchemaMode } from './schema-transition.js';
 import { runtimeConfigDigest } from './activation-config.js';
 
@@ -245,16 +246,18 @@ function appFoundationConfig(env: NodeJS.ProcessEnv, hosted: boolean, browserOri
 
 export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const schemaMode = env.APP_SCHEMA_MODE ?? 'strict';
-  if (!['strict', 'activation-bridge', 'team-schema-bridge', 'fulfillment-schema-bridge'].includes(schemaMode)
+  const provisioningBridge = schemaMode === 'fulfillment-schema-bridge' || schemaMode === 'supplier-schema-bridge';
+  if ((!provisioningBridge && !['strict', 'activation-bridge', 'team-schema-bridge'].includes(schemaMode))
     || (schemaMode === 'activation-bridge' && env.APP_FOUNDATION_ENABLED !== 'false')
     || (schemaMode === 'team-schema-bridge' && (env.APP_FOUNDATION_ENABLED !== 'true'
       || env.APP_ACCOUNT_PROVISIONING_KEY !== undefined))
-    || (schemaMode === 'fulfillment-schema-bridge' && (env.APP_FOUNDATION_ENABLED !== 'true'
+    || (provisioningBridge && (env.APP_FOUNDATION_ENABLED !== 'true'
       || env.APP_ACCOUNT_PROVISIONING_MODE !== 'hosted-v1'))) {
-    throw new ConfigurationError('APP_SCHEMA_MODE', 'use strict, activation-bridge without app routes, team-schema-bridge without provisioning authority, or the exact fulfillment bridge with hosted-v1.');
+    throw new ConfigurationError('APP_SCHEMA_MODE', 'use strict, activation-bridge without app routes, team-schema-bridge without provisioning authority, or a registered provisioning bridge with hosted-v1.');
   }
   if (schemaMode === 'team-schema-bridge') assertTeamTransitionManifest();
   if (schemaMode === 'fulfillment-schema-bridge') assertFulfillmentBridgeManifest();
+  if (schemaMode === 'supplier-schema-bridge') assertSupplierBridgeManifest();
   if (schemaMode === 'activation-bridge') assertActivationManifest();
   if (env.APP_FOUNDATION_ENABLED === 'true') assertAppManifest();
   const runtime = env.API_RUNTIME ?? 'local';
@@ -267,7 +270,7 @@ export function parseConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const provisioningMode = env.APP_ACCOUNT_PROVISIONING_MODE;
   if (provisioningMode !== undefined) {
     if (provisioningMode !== 'hosted-v1' || !hosted || env.VERCEL_ENV !== 'production'
-      || !['strict', 'fulfillment-schema-bridge'].includes(schemaMode) || env.APP_FOUNDATION_ENABLED !== 'true'
+      || (schemaMode !== 'strict' && !provisioningBridge) || env.APP_FOUNDATION_ENABLED !== 'true'
       || env.APP_EMAIL_ENABLED !== 'false' || env.APP_AUTH_ADMIN_KEY !== undefined
       || !/^sb_secret_[A-Za-z0-9_-]+$/.test(env.APP_ACCOUNT_PROVISIONING_KEY ?? '')
       || env.APP_ACTIVATION_CONFIG_DIGEST === undefined) {

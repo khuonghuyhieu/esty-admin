@@ -35,7 +35,7 @@ import { bridgeBeforeDigest, bridgePackagedDigest, bridgeProposal, bridgeHash, b
   validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution, assertBridgeRuntimeSource } from './team-bridge-policy.mjs';
 import { runBridgePhase, bridgePhaseContext } from './team-bridge-install.js';
 import type { BridgeProposal } from './team-bridge-install.js';
-import { fulfillmentTransition } from '../src/config/fulfillment-transition.mjs';
+import { fulfillmentTransition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 export interface ReleaseRequest {
   version: 1;
@@ -52,7 +52,7 @@ export interface ReleaseRequest {
   configDigest: string;
   historicalHandoffDigest: string;
   accountProvisioning?: 'hosted-v1';
-  schemaCompatibility?: 'fulfillment-5-to-6';
+  schemaCompatibility?: typeof transitions[number]['compatibility'];
   continuation?: EtsyContinuationApproval;
   bridge?: BridgeProposal;
   schema: { beforeDigest: string; targetDigest: string; before: Manifest; target: Manifest };
@@ -140,15 +140,18 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   releaseManifest(schema.before); releaseManifest(schema.target);
   if (schema.beforeDigest !== manifestDigest(schema.before) || schema.targetDigest !== manifestDigest(schema.target)
     || canonical(schema.before) !== canonical(schema.target.slice(0, schema.before.length))) releaseRefusal();
+  const transition = transitions.find(entry => entry.targetDigest === schema.targetDigest);
   const currentProvisioning = data.mode === 'current-schema-only' && schema.beforeDigest === schema.targetDigest
-    && (schema.targetDigest === fulfillmentTransition.beforeDigest || schema.targetDigest === fulfillmentTransition.targetDigest);
-  const fulfillmentMigration = data.mode === 'versioned-migration'
-    && schema.beforeDigest === fulfillmentTransition.beforeDigest && schema.targetDigest === fulfillmentTransition.targetDigest;
-  if (provisioning && (data.accountProvisioning !== 'hosted-v1' || (!currentProvisioning && !fulfillmentMigration)
+    && (schema.targetDigest === fulfillmentTransition.beforeDigest || transition !== undefined);
+  const registeredMigration = data.mode === 'versioned-migration' && transition !== undefined
+    && schema.beforeDigest === transition.beforeDigest;
+  if (provisioning && (data.accountProvisioning !== 'hosted-v1' || (!currentProvisioning && !registeredMigration)
     || data.target !== retainedActivation.target)) releaseRefusal();
-  if (schema.targetDigest === fulfillmentTransition.targetDigest && !provisioning) releaseRefusal();
-  if (compatibility && (data.schemaCompatibility !== fulfillmentTransition.compatibility || !provisioning
-    || !currentProvisioning || schema.targetDigest !== fulfillmentTransition.beforeDigest)) releaseRefusal();
+  if (transition && !provisioning) releaseRefusal();
+  if (data.target === retainedActivation.target && schema.target.length >= 7
+    && schema.targetDigest !== supplierTransition.targetDigest) releaseRefusal();
+  if (compatibility && (!provisioning || !currentProvisioning || !transitions.some(entry =>
+    entry.compatibility === data.schemaCompatibility && entry.beforeDigest === schema.targetDigest))) releaseRefusal();
   if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
   if (bridge) {
     const proposal = validateBridgeProposal(data.bridge);
@@ -594,7 +597,7 @@ export async function approvedRoutineRequest(artifact: VerifiedArtifact, selecti
     artifactDigest: approved.artifactDigest, sourceDigest: approved.sourceDigest, archiveDigest: approved.archiveDigest,
     operatorDigest: approved.operatorDigest, configDigest: controls.configDigest, historicalHandoffDigest,
     ...(controls.accountProvisioning === 'hosted-v1' ? { accountProvisioning: 'hosted-v1' } : {}),
-    ...(controls.schemaCompatibility === fulfillmentTransition.compatibility ? { schemaCompatibility: 'fulfillment-5-to-6' } : {}),
+    ...(controls.schemaCompatibility ? { schemaCompatibility: controls.schemaCompatibility } : {}),
     schema: { beforeDigest: controls.schemaDigest, targetDigest: controls.schemaDigest,
       before: artifact.manifest.migrations, target: artifact.manifest.migrations }, migration: null };
   if (controls.mode === 'team-bridge-install') {

@@ -64,11 +64,13 @@ export function configureApplication(app: INestApplication, config: ApiConfig): 
   if (access) app.use(access);
   if (config.etsy && config.appFoundation) app.use(etsyBodyLimit);
   if (config.etsy && config.appFoundation) app.use(fulfillmentIngress);
-  if (config.activationConfigDigest || config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge') {
+  const schemaProof = config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge'
+    || config.schemaMode === 'supplier-schema-bridge';
+  if (config.activationConfigDigest || schemaProof) {
     app.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
       if (request.url === '/health/live' || request.url === '/health/ready') {
         if (config.activationConfigDigest) response.setHeader('X-Activation-Config-Digest', config.activationConfigDigest);
-        if (config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge') {
+        if (schemaProof) {
           response.setHeader('X-App-Schema-Mode', config.schemaMode);
         }
         if (config.accountProvisioning) {
