@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { fields } from "../../src/features/fulfillment/model.ts";
+import { finalCsvGrid } from "./final-csv";
 import { csvHeader } from "./fulfillment-fixture.ts";
 import { syntheticCsv, syntheticWorkbook } from "./etsy-file-fixture.ts";
 
@@ -188,22 +189,26 @@ export function fulfillmentLiveTests() {
         await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/app/fulfillment/file-exports", requestStage: "Response" }] });
       }
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-      await expect(page.getByRole("list", { name: "Final orders" })).toContainText("Manual City");
+      await expect(page.getByRole("table", { name: "Final CSV rows" })).toContainText("Manual City");
+      let sheet = await finalCsvGrid(page);
       const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "Save & download CSV" }).click();
       if (extension === "csv") {
         await expect(page.getByRole("status").filter({ hasText: "BP settings changed" })).toBeVisible();
+        await expect(page.getByRole("table", { name: "Final CSV rows" })).toContainText("Manual City");
+        await page.getByRole("button", { name: "Back to review" }).click();
         await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
         expect(await control("counts")).toMatchObject({ drafts: 0, batches: 0, providerReads: 0 });
         await page.getByRole("button", { name: "Reload BP settings" }).click(); await idle(page);
         await expect(cell("Shipping City")).toHaveValue("Manual City");
         await expect(cell("Design front url")).toHaveValue("https://assets.example.invalid/updated-front.png");
         await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
+        sheet = await finalCsvGrid(page);
         await page.getByRole("button", { name: "Save & download CSV" }).click();
       } else {
         expect(await droppedResponse).toBe(200);
         await expect(page.getByRole("button", { name: "Continue export confirmation" })).toBeEnabled();
-        await expect(cell("Shipping City")).toBeDisabled(); await expect(page.getByRole("button", { name: "Select items", exact: true })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Back to review" })).toBeDisabled(); await expect(page.getByRole("button", { name: "Select items", exact: true })).toBeDisabled();
         await expect(page.getByRole("link", { name: "View exports in a new tab" })).toHaveAttribute("target", "_blank");
         expect(await control("counts")).toMatchObject({ batches: 1, memberships: 1, providerReads: 0 });
         await control("configuration-change");
@@ -218,6 +223,7 @@ export function fulfillmentLiveTests() {
       expect(finalRows.map(row => [row.receiptId, row.transactionId])).toEqual([[receipt(0), item(0)]]);
       expect(JSON.stringify(requests)).not.toContain("Unselected synthetic recipient");
       const bytes = readFileSync((await (await download).path())!), output = parseCsv(bytes.toString());
+      expect(sheet).toEqual(output);
       expect(output[0]).toEqual(csvHeader.split(",")); expect(output).toHaveLength(2);
       const expected = Array(63).fill("");
       for (const [index, value] of [[0, receipt(0)], [2, "1"], [3, 'Synthetic, "Blue" Shirt'], [4, "SYNTHETIC-BP-M-BLUE"], [5, "Shirt-Collection_01-BP"], [6, "Synthetic Recipient"],
@@ -506,7 +512,8 @@ export function fulfillmentLiveTests() {
       expect((await control("counts")).originalZip).toBeNull();
       await screenshot(page, info, "live-preview.png");
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-      await expect(page.getByRole("list", { name: "Final orders" }).getByRole("heading")).toHaveCount(7);
+      await expect(page.getByRole("table", { name: "Final CSV rows" }).locator("tbody tr")).toHaveCount(8);
+      const sheet = await finalCsvGrid(page);
       const download = page.waitForEvent("download");
       await page.getByRole("button", { name: "Save & download CSV" }).click();
       const file = await download;
@@ -518,6 +525,7 @@ export function fulfillmentLiveTests() {
       expect(await control("counts")).toMatchObject({ batches: 1, memberships: 8 });
       await file.saveAs(info.outputPath("synthetic-owner-review.csv"));
       const bytes = readFileSync((await file.path())!); const rows = parseCsv(bytes.toString());
+      expect(sheet).toEqual(rows);
       expect(rows[0]).toEqual(csvHeader.split(",")); expect(rows[0]).toHaveLength(63); expect(rows).toHaveLength(9);
       for (const row of rows.slice(1)) { expect(row).toHaveLength(63); expect(row.flatMap((value, i) => value ? [i] : [])).toEqual([0,2,3,4,5,6,7,9,10,11,12,14,16,40,44]); }
       expect(new Set(rows.slice(1).map(row => row[0])).size).toBe(7); expect(rows[1][10]).toBe("02108"); expect(rows[1][44]).toBe(item(0)); expect(rows[1][3]).toBe('Synthetic, "Blue" Shirt');
@@ -555,7 +563,7 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("textbox", { name: `Lineitem name for item ${item(0)}`, exact: true })).toHaveValue('Synthetic, "Blue" Shirt');
       await control("source", { mode: "changed" });
       await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save & download CSV" }).click();
-      await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+      await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("table", { name: "Final CSV rows" })).toBeVisible(); await page.getByRole("button", { name: "Back to review" }).click(); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
       await control("source", { mode: "unavailable" }); await page.getByRole("button", { name: "Continue preview", exact: true }).click(); await idle(page);
       await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled(); expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
       await control("source", { mode: "changed" }); await preview(page);

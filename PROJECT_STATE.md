@@ -2,6 +2,24 @@
 
 ## Orders inline export — READY_FOR_REVIEW
 
+### Complete Save CSV output sheet
+
+Step 3 shows the 63 BP columns A–BK in download order for API, CSV and XLSX, without the Review-only Etsy item column. Each item keeps its 15 final values and 48 empty cells. Focus the scroll region and use Home or End to reach the first or last column. Step 2 remains editable.
+
+Isolated Node 24.22.1 lint, typecheck, production build (retry after pinned Next advisory) and 46 functional/BFF tests passed. Chrome at 1440 and 360 px passed 38 targeted cases including full grid/download comparisons, long quoted text, keyboard scrolling and recovery. Four live-profile cases skipped; revised live comparisons were not run against Nest/PostgreSQL. A separate two-row check against the actual API `serializeCsv` matched every header and cell without a service or database.
+
+Synthetic preview: `http://127.0.0.1:34861/fulfillment` (`t22t` replaces `t22r`; stop with `hc kill t22t`). Chrome through Next with a synthetic upstream verified CSV and XLSX downloads against the full grid on the refreshed preview. Screenshots: `/tmp/orders-sheet.vXmeas/{1440,360}{Home,End}.png`.
+
+### Save CSV table and rejected confirmations
+
+API and file confirmation now reuse the Review table in CSV row order, with all 15 final values read-only, delivery notes retained and save in the toolbar. Previously the client closed confirmation before the response. A rejected save now stays on Step 3 until explicit navigation; uncertain saves retain their exact confirmation, and failed downloads retry only the original file. Duplicate membership links to history.
+
+File review accepted uppercase `HTTPS://` and leading whitespace that the Next request schema rejects for O/Q. Review now flags these without rewriting values. An optional artwork mockup falls back to the design URL; final Q is required. These are reproduced boundaries, not a diagnosis of any private file.
+
+Isolated Node 24.22.1 lint, typecheck, production build (retry after pinned Next advisory), 45 functional/BFF tests and 38 targeted Chrome cases passed at 1440/360 px. Four live-profile cases skipped; updated live assertions were not run against Nest/PostgreSQL. Chrome through the production Next BFF with synthetic upstream downloaded corrected CSV and XLSX imports and returned 400 for uppercase O, leading-space Q and blank Q. Separately, actual API `exportFile`/`serializeCsv` with a synthetic repository accepted both noncanonical prefixes and rejected empty Q, stale revision and existing membership. No cloud or database verification.
+
+Synthetic preview: `http://127.0.0.1:34861/fulfillment` (`t22r` replaces `t22j`; stop with `hc kill t22r`). Chrome verified Create export. Screenshots: `/tmp/orders-save.pFcgsM/{1440,360}.png`.
+
 ### Original delivery detail at consent
 
 Step 3 shows one nonblocking note per order for original delivery details omitted from final Address1, ignoring case and whitespace differences. It never appends text to the CSV. Isolated lint, typecheck, production build (retry after pinned Next.js advisory) and 15 targeted Chrome cases passed, including exact downloaded Address1 for both sibling items. Clean Chrome at 1440 and 360 px verified untouched Address1 stays blocked and manually revised addresses show or suppress the note as appropriate. Preview: `http://127.0.0.1:34861/fulfillment` (`t22j` replaces `t22g`; stop with `hc kill t22j`). Screenshots: `/tmp/orders-address.t2T7i4/{1440,360}-note-{0,1}.png`.

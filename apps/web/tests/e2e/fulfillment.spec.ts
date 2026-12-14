@@ -3,6 +3,7 @@ import { readFileSync, lstatSync } from "node:fs";
 import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { FulfillmentFixture, csvHeader } from "./fulfillment-fixture.ts";
+import { finalCsvGrid } from "./final-csv";
 import { fulfillmentLiveTests } from "./fulfillment-live";
 import { syntheticCsv, syntheticFileRows, syntheticWorkbook } from "./etsy-file-fixture";
 import { parseEtsyCsv } from "../../src/features/fulfillment/etsy-file.ts";
@@ -309,6 +310,41 @@ for (const extension of ["csv", "xlsx"]) test(`Pack ${extension} uses saved exac
   await page.emulateMedia({ forcedColors: "none" });
 });
 
+for (const code of ["already_exported", "stale_preview", "invalid_export", "invalid_request"]) test(`file rejection ${code} keeps the final rows until explicit review`, async ({ page }) => {
+  await boundary(page);
+  await page.goto("/fulfillment/new");
+  await page.getByLabel("Import Etsy file").check();
+  const rows = [syntheticFileRows[0].with(6, "Color:Natural,Size:M")];
+  await page.locator("input[type=file]").setInputFiles({ name: "order.csv", mimeType: "text/csv", buffer: Buffer.from(syntheticCsv(rows)) });
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Review selected items" }).click();
+  const city = page.getByLabel("Shipping City for item 9100000001", { exact: true });
+  await city.fill("Manual City");
+  await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
+  const final = page.getByRole("table", { name: "Final CSV rows" });
+  const save = page.getByRole("button", { name: "Save & download CSV" });
+  const back = page.getByRole("button", { name: "Back to review" });
+  const pending = page.waitForRequest("**/fulfillment/file-exports");
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/fulfillment/file-exports", async route => {
+    await gate.promise;
+    await route.fulfill({ status: code.startsWith("invalid") ? 400 : 409, json: { code } });
+  });
+  await save.click();
+  await pending;
+  await page.keyboard.press("Escape");
+  await expect(back).toBeDisabled();
+  await expect(final).toContainText("Manual City");
+  gate.resolve();
+  await expect(back).toBeEnabled();
+  await expect(save).toBeDisabled();
+  await expect(final).toContainText("Manual City");
+  await expect(page.getByRole("status").first()).toContainText(code === "already_exported" ? "already belongs" : code === "stale_preview" ? "BP settings changed" : "server rejected");
+  if (code === "already_exported") await expect(page.getByRole("link", { name: "Open export history in a new tab" })).toHaveAttribute("href", "/fulfillment");
+  await back.click();
+  await expect(city).toHaveValue("Manual City");
+});
+
 for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared, restorable and exported per receipt`, async ({ page }, info) => {
   await boundary(page);
   await page.goto("/fulfillment/new");
@@ -342,15 +378,24 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
     await method(0).selectOption("standard");
   }
   await method(2).selectOption("express");
-  await page.getByLabel("Lineitem name for item 9100000001", { exact: true }).fill("Final file title");
+  const title = `Final file title, "${"LongText".repeat(80)}"`;
+  await page.getByLabel("Lineitem name for item 9100000001", { exact: true }).fill(title);
   await screenshot(page, info.outputPath("shipping-review.png"));
   await submit.click();
-  const orders = page.getByRole("list", { name: "Final orders" });
-  await expect(orders.getByRole("heading")).toHaveCount(2);
-  await expect(orders.getByText("Shipping: standard")).toHaveCount(1);
-  await expect(orders.getByText("Shipping: express")).toHaveCount(1);
-  await expect(orders.getByText(/× Final file title/)).toBeVisible();
-  await expect(orders.getByRole("list", { name: "Items for order 8100000001" }).getByRole("listitem")).toHaveCount(2);
+  const orders = page.getByRole("table", { name: "Final CSV rows" });
+  await expect(orders.locator("tbody tr")).toHaveCount(3);
+  await expect(orders.locator("input, select, button, a")).toHaveCount(0);
+  await expect(orders.getByRole("cell", { name: "standard" })).toHaveCount(2);
+  await expect(orders.getByRole("cell", { name: "express" })).toHaveCount(1);
+  await expect(orders.getByRole("cell", { name: title })).toBeVisible();
+  expect(await orders.evaluate(table => table.parentElement!.scrollWidth > table.parentElement!.clientWidth)).toBe(true);
+  await expect(orders.locator("xpath=../..").getByRole("button", { name: "Save & download CSV" })).toBeVisible();
+  const viewport = page.getByRole("region", { name: "Final CSV rows" });
+  await viewport.press("End");
+  await expect(orders.getByRole("columnheader", { name: "BK Mockup Background Layer" })).toBeInViewport({ ratio: 0.95 });
+  await expect(viewport).toBeFocused();
+  await viewport.press("Home");
+  await expect(orders.getByRole("columnheader", { name: "A Name", exact: true })).toBeInViewport({ ratio: 0.95 });
   await screenshot(page, info.outputPath("file-consent.png"));
   await page.getByRole("button", { name: "Back to review" }).press("Enter");
   await expect(submit).toBeFocused();
@@ -361,9 +406,11 @@ for (const format of ["csv", "xlsx"]) test(`${format} shipping method is shared,
   await page.getByRole("button", { name: "Review selected items" }).click();
   await expect(method(2)).toHaveValue("express");
   await submit.click();
+  const sheet = await finalCsvGrid(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save & download CSV" }).click();
   const exported = parseEtsyCsv(readFileSync(await (await download).path(), "utf8"));
+  expect(sheet).toEqual(exported);
   expect(exported.slice(1).map(row => [row[44], row[40]])).toEqual([
     ["9100000001", "standard"], ["9100000002", "standard"], ["9100000003", "express"],
   ]);
@@ -574,11 +621,12 @@ test("API missing defaults accept direct manual confirmation, shared corrections
   await confirm.press("Enter");
   await expect(page.getByRole("region", { name: "Confirm CSV export" })).toBeVisible();
   await expect(tracker.locator('[aria-current="step"]')).toContainText("Save CSV");
-  const orders = page.getByRole("list", { name: "Final orders" });
-  await expect(orders.getByRole("heading")).toHaveCount(1);
-  await expect(orders.getByText(/12 Test Lane, Unit 02.*01234/)).toHaveCount(1);
-  await expect(orders.getByText("3 × Corrected studio title")).toBeVisible();
-  await expect(orders.getByText(`SKU: BP-${first.transactionId}`, { exact: true })).toBeVisible();
+  const orders = page.getByRole("table", { name: "Final CSV rows" });
+  await expect(orders.locator("tbody tr")).toHaveCount(2);
+  await expect(orders.getByText("12 Test Lane, Unit 02", { exact: true })).toHaveCount(2);
+  await expect(orders.getByText("01234", { exact: true })).toHaveCount(2);
+  await expect(orders.getByRole("cell", { name: "Corrected studio title" })).toBeVisible();
+  await expect(orders.getByRole("cell", { name: `BP-${first.transactionId}`, exact: true })).toBeVisible();
   await expect(orders.getByText(`https://assets.example.test/${first.transactionId}.png`)).toBeVisible();
   await expect(orders.getByText("https://assets.example.test/manual.jpg")).toBeVisible();
   await expect(orders.locator("input, select, a, img")).toHaveCount(0);
@@ -594,9 +642,11 @@ test("API missing defaults accept direct manual confirmation, shared corrections
   await expect(field("Shipping Zip")).toHaveValue("01234");
   await confirm.click();
   expect(fixture.exportCalls).toHaveLength(0);
+  const sheet = await finalCsvGrid(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save & download CSV" }).click();
   const rows = parseEtsyCsv(readFileSync((await (await download).path())!, "utf8"));
+  expect(sheet).toEqual(rows);
   for (const [index, item] of [first, sibling].entries()) {
     expect(rows[index + 1][4]).toBe(`BP-${item.transactionId}`);
     expect(rows[index + 1][10]).toBe("01234");
@@ -757,7 +807,7 @@ test("seven receipts retain paged unrestricted selection and resume preview/expo
   await page.getByLabel(`Shipping Zip for item ${id}`, { exact: true }).fill("00123");
   await page.getByLabel(`Shipping Address1 for item ${id}`, { exact: true }).fill("12 Test Lane, Unit 02");
   await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-  await expect(page.getByRole("list", { name: "Final orders" }).getByRole("heading")).toHaveCount(7);
+  await expect(page.getByRole("table", { name: "Final CSV rows" }).locator("tbody tr")).toHaveCount(7);
   const downloads: string[] = [];
   page.on("download", file => downloads.push(file.suggestedFilename()));
   const download = page.waitForEvent("download");
@@ -777,20 +827,20 @@ test("API consent distinguishes omitted original delivery details from the final
   await page.getByLabel(`Shipping Zip for item ${id}`, { exact: true }).fill("00123");
   const address = page.getByLabel(`Shipping Address1 for item ${id}`, { exact: true });
   const confirm = page.getByRole("button", { name: "Confirm CSV export", exact: true });
-  const order = page.getByRole("list", { name: "Final orders" });
+  const order = page.getByRole("table", { name: "Final CSV rows" });
   for (const value of ["12 Test Lane, Unit 02", "12 Test Lane, uNIT   02 East"]) {
     await address.fill(value);
     await confirm.click();
     await expect(order).toBeVisible();
-    await expect(order.getByRole("note")).toHaveCount(0);
+    await expect(page.getByRole("note")).toHaveCount(0);
     await page.getByRole("button", { name: "Back to review" }).click();
     await expect(address).toHaveValue(value);
   }
   await address.fill("12 Test Lane");
   await confirm.click();
-  await expect(order.getByRole("note")).toHaveCount(1);
-  await expect(order.getByRole("note")).toHaveText("Check original delivery details not in CSV Address1: Unit 02");
-  await expect(order.getByText(/12 Test Lane,/)).not.toContainText("Unit 02");
+  await expect(page.getByRole("note")).toHaveCount(1);
+  await expect(page.getByRole("note")).toHaveText("Check original delivery details not in CSV Address1: Unit 02");
+  await expect(order.getByText("12 Test Lane", { exact: true })).toHaveCount(2);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save & download CSV" }).click();
   const csv = parseEtsyCsv(readFileSync(await (await download).path(), "utf8"));
@@ -892,7 +942,7 @@ test("stale preview requires refresh; denied history hides private drawer conten
   const fixture = await boundary(page); await choose(page, fixture, false); await correct(page, fixture);
   fixture.staleOnce = true;
   await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click(); await page.getByRole("button", { name: "Save & download CSV" }).click();
-  await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
+  await expect(page.getByRole("status").first()).toContainText("Source information changed"); await expect(page.getByRole("table", { name: "Final CSV rows" })).toBeVisible(); await page.getByRole("button", { name: "Back to review" }).click(); await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Continue preview", exact: true }).click();
   await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled();
   page.once("dialog", dialog => dialog.accept());

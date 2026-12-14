@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseCatalog, draftView } from "../../src/features/fulfillment/adapter.ts";
 import { apiReviewRows, configurationIssue, editKey, exportCellIssue, fields, matchesReview, pendingEdits, validateCell, type Configuration } from "../../src/features/fulfillment/model.ts";
-import { FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
+import { csvColumns } from "../../src/features/fulfillment/csv-columns.ts";
+import { csvHeader, FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
 import { fulfillmentSection } from "../../src/features/fulfillment/navigation.ts";
 import { filterItems, utcSaleDate } from "../../src/features/fulfillment/picker-filter.ts";
 import { validateExport, type ExportIntent } from "../../src/features/fulfillment/export-validation.ts";
 import type { components } from "../../src/lib/api/generated.ts";
+import { isFulfillment } from "../../src/features/fulfillment/contract.ts";
 import { fileCellIssue, fileReviewRows, finalizedFileRows } from "../../src/features/fulfillment/file-review.ts";
 import { normalizeEtsyRows, parseEtsyCsv, type FileItem } from "../../src/features/fulfillment/etsy-file.ts";
 import { parseEtsyWorkbook } from "../../src/features/fulfillment/etsy-workbook.ts";
@@ -288,6 +290,33 @@ test("CSV shipping defaults by receipt without fee inference; XLSX requires manu
       assert.equal(restored[1].cells.AO.value, "");
       assert.ok(restored[1].cells.AO.issue);
       assert.equal(finalizedFileRows(manual.slice(0, 2))[1].values.AO, "express");
+    }
+  }
+});
+
+test("BP sheet preserves reserved columns and exact field positions through BK", () => {
+  assert.deepEqual(csvColumns.map(column => column.label), csvHeader.split(","));
+  assert.deepEqual(csvColumns.flatMap(({ field }, index) => field ? [[index, field]] : []), [
+    [0, "A"], [2, "C"], [3, "D"], [4, "E"], [5, "F"], [6, "G"], [7, "H"], [9, "J"],
+    [10, "K"], [11, "L"], [12, "M"], [14, "O"], [16, "Q"], [40, "AO"], [44, "AS"],
+  ]);
+  assert.equal(csvColumns.filter(column => !column.field).length, 48);
+  assert.equal(csvColumns.at(-1)?.letter, "BK");
+});
+
+test("file review agrees with the BFF on exact asset prefixes and required final mockup", () => {
+  const item = localItem(), config = localConfiguration();
+  const rows = fileReviewRows([item], config, {});
+  const [row] = finalizedFileRows(rows);
+  assert.equal(row.values.Q, row.values.O);
+  assert.ok(isFulfillment(row, "FulfillmentFileExportRow"));
+  for (const field of ["O", "Q"] as const) {
+    for (const value of ["HTTPS://assets.example.test/front.png", " https://assets.example.test/front.png", ""]) {
+      const edited = fileReviewRows([item], config, { [`item:${item.transactionId}:${field}`]: value });
+      assert.equal(edited[0].cells[field].value, value);
+      assert.ok(edited[0].cells[field].issue);
+      assert.throws(() => finalizedFileRows(edited), /required/);
+      assert.equal(isFulfillment({ ...row.values, [field]: value }, "FulfillmentFileExportValues"), false);
     }
   }
 });
