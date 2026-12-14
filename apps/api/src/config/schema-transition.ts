@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expectedMigrations, migrationManifest } from '../generated/migrations.js';
-import { bpReaderTransition, fulfillmentTransition, supplierTransition, transitions } from './fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from './fulfillment-transition.mjs';
 
 export type AppSchemaMode = 'strict' | 'activation-bridge' | 'team-schema-bridge'
   | typeof transitions[number]['mode'];
@@ -62,6 +62,13 @@ const validReaderManifest = Number(migrationManifest.length) === 7
 export function assertReaderBridgeManifest(): void {
   if (!validReaderManifest) throw new Error('The BP reader bridge requires the exact seven-entry packaged manifest.');
 }
+const supplier79Names = Object.freeze([...expectedMigrations, ...supplier79Transition.migrations.map(entry => entry.name)]);
+const validSupplier79Manifest = validReaderManifest
+  && createHash('sha256').update(JSON.stringify([...migrationManifest, ...supplier79Transition.migrations])).digest('hex')
+    === supplier79Transition.targetDigest;
+export function assertSupplier79BridgeManifest(): void {
+  if (!validSupplier79Manifest) throw new Error('The supplier 7-to-9 bridge requires the exact seven-entry packaged manifest.');
+}
 const supplierBeforeNames = Object.freeze(expectedMigrations.slice(0, 6));
 const supplierTargetNames = Object.freeze([...supplierBeforeNames, supplierTransition.migration.name]);
 const validSupplierManifest = Number(migrationManifest.length) === 6
@@ -86,10 +93,11 @@ export function exactHistory(history: readonly { name: string }[], expected: rea
 }
 export function readyHistory(history: readonly { name: string }[], expected: readonly string[], mode: AppSchemaMode): boolean {
   if (mode === 'strict') return exactHistory(history, expected);
-  if (mode === bpReaderTransition.mode) {
-    return validReaderManifest && expected.length === expectedMigrations.length
+  if (mode === bpReaderTransition.mode || mode === supplier79Transition.mode) {
+    const combined = mode === supplier79Transition.mode;
+    return (combined ? validSupplier79Manifest : validReaderManifest) && expected.length === expectedMigrations.length
       && expected.every((name, index) => name === expectedMigrations[index])
-      && (exactHistory(history, expectedMigrations) || exactHistory(history, readerTargetNames));
+      && (exactHistory(history, expectedMigrations) || exactHistory(history, combined ? supplier79Names : readerTargetNames));
   }
   if (mode === supplierTransition.mode) {
     if (!validSupplierManifest || expected.length !== supplierBeforeNames.length
