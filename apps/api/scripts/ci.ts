@@ -42,7 +42,8 @@ export async function runChecks(root: string, output: string, environment: NodeJ
       const bundle = join(work, 'bundle'); await mkdir(bundle);
       const artifact = await diagnostics.stage('native-build', () => buildArtifact({
         repository: root, work: join(work, 'native'), destination: join(bundle, 'artifact'), cli, mode, signal, diagnostics }));
-      const functional = ['config', 'http', 'startup', 'release', 'artifact', 'ci'].map(name => `apps/api/build/tests/${name}.test.js`);
+      const functional = ['config', 'http', 'startup', 'fulfillment-layout', 'fulfillment-projection', 'fulfillment-render',
+        'release', 'artifact', 'ci'].map(name => `apps/api/build/tests/${name}.test.js`);
       await diagnostics.stage('functional-tests', () => checked(process.execPath,
         ['--test', ...functional, 'apps/api/tests/hosted-config.test.mjs'], root, env, signal, diagnostics));
       await diagnostics.stage('operator-staging', () => checked(process.execPath,

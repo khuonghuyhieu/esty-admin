@@ -185,6 +185,14 @@ function validateOutput(root: string, files: FileRecord[], arch: string, final: 
   for (const dependency of ['@nestjs/core', 'pg', '@vercel/functions', 'reflect-metadata']) {
     if (!selected.some(file => file.path.endsWith(`/node_modules/${dependency}/package.json`))) reject();
   }
+  // The native tracer can omit the renderer until a route imports it.
+  if (selected.some(file => file.path === prefix + 'apps/api/src/fulfillment/render.js')) {
+    const pkg = ['apps/api/node_modules/', 'node_modules/']
+      .map(base => prefix + base + 'fflate/')
+      .find(base => selected.some(file => file.path === base + 'package.json'));
+    if (!pkg || parsed(root, pkg + 'package.json').version !== '0.8.4'
+      || !selected.some(file => file.path === pkg + 'esm/index.mjs' && file.size > 0)) reject();
+  }
 }
 async function copyRecords(from: string, to: string, files: FileRecord[], prefix = ''): Promise<void> {
   for (const file of files) {
