@@ -6,7 +6,7 @@ import type { Manifest, MigrationReport } from './migrations.js';
 import { migrationInputs } from './activation-inputs.js';
 import { parseMigrationConfig } from '../src/config/config.js';
 import { activationSchema } from '../src/config/schema-transition.js';
-import { bpReaderTransition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { retainedActivation } from './activation-retained.mjs';
 import { readEvidence, writeReleaseEvidence } from './release-journal.js';
 import { saveMigrationReport } from './migration-report.js';
@@ -70,8 +70,10 @@ export function routinePacket(value: unknown, digest: string, artifact: Verified
   const packet = JSON.parse(canonical(value)) as RoutineMigrationPacket;
   const target = manifestDigest(packet.migrations);
   if (target === supplierTransition.targetDigest && manifestDigest(packet.previous) !== supplierTransition.beforeDigest) refuse();
-  if (target === bpReaderTransition.targetDigest && manifestDigest(packet.previous) !== bpReaderTransition.beforeDigest) refuse();
-  if (packet.target === retainedActivation.target && packet.migrations.length >= 8 && target !== bpReaderTransition.targetDigest) refuse();
+  if (target === bpReaderTransition.targetDigest) refuse();
+  if (target === supplier79Transition.targetDigest && manifestDigest(packet.previous) !== supplier79Transition.beforeDigest) refuse();
+  if (packet.target === retainedActivation.target && packet.migrations.length >= 8
+    && target !== supplier79Transition.targetDigest) refuse();
   verifyRoutineArtifact(artifact, run, { digest: target });
   return packet;
 }

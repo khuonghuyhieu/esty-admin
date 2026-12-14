@@ -12,7 +12,7 @@ import { stoppedEtsyContinuation as stopped, stoppedReadinessContinuation as rea
   validateFailedReplacementReceiptArchive, isFailedReplacementReservation, manualGithubIo,
   validateAuthorizationProducerArchive, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
 import { bridgePolicyInput, bridgeHash, bridgePackagedDigest } from './team-bridge-policy.mjs';
-import { fulfillmentTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, fulfillmentTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 const diagnosticContext = new AsyncLocalStorage();
 export function withRoutineDiagnostics(diagnostics, body) { return diagnosticContext.run(diagnostics, body); }
@@ -98,6 +98,7 @@ function contextShape(value) {
   check('context.protected-main-mode', !automatic || (!continuation && (context.authority === 'protected-bridge'
     ? context.mode === 'team-bridge-install' : context.mode === 'current-schema-only')));
   check('context.bridge-authority', context.mode !== 'team-bridge-install' || context.authority === 'protected-bridge');
+  check('context.no-intermediate-eight', context.schemaDigest !== bpReaderTransition.targetDigest);
   const registeredTarget = transitions.some(entry => entry.targetDigest === context.schemaDigest);
   const currentProvisioning = context.authority === 'protected-main' && context.mode === 'current-schema-only'
     && (context.schemaDigest === fulfillmentTransition.beforeDigest || registeredTarget);
