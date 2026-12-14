@@ -47,14 +47,14 @@ async function seed(client: Client, workspace: string) {
   return row;
 }
 
-export async function supplierBootstrap(t: TestContext) {
+export async function supplierBootstrap(t: TestContext, directory: string) {
   await t.test('an intact pre-seven workspace retains the exact seven seed through eight',async child => {
     const id = randomUUID();
     const { client,database } = await atSeven(child,id);
     const original = await seed(client,id);
-    const report = await runMigrations(database,{expectedBefore:seven});
+    const report = await runMigrations(database,{directory,expectedBefore:seven});
     assert.equal(report.database_outcome,'committed');
-    assert.deepEqual(report.after,expectedMigrations);
+    assert.deepEqual(report.after,expectedMigrations.slice(0,8));
     assert.deepEqual(await seed(client,id),original);
   });
   for (const insertFirst of [true,false]) {
@@ -77,7 +77,7 @@ export async function supplierBootstrap(t: TestContext) {
       try {
         if (insertFirst) await bootstrap(client,id,false);
         else await client.query('BEGIN; LOCK TABLE suppliers IN SHARE MODE');
-        const migration = runMigrations(database,{expectedBefore:seven});
+        const migration = runMigrations(database,{directory,expectedBefore:seven});
         let insertion;
         try {
           await blocked(insertFirst ? 'workspaces' : 'suppliers','ShareRowExclusiveLock');
@@ -105,15 +105,15 @@ export async function supplierBootstrap(t: TestContext) {
     const id = randomUUID();
     await bootstrap(client,id);
     assert.equal((await client.query('SELECT * FROM suppliers')).rowCount,0);
-    const report = await runMigrations(database,{expectedBefore:seven});
+    const report = await runMigrations(database,{directory,expectedBefore:seven});
     assert.equal(report.database_outcome,'committed');
     const before = await seed(client,id);
-    assert.equal(await migrate(database),0);
+    assert.equal(await migrate(database,directory),0);
     assert.deepEqual(await seed(client,id),before);
   });
   await t.test('future operator bootstrap is atomic, singleton and cannot delegate trigger authority',async child => {
     const { client,database } = await atSeven(child);
-    assert.equal(await migrate(database),1);
+    assert.equal(await migrate(database,directory),1);
     const owner = (await client.query(`SELECT r.rolname FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner
       WHERE p.oid='app_private.bootstrap_bp()'::regprocedure AND p.prosecdef AND NOT r.rolcanlogin
       AND NOT r.rolsuper AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolbypassrls
@@ -150,7 +150,7 @@ export async function supplierBootstrap(t: TestContext) {
     const snapshot = `SELECT to_jsonb(s) AS supplier,to_jsonb(t) AS template,to_jsonb(v) AS version
       FROM suppliers s CROSS JOIN supplier_templates t CROSS JOIN supplier_versions v ORDER BY v.id`;
     const before = await client.query(snapshot);
-    assert.equal(await migrate(database),1);
+    assert.equal(await migrate(database,directory),1);
     assert.deepEqual((await client.query(snapshot)).rows,before.rows);
   });
   for (const fault of ['occupied','partial','digest','ambiguous'] as const) {
@@ -164,9 +164,9 @@ export async function supplierBootstrap(t: TestContext) {
         UPDATE supplier_versions SET digest=repeat('a',64); ALTER TABLE supplier_versions ENABLE TRIGGER supplier_guard`);
       if (fault==='ambiguous') await client.query(`INSERT INTO supplier_versions(workspace_id,supplier_id,template_id,definition,digest)
         SELECT workspace_id,supplier_id,template_id,definition,digest FROM supplier_versions`);
-      const report = await runMigrations(database,{expectedBefore:seven});
+      const report = await runMigrations(database,{directory,expectedBefore:seven});
       assert.equal(report.database_outcome,'rolled_back');
-      assert.deepEqual((await migrationStatus(database)).applied,seven);
+      assert.deepEqual((await migrationStatus(database,directory)).applied,seven);
       assert.deepEqual((await client.query(`SELECT name,to_regprocedure('app_private.bootstrap_bp()') AS trigger_fn,
         has_column_privilege('app_runtime','supplier_outputs','bytes','SELECT') AS reader FROM suppliers`)).rows,
         [{name:'Taken',trigger_fn:null,reader:false}]);

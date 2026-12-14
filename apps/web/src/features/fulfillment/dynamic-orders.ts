@@ -12,10 +12,11 @@ function selection(v: unknown): v is Value<typeof selectionShape> {
 const position = integer(1, 100);
 const edit = object({ versionId: uuid, transactionId: decimal, position, value: cell });
 const choice = { groupId, supplierId: uuid, versionId: uuid, transactionIds: list(decimal, 20, 1), edits: list(edit, 2000) };
-const revisions = { supplierRevision: revision, assignmentRevision: revision, configurationRevision: revision };
-const projected = object({ ...choice, ...revisions, code: text(32, /^[A-Z0-9]+$/), templateId: uuid, templateRevision: revision,
+const writableRevision = integer(1, 2147483646);
+const revisions = { supplierRevision: writableRevision, assignmentRevision: writableRevision, configurationRevision: writableRevision };
+const projected = object({ ...choice, ...revisions, code: text(32, /^[A-Z0-9]+$/), templateId: uuid, templateRevision: writableRevision,
   gridDigest: digest, headers: cells, grid: list(cells, 20, 1) });
-const update = object({ expectedRevision: revision, selection, groups: list(object(choice), 20, 1) });
+const update = object({ expectedRevision: writableRevision, selection, groups: list(object(choice), 20, 1) });
 function disjoint({ selection, groups }: Pick<Value<typeof update>, "selection" | "groups">) {
   const remaining = new Map(selection.map((s, i) => [s.transactionId, i]));
   if (new Set(groups.map(g => g.groupId)).size !== groups.length) return false;
@@ -38,18 +39,18 @@ function disjoint({ selection, groups }: Pick<Value<typeof update>, "selection" 
 }
 function patch(v: unknown): v is Value<typeof update> { return update(v) && disjoint(v); }
 const issue = object({ transactionId: decimal, position, code: literal("required", "unresolved", "invalid_choice", "too_long", "invalid_url", "unsafe_text") });
-const runShape = object({ runId: uuid, shopId: decimal, connectionRevision: revision, revision, selection,
-  groups: list(union(object(choice), projected), 20), issues: list(issue, 12000) });
+const runShape = object({ runId: uuid, shopId: decimal, connectionRevision: writableRevision, revision, selection,
+  groups: list(union(object(choice), projected), 20), issues: list(issue, 2000) });
 export function run(v: unknown): v is Value<typeof runShape> {
   return runShape(v) && (!v.groups.length || disjoint(v)) && v.issues.every(i => v.selection.some(s => s.transactionId === i.transactionId));
 }
 const remaining = object({ remaining: integer(1, 20) });
 const shop = object({ shopId: decimal });
 const operationId = uuid;
-const common = { operationId, shopId: decimal, connectionRevision: revision };
+const common = { operationId, shopId: decimal, connectionRevision: writableRevision };
 const reference = { groupId, gridDigest: digest };
 const retry = { retryOf: object({ groupId, operationId }) };
-const manifest = union(object({ ...common, source: literal("etsy"), runId: uuid, expectedRevision: revision, groups: list(object(reference, retry), 20, 1) }),
+const manifest = union(object({ ...common, source: literal("etsy"), runId: uuid, expectedRevision: writableRevision, groups: list(object(reference, retry), 20, 1) }),
   object({ ...common, source: format, groups: list(object({ ...reference, ...revisions, supplierId: uuid, versionId: uuid, rows }, retry), 20, 1) }));
 export function submission(v: unknown): v is Value<typeof manifest> {
   if (!manifest(v) || new Set(v.groups.map(g => g.groupId)).size !== v.groups.length) return false;
@@ -68,7 +69,9 @@ function reserved(v: unknown): v is Value<typeof reservedShape> {
 }
 const receipt = union(reserved, object({ operationId, state: literal("issued", "closed") }));
 const timestamp = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(v) && Number.isFinite(Date.parse(v));
-const summary = object({ kind: literal("legacy", "output"), id: uuid, exportedAt: timestamp, supplier: text(120, /\S/), versionId: nullableId, lineCount: integer(1, 20), sha256: digest });
+const metadata = { id: uuid, exportedAt: timestamp, supplier: text(100, /\S/), lineCount: integer(1, 20), sha256: digest };
+const summary = union(object({ ...metadata, kind: literal("legacy"), versionId: literal(null) }),
+  object({ ...metadata, kind: literal("output"), versionId: uuid }));
 const detail = object({ output: summary, rows, membership: list(object(member), 20, 1) });
 function output(v: unknown): v is Value<typeof detail> {
   if (!detail(v) || v.output.lineCount !== v.rows.length || v.rows.length !== v.membership.length) return false;
@@ -80,10 +83,10 @@ function output(v: unknown): v is Value<typeof detail> {
   });
 }
 export const orders = {
-  createRun: { method: "POST", path: "runs", input: object({ shopId: decimal, expectedConnectionRevision: revision, selection }), output: run },
+  createRun: { method: "POST", path: "runs", input: object({ shopId: decimal, expectedConnectionRevision: writableRevision, selection }), output: run },
   run: { method: "GET", path: "runs/:id", output: run },
   updateRun: { method: "PATCH", path: "runs/:id", input: patch, output: run },
-  previewRun: { method: "POST", path: "runs/:id/preview", input: object({ expectedRevision: revision }), output: union(run, remaining) },
+  previewRun: { method: "POST", path: "runs/:id/preview", input: object({ expectedRevision: writableRevision }), output: union(run, remaining) },
   issueKey: { method: "POST", path: "operation-keys", input: shop, output: object({ operationId }) },
   submit: { method: "POST", path: "operations", input: submission, output: reserved },
   operation: { method: "GET", path: "operations/:id", output: receipt },

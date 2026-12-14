@@ -1509,6 +1509,985 @@
       }
     }
   },
+  "FulfillmentRunEdit": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "versionId",
+      "transactionId",
+      "position",
+      "value"
+    ],
+    "properties": {
+      "versionId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "transactionId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "position": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "value": {
+        "type": "string",
+        "maxLength": 2048
+      }
+    }
+  },
+  "FulfillmentRunChoice": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "groupId",
+      "supplierId",
+      "versionId",
+      "transactionIds",
+      "edits"
+    ],
+    "properties": {
+      "groupId": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+      },
+      "supplierId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "versionId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "transactionIds": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/EtsyPositiveInt64"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      },
+      "edits": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentRunEdit"
+        },
+        "minItems": 0,
+        "maxItems": 2000
+      }
+    }
+  },
+  "FulfillmentRunProjectedGroup": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "groupId",
+      "supplierId",
+      "versionId",
+      "transactionIds",
+      "edits",
+      "code",
+      "supplierRevision",
+      "assignmentRevision",
+      "configurationRevision",
+      "templateId",
+      "templateRevision",
+      "gridDigest",
+      "headers",
+      "grid"
+    ],
+    "properties": {
+      "groupId": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+      },
+      "supplierId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "versionId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "transactionIds": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/EtsyPositiveInt64"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      },
+      "edits": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentRunEdit"
+        },
+        "minItems": 0,
+        "maxItems": 2000
+      },
+      "code": {
+        "type": "string",
+        "pattern": "^[A-Z0-9]{1,32}$"
+      },
+      "supplierRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "assignmentRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "configurationRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "templateId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "templateRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "gridDigest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "headers": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "minItems": 1,
+        "maxItems": 100
+      },
+      "grid": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "minItems": 1,
+        "maxItems": 20
+      }
+    }
+  },
+  "FulfillmentRunIssue": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "transactionId",
+      "position",
+      "code"
+    ],
+    "properties": {
+      "transactionId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "position": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "code": {
+        "type": "string",
+        "enum": [
+          "required",
+          "unresolved",
+          "invalid_choice",
+          "too_long",
+          "invalid_url",
+          "unsafe_text"
+        ]
+      }
+    }
+  },
+  "FulfillmentRunCreate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "shopId",
+      "expectedConnectionRevision",
+      "selection"
+    ],
+    "properties": {
+      "shopId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "expectedConnectionRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "selection": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentSelection"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      }
+    }
+  },
+  "FulfillmentRunUpdate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expectedRevision",
+      "selection",
+      "groups"
+    ],
+    "properties": {
+      "expectedRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "selection": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentSelection"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      },
+      "groups": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentRunChoice"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      }
+    }
+  },
+  "FulfillmentRunPreviewRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expectedRevision"
+    ],
+    "properties": {
+      "expectedRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      }
+    }
+  },
+  "FulfillmentRunRemaining": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "remaining"
+    ],
+    "properties": {
+      "remaining": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      }
+    }
+  },
+  "FulfillmentRun": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "runId",
+      "shopId",
+      "connectionRevision",
+      "revision",
+      "selection",
+      "groups",
+      "issues"
+    ],
+    "properties": {
+      "runId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "shopId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "connectionRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "revision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "selection": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentSelection"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      },
+      "groups": {
+        "type": "array",
+        "items": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/FulfillmentRunChoice"
+            },
+            {
+              "$ref": "#/components/schemas/FulfillmentRunProjectedGroup"
+            }
+          ]
+        },
+        "minItems": 0,
+        "maxItems": 20
+      },
+      "issues": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentRunIssue"
+        },
+        "minItems": 0,
+        "maxItems": 2000
+      }
+    }
+  },
+  "FulfillmentOperationKeyRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "shopId"
+    ],
+    "properties": {
+      "shopId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      }
+    }
+  },
+  "FulfillmentOperationKey": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "operationId"
+    ],
+    "properties": {
+      "operationId": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  },
+  "FulfillmentMembership": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "receiptId",
+      "transactionId",
+      "quantity"
+    ],
+    "properties": {
+      "receiptId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "transactionId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "quantity": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 999999999
+      }
+    }
+  },
+  "FulfillmentFinalRow": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "receiptId",
+      "transactionId",
+      "quantity",
+      "cells"
+    ],
+    "properties": {
+      "receiptId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "transactionId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      },
+      "quantity": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 999999999
+      },
+      "cells": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "minItems": 1,
+        "maxItems": 100
+      }
+    }
+  },
+  "FulfillmentOperationFileGroup": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "groupId",
+      "gridDigest",
+      "supplierId",
+      "supplierRevision",
+      "assignmentRevision",
+      "configurationRevision",
+      "versionId",
+      "rows"
+    ],
+    "properties": {
+      "groupId": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+      },
+      "gridDigest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "supplierId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "supplierRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "assignmentRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "configurationRevision": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483646
+      },
+      "versionId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "rows": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentFinalRow"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      },
+      "retryOf": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operationId",
+          "groupId"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          }
+        }
+      }
+    }
+  },
+  "FulfillmentOperationEtsyGroup": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "groupId",
+      "gridDigest"
+    ],
+    "properties": {
+      "groupId": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+      },
+      "gridDigest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "retryOf": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operationId",
+          "groupId"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          }
+        }
+      }
+    }
+  },
+  "FulfillmentOperationConfirm": {
+    "oneOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operationId",
+          "shopId",
+          "connectionRevision",
+          "source",
+          "groups"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "shopId": {
+            "$ref": "#/components/schemas/EtsyPositiveInt64"
+          },
+          "connectionRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "xlsx"
+            ]
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentOperationFileGroup"
+            },
+            "minItems": 1,
+            "maxItems": 20
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operationId",
+          "shopId",
+          "connectionRevision",
+          "source",
+          "runId",
+          "expectedRevision",
+          "groups"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "shopId": {
+            "$ref": "#/components/schemas/EtsyPositiveInt64"
+          },
+          "connectionRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "etsy"
+            ]
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentOperationEtsyGroup"
+            },
+            "minItems": 1,
+            "maxItems": 20
+          }
+        }
+      }
+    ]
+  },
+  "FulfillmentOperationGroup": {
+    "oneOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "groupId",
+          "state"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending"
+            ]
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "groupId",
+          "state",
+          "outputId"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "saved"
+            ]
+          },
+          "outputId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "groupId",
+          "state",
+          "code"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "failed"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "closed",
+              "stale_preview",
+              "connection_changed",
+              "already_exported",
+              "invalid_export",
+              "too_large"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "FulfillmentOperationResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "operationId",
+      "groups"
+    ],
+    "properties": {
+      "operationId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "groups": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentOperationGroup"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      }
+    }
+  },
+  "FulfillmentOperationReceipt": {
+    "oneOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operationId",
+          "state"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "issued",
+              "closed"
+            ]
+          }
+        }
+      },
+      {
+        "$ref": "#/components/schemas/FulfillmentOperationResult"
+      }
+    ]
+  },
+  "FulfillmentOperationPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "nextCursor"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentOperationReceipt"
+        },
+        "minItems": 0,
+        "maxItems": 100
+      },
+      "nextCursor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    }
+  },
+  "FulfillmentCloseUnseen": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "shopId"
+    ],
+    "properties": {
+      "shopId": {
+        "$ref": "#/components/schemas/EtsyPositiveInt64"
+      }
+    }
+  },
+  "FulfillmentCloseGroup": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expectedState"
+    ],
+    "properties": {
+      "expectedState": {
+        "type": "string",
+        "enum": [
+          "pending"
+        ]
+      }
+    }
+  },
+  "FulfillmentOutputSummary": {
+    "oneOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "exportedAt",
+          "supplier",
+          "lineCount",
+          "sha256",
+          "kind",
+          "versionId"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "exportedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "supplier": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "legacy"
+            ]
+          },
+          "versionId": {
+            "type": "null"
+          }
+        }
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "exportedAt",
+          "supplier",
+          "lineCount",
+          "sha256",
+          "kind",
+          "versionId"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "exportedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "supplier": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "output"
+            ]
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      }
+    ]
+  },
+  "FulfillmentOutputPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "nextCursor"
+    ],
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentOutputSummary"
+        },
+        "minItems": 0,
+        "maxItems": 100
+      },
+      "nextCursor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    }
+  },
+  "FulfillmentOutputDetail": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "output",
+      "rows",
+      "membership"
+    ],
+    "properties": {
+      "output": {
+        "$ref": "#/components/schemas/FulfillmentOutputSummary"
+      },
+      "rows": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentFinalRow"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      },
+      "membership": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentMembership"
+        },
+        "minItems": 1,
+        "maxItems": 20
+      }
+    }
+  },
   "FulfillmentField": {
     "type": "string",
     "enum": [
