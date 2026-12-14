@@ -6,18 +6,18 @@ import { fields, revision, type Row, type Schema } from './configuration.js';
 import { FulfillmentDrafts } from './drafts.js';
 import { projectItem, fieldIssue, consistentReceipts } from './preview.js';
 import { importedForItem } from './imported-facts.js';
+import { bpLayout } from './layout.js';
 
-export const csvHeaders = 'Name,Email,Lineitem quantity,Lineitem name,Lineitem sku,Reference Sku,Shipping Name,Shipping Address1,Shipping Address2,Shipping City,Shipping Zip,Shipping Province,Shipping Country,Shipping Phone,Design front url,Design back url,Mockup front url,Mockup back url,Design left sleeve,Design right sleeve,Design front oversize,Design back oversize,Design neck,Design pouch pocket,Design hood,Design left hem,Design right hem,Design Yoke,Mockup left sleeve,Mockup right sleeve,Mockup front oversize,Mockup back oversize,Mockup neck,Mockup pouch pocket,Mockup hood,Mockup Left Hem,Mockup Right Hem,Mockup Yoke,Unit Amount,Currency,Shipping method,IOSS Number,Store name,Shipping label file,Reference item id,Production Service,Additional Services,Design Left Front Leg,Design Left Back Leg,Design Right Front Leg,Design Right Back Leg,Mockup Front Legs,Mockup Back Legs,Design Visor,Design Left Side,Design Right Side,Mockup Visor,Mockup Left Side,Mockup Right Side,Design Front Layer,Design Background Layer,Mockup Front Layer,Mockup Background Layer'.split(',');
-const positions = [0,2,3,4,5,6,7,9,10,11,12,14,16,40,44];
+const headerLine = bpLayout.headers.join(',');
 export function serializeCsv(rows: Row[]): Buffer {
   if (!rows.length || !consistentReceipts(rows) || rows.some(row => row.issues.length || fields.some(field => fieldIssue(field,row.cells[field].value)))) throw new AppError('invalid_export');
-  const records = [csvHeaders.join(',')];
+  const records = [headerLine];
   for (const row of rows) {
-    const cells = Array<string>(63).fill('');
-    fields.forEach((field,index) => {
+    const cells = Array<string>(bpLayout.headers.length).fill('');
+    for (const field of fields) {
       const value = row.cells[field].value;
-      cells[positions[index]!] = /[",\r\n]/.test(value) ? `"${value.replaceAll('"','""')}"` : value;
-    });
+      cells[bpLayout.positions[field] - 1] = /[",\r\n]/.test(value) ? `"${value.replaceAll('"','""')}"` : value;
+    }
     records.push(cells.join(','));
   }
   return Buffer.from(records.join('\r\n')+'\r\n','utf8');
