@@ -74,17 +74,27 @@ async function waitForHttp(child: ChildProcess, origin: string, expectedStatus: 
 async function databaseFixture(t: TestContext) {
   const config = fixtureConfig();
   const admin = new Client(config.database);
-  await admin.connect();
   const name = `foundation_test_${randomUUID().replaceAll('-', '')}`;
-  try { await admin.query(`CREATE DATABASE "${name}"`); }
-  catch (error) { await admin.end(); throw error; }
+  try {
+    await admin.connect();
+    // Serialize cluster-wide role ownership on the shared fixture database.
+    // The session ends after cleanup; migration locks use the per-test database.
+    await admin.query("SELECT pg_advisory_lock(hashtext('esty.integration'), hashtext('app_runtime'))");
+    await admin.query(`CREATE DATABASE "${name}"`);
+  } catch (error) { await admin.end(); throw error; }
   const database = { ...config.database, database: name };
   const client = new Client({ ...database, application_name: 'esty-admin-fixture-control' });
+  let ownsRuntime = false;
   t.after(async () => {
-    await client.end();
-    try { await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`); }
-    finally { await admin.end(); }
+    try {
+      await client.end();
+      await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+      if (ownsRuntime) await admin.query('DROP ROLE app_runtime');
+    } finally { await admin.end(); }
   });
+  // Migration nine requires a pre-existing grantee. Never adopt or alter a cluster role.
+  await admin.query('CREATE ROLE app_runtime NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS');
+  ownsRuntime = true;
   await client.connect();
   const url = `postgresql://foundation_local:local_fixture_only@127.0.0.1:${config.database.port}/${name}`;
   return { admin, client, name, database, url };
@@ -100,6 +110,9 @@ test('L3 owned strict suffix keeps exact history and truthful rollback lost-COMM
     for (const entry of migrationManifest.slice(0, 3)) await cp(join(migrationsDirectory, `${entry.name}.mjs`), join(beforeDirectory, `${entry.name}.mjs`));
     const initial = await runMigrations(fixture.database, { directory: beforeDirectory });
     assert.equal(initial.result, 'success'); assert.deepEqual(initial.after, expectedMigrations.slice(0, 3));
+    // L3 is the historical Etsy 3→4 suffix, not the current supplier packet.
+    const etsyFile = `${migrationManifest[3].name}.mjs`;
+    await cp(join(migrationsDirectory, etsyFile), join(beforeDirectory, etsyFile));
     const script = join(directory, 'runner.mjs');
     await writeFile(script, `
       import fs from 'node:fs'; import {createRequire} from 'node:module';
@@ -122,7 +135,7 @@ test('L3 owned strict suffix keeps exact history and truthful rollback lost-COMM
         return result;
       };
       const {runMigrations}=await import(${JSON.stringify(new URL('../scripts/migrations.js', import.meta.url).href)});
-      const report=await runMigrations(database,{sourceRevision:${JSON.stringify('a'.repeat(40))},target:'local',
+      const report=await runMigrations(database,{directory:${JSON.stringify(beforeDirectory)},sourceRevision:${JSON.stringify('a'.repeat(40))},target:'local',
         expectedBefore:${JSON.stringify(expectedMigrations.slice(0, 3))},signal:controller.signal});
       console.log(JSON.stringify({report,locks}));
     `, { mode: 0o600 });
@@ -1227,19 +1240,32 @@ console.log(JSON.stringify(await runMigrations(${JSON.stringify(fixture.database
   assert.deepEqual(inspected.applied, expectedMigrations); assert.deepEqual(inspected.pending, []);
 });
 
+// Exercise generic versioned delivery from the activation prefix. A synthetic
+// tenth migration would be refused before SQL by the supplier 7→9 contract.
+const routinePrevious = migrationManifest.slice(0, 3);
+async function routineDatabase(t: TestContext) {
+  const db = await databaseFixture(t);
+  const directory = await mkdtemp(join(tmpdir(), 'esty-routine-prefix-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const { name } of routinePrevious) {
+    await cp(join(migrationsDirectory, `${name}.mjs`), join(directory, `${name}.mjs`));
+  }
+  assert.equal(await migrate(db.database, directory), routinePrevious.length);
+  return db;
+}
+
 test('routine versioned delivery commits one exact batch before create and fences rollback, unknown ACK and replay', async t => {
   for (const scenario of ['success', 'rollback', 'unknown-commit', 'create-failure']) await t.test(scenario, async t => {
-    const db = await databaseFixture(t);
-    assert.equal((await runMigrations(db.database)).result, 'success');
+    const db = await routineDatabase(t);
     const f = await routineMigrationFixture(scenario === 'rollback'
-      ? 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer); SELECT 1/0"); }\n' : undefined);
+      ? 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer); SELECT 1/0"); }\n' : undefined, routinePrevious);
     t.after(f.dispose);
     const directory = await realpath(await mkdtemp(join(tmpdir(), 'esty-routine-integration-')));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const run = { revision: f.artifact.manifest.source.revision, tree: f.artifact.manifest.source.tree, run: '123' };
     const values = { MIGRATION_TARGET: 'local', DATABASE_URL: db.url };
     const packet: RoutineMigrationPacket = { version: 1, revision: run.revision, tree: run.tree, target: 'local',
-      previous: migrationManifest, migrations: f.artifact.manifest.migrations, migrationInputDigest: sha256(canonical(values)),
+      previous: routinePrevious, migrations: f.artifact.manifest.migrations, migrationInputDigest: sha256(canonical(values)),
       predecessor: { id: 'dpl_previous', revision: 'e'.repeat(40), artifact: sha256('prior'), configDigest: sha256('config') },
       compatibilityApproval: sha256('synthetic-reviewed-compatibility'), recoveryApproval: sha256('synthetic-recovery') };
     const schema: RoutineDeliveryApproval = { digest: f.artifact.manifest.migrationDigest, configDigest: sha256('synthetic-approved-runtime'),
@@ -1317,13 +1343,12 @@ catch { console.log('EXPECTED_UNKNOWN_FENCE'); }
 });
 
 test('routine expected history is checked under the migration advisory lock before any new action', async t => {
-  const db = await databaseFixture(t);
-  assert.equal((await runMigrations(db.database)).result, 'success');
-  const f = await routineMigrationFixture(); t.after(f.dispose);
+  const db = await routineDatabase(t);
+  const f = await routineMigrationFixture(undefined, routinePrevious); t.after(f.dispose);
   const directory = join(f.artifact.root, 'operator/apps/api/migrations');
   const refused = await runMigrations(db.database, { directory, expectedBefore: [expectedMigrations[0]!] });
   assert.equal(refused.result, 'failed'); assert.equal(refused.stage, 'lock/order');
   assert.deepEqual(refused.attempted, []);
   assert.equal((await db.client.query("SELECT to_regclass('public.routine_delivery_probe') AS name")).rows[0].name, null);
-  assert.deepEqual((await migrationStatus(db.database, directory)).applied, expectedMigrations);
+  assert.deepEqual((await migrationStatus(db.database, directory)).applied, routinePrevious.map(entry => entry.name));
 });
