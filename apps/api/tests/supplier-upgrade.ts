@@ -5,7 +5,7 @@ import { runner } from 'node-pg-migrate';
 import { migrationStatus, migrationsDirectory, runMigrations } from '../scripts/migrations.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
 import { supplierTransition } from '../src/config/fulfillment-transition.mjs';
-import { csvHeaders } from '../src/fulfillment/export.js';
+import { bpLayout } from '../src/fulfillment/layout.js';
 import { strictDatabaseFixture } from './etsy-fixture.js';
 
 export async function supplierUpgrade(t: TestContext) {
@@ -48,7 +48,7 @@ export async function supplierUpgrade(t: TestContext) {
   assert.deepEqual(await baseline(),before);
   const seed = (await client.query(`SELECT s.id,v.id AS version,v.definition FROM suppliers s JOIN supplier_templates t
     ON (s.workspace_id,s.id)=(t.workspace_id,t.supplier_id) JOIN supplier_versions v ON v.id=t.current_version_id WHERE s.builtin_bp`)).rows[0];
-  assert.deepEqual(seed.definition.headers,csvHeaders);
+  assert.deepEqual(seed.definition.headers,bpLayout.headers);
   const max = '9223372036854775807';
   const claim = (id:string, parent:string|null, old:string|null, workspace:string=w, shop=8, quantity=2) => client.query(
     `INSERT INTO bp_export_memberships(workspace_id,shop_id,transaction_id,receipt_id,batch_id,output_id,quantity)
