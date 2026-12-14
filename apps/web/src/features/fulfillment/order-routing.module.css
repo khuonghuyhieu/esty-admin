@@ -1,3 +1,4 @@
+.content { min-width: 0; overflow-wrap: anywhere; }
 .row, .groups {
   display: grid;
   gap: var(--ui-gap);
@@ -9,7 +10,11 @@
   border-top: 1px solid var(--line);
   padding-block: var(--ui-space);
 }
-.groups { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.groups { grid-template-columns: minmax(0, 1fr); margin-block: var(--ui-gap); }
+.groups section, .row > * { min-width: 0; }
+.row select { max-width: 100%; }
+.cell { white-space: pre-wrap; }
+.cell textarea { width: 100%; min-width: 16ch; }
 @media (max-width: 820px) {
   .row { grid-template-columns: minmax(0, 1fr); gap: var(--ui-tight); }
   .row button { justify-self: start; }

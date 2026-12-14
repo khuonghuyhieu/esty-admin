@@ -1,11 +1,14 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Button, Input, Panel, Select } from "@/components/ui";
+import { useEffect, useRef, useState } from "react";
+import { Button, Input, Panel, Select, Table, Textarea } from "@/components/ui";
+import { useOrderHistory } from "./order-history";
+import { gridDigest, previewOrders, type Manifest, type OrderTransport, type Retry, type Run as Preview } from "./order-operations";
+import { orderFacts, projectBp, projectOrder, type OrderVersion } from "./order-projection";
 import { fileLimits, type EtsyFile, type FileItem } from "./etsy-file";
 import { FilePicker } from "./file-picker";
 import { ItemPickerPanel } from "./item-picker-panel";
-import type { Item } from "./model";
+import type { Configuration, Item } from "./model";
 import { reviewOrders, type OrderLine } from "./order-routing";
 import type { RoutingChoice, RoutingSupplier } from "./supplier-routing";
 import styles from "./fulfillment.module.css";
@@ -13,13 +16,19 @@ import layout from "./order-routing.module.css";
 
 type Props = {
   runId: string;
+  generation: string;
+  shopId: string;
+  connectionRevision: number;
+  client: OrderTransport;
+  versions: ReadonlyMap<string, OrderVersion>;
+  bpConfig?: Configuration;
   directory: readonly RoutingSupplier[];
   knownExports?: ReadonlySet<string>;
 } & ({ source: "api"; items: Item[] } | { source: "file" });
 
 // A shop or source change starts a new selection; overrides never leave this run.
 export function OrderRoutingPanel(props: Props) {
-  return <Run key={`${props.source}:${props.runId}`} {...props} />;
+  return <Run key={`${props.generation}:${props.shopId}:${props.source}:${props.runId}:${props.connectionRevision}`} {...props} />;
 }
 
 function Run(props: Props) {
@@ -28,19 +37,95 @@ function Run(props: Props) {
   const [selected, setSelected] = useState(new Map<string, OrderLine>());
   const [choices, setChoices] = useState(new Map<string, RoutingChoice>());
   const [step, setStep] = useState(0);
+  const history = useOrderHistory(props.client, props.shopId, props.generation);
+  const [edits, setEdits] = useState(new Map<string, Map<number, string>>());
+  const [retry, setRetry] = useState<Retry>();
+  const [previewing, setPreviewing] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [manifest, setManifest] = useState<Manifest>();
+  const [server, setServer] = useState<Preview>();
+  const busy = previewing || history.busy;
   const heading = useRef<HTMLHeadingElement>(null);
+  const previousStep = useRef(step);
+  useEffect(() => {
+    if (previousStep.current !== step && !busy) {
+      previousStep.current = step;
+      heading.current?.focus();
+    }
+  }, [step, busy]);
   const lines = [...selected.values()];
   const invalid = lines.some(line => !Number.isSafeInteger(line.quantity) || line.quantity < 1);
   const review = reviewOrders(props.directory, invalid ? [] : lines, choices, props.knownExports);
-  const current = review.unresolved && step === 2 ? 1 : step;
+  const sheets = review.groups.map(({ supplier, template, lines }, index) => {
+    const versionId = template.currentVersionId;
+    const version = props.versions.get(versionId);
+    const groupId = `group-${index + 1}`;
+    const rows = lines.map(line => {
+      const key = `${line.transactionId}:${versionId}`;
+      const changes = edits.get(key) ?? new Map<number, string>();
+      const cells = !version ? [] : "renderer" in version.definition
+        ? projectBp(version.definition, line, changes, props.bpConfig)
+        : projectOrder(version.definition, orderFacts(line), changes);
+      return { line, key, changes, cells };
+    });
+    const headers = !version ? [] : "renderer" in version.definition ? [...version.definition.headers] : version.definition.columns.map(column => column.label);
+    return { supplier, template, versionId, version, groupId, rows, headers };
+  });
+  const stale = sheets.some((sheet, i) => !sheet.version || sheet.version.definition.format !== sheet.template.format
+    || (props.source === "file" && "renderer" in sheet.version.definition && (!props.bpConfig?.enabled || props.bpConfig.shopId !== props.shopId
+      || props.bpConfig.revision !== sheet.version.configurationRevision))
+    || (step === 2 && manifest && (manifest.source === "etsy"
+    ? server?.groups[i]?.versionId !== sheet.versionId
+    : manifest.groups[i]?.versionId !== sheet.versionId || manifest.groups[i]?.supplierRevision !== sheet.supplier.revision
+      || manifest.groups[i]?.assignmentRevision !== sheet.supplier.assignmentRevision || manifest.groups[i]?.configurationRevision !== sheet.version.configurationRevision)));
+  const current = (review.unresolved || stale) && step === 2 ? 1 : step;
+  const blocked = stale || !!review.unresolved || !sheets.length || (props.source === "file" && sheets.some(sheet => sheet.rows.some(row => row.cells.some(cell => cell.issue))));
+  async function prepare() {
+    if (busy || blocked) return;
+    setPreviewing(true);
+    setError("");
+    try {
+      const { shopId, connectionRevision } = props;
+      const common = { shopId, connectionRevision };
+      if (props.source === "api") {
+        const groups = sheets.map(({ groupId, supplier, versionId, rows }) => ({
+          groupId, supplierId: supplier.id, versionId, transactionIds: rows.map(row => row.line.transactionId),
+          edits: rows.flatMap(({ line, changes }) => Array.from(changes, ([position, value]) => ({ versionId, transactionId: line.transactionId, position, value }))),
+        }));
+        const result = await previewOrders(props.client, shopId, connectionRevision, groups, lines.map(({ receiptId, transactionId }) => ({ receiptId, transactionId })));
+        if (result.groups.some((group, i) => JSON.stringify(group.headers) !== JSON.stringify(sheets[i].headers))) throw new Error("Definition changed");
+        setServer(result);
+        if (result.issues.length) {
+          setError("Correct the highlighted cells and review again.");
+          return;
+        }
+        setManifest({ ...common, source: "etsy", runId: result.runId, expectedRevision: result.revision,
+          groups: result.groups.map(({ groupId, gridDigest }) => ({ groupId, gridDigest: gridDigest!, retryOf: retry })) });
+      } else {
+        const groups = await Promise.all(sheets.map(async sheet => {
+          const { groupId, supplier, versionId, version, headers } = sheet;
+          const rows = sheet.rows.map(({ line: { receiptId, transactionId, quantity }, cells }) => ({ receiptId, transactionId, quantity, cells: cells.map(cell => cell.value) }));
+          return { groupId, supplierId: supplier.id, supplierRevision: supplier.revision, assignmentRevision: supplier.assignmentRevision!,
+            configurationRevision: version!.configurationRevision, versionId, rows, gridDigest: await gridDigest(headers, rows.map(row => row.cells)), retryOf: retry };
+        }));
+        setManifest({ ...common, source: (lines[0] as FileItem).format, groups });
+      }
+      move(2);
+    } catch { setError("Preview unavailable or changed. Check the selection and review again."); }
+    finally { setPreviewing(false); }
+  }
   function move(next: number) {
+    setConfirmed(false);
+    if (next !== 2) setManifest(undefined);
     setStep(next);
-    heading.current?.focus();
   }
   function choose(id: string, choice: RoutingChoice) {
+    setServer(undefined);
     setChoices(previous => new Map(previous).set(id, choice));
   }
   function toggle(line: OrderLine, checked: boolean) {
+    setServer(undefined);
     const next = new Map(selected);
     if (checked) next.set(line.transactionId, line);
     else {
@@ -58,15 +143,26 @@ function Run(props: Props) {
     Assign suppliers ({lines.length}/{fileLimits.selected})
   </Button>;
   return <section className={styles.root} aria-label="Order routing">
+    <ol className={styles.steps} aria-label="Export steps">
+      {["Select items", "Review and correct", "Save files"].map((label, i) => {
+        const content = <><span aria-hidden="true">{i < current ? "✓" : i + 1}</span>{label}</>;
+        return <li key={label} aria-current={current === i ? "step" : undefined} className={i < current ? styles.complete : undefined}>
+          {i < current && !history.active ? <Button disabled={busy || (!!retry && i === 0)} onClick={() => move(i)}>{content}</Button> : <span>{content}</span>}
+        </li>;
+      })}
+    </ol>
+    <div inert={busy || !!history.active} className={layout.content}>
     <div className={styles.intro}><div>
       <h2 tabIndex={-1} ref={heading}>{current + 1} / 3 · {['Select items', 'Assign suppliers', 'Review groups'][current]}</h2>
       <p>{props.source === "file" ? "Etsy file · Read locally in this browser" : "Etsy API"} · Whole items only</p>
-    </div>{current > 0 && <Button type="button" onClick={() => move(current - 1)}>Back to {current === 1 ? "items" : "assignments"}</Button>}</div>
+    </div>{current > 0 && !(retry && current === 1) && <Button type="button" onClick={() => move(current - 1)}>Back to {current === 1 ? "items" : "assignments"}</Button>}</div>
+    {error && <p role="alert">{error}</p>}
+    {stale && <p role="alert">The destination changed. Load the current definition and review again.</p>}
     {invalid && <p role="alert">Remove items with unknown quantity before assigning suppliers.</p>}
     <div hidden={current !== 0}>
-      {props.source === "file" ? <FilePicker data={file} rules={[]} disabled={false}
+      {props.source === "file" ? <FilePicker data={file} rules={props.bpConfig?.rules ?? []} disabled={false}
         selected={Object.fromEntries(selected) as Record<string, FileItem>} onToggle={toggle}
-        onLoaded={data => { setFile(data); setSelected(new Map()); setChoices(new Map()); }} onParsing={setParsing}>
+        onLoaded={data => { setFile(data); setSelected(new Map()); setChoices(new Map()); setEdits(new Map()); setServer(undefined); }} onParsing={setParsing}>
         {proceed}
       </FilePicker> : <ItemPickerPanel items={props.items} source="api" review={proceed}>
         {line => <label key={line.transactionId} className={styles.item}>
@@ -78,6 +174,8 @@ function Run(props: Props) {
     </div>
     {current === 1 && <Panel aria-label="Assignments">
       <p role="status">{lines.length} selected · {review.unresolved} unresolved · Overrides apply to this run only.</p>
+      {current === 1 && sheets.some(sheet => sheet.rows.some(row => row.cells.some(cell => cell.issue))) &&
+        <Button onClick={event => event.currentTarget.closest("section[aria-label='Order routing']")?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()}>First correction</Button>}
       {review.rows.map(({ line, supplier, template, templates, message, locked }) => {
         const id = line.transactionId;
         const choice = choices.get(id);
@@ -87,30 +185,77 @@ function Run(props: Props) {
             {message && <strong className={styles.warning} id={`issue-${id}`}>{message}</strong>}
           </div>
           <label className={styles.field}>Supplier<Select aria-label={`Supplier for ${id}`} aria-describedby={message ? `issue-${id}` : undefined}
-            disabled={locked} value={choice?.supplierId ?? ""} onChange={event => choose(id, { supplierId: event.target.value || undefined })}>
+            disabled={locked || !!retry} value={choice?.supplierId ?? ""} onChange={event => choose(id, { supplierId: event.target.value || undefined })}>
             {choice?.supplierId && !review.suppliers.some(option => option.id === choice.supplierId) &&
               <option disabled value={choice.supplierId}>Unavailable override</option>}
             <option value="">Use SKU suffix</option>
             {review.suppliers.map(option => <option key={option.id} value={option.id}>{option.name} ({option.code})</option>)}
           </Select></label>
           <label className={styles.field}>Template<Select aria-label={`Template for ${id}`} aria-describedby={message ? `issue-${id}` : undefined}
-            disabled={locked || !templates?.length} value={template?.currentVersionId ?? ""}
+            disabled={locked || !!retry || !templates?.length} value={template?.currentVersionId ?? ""}
             onChange={event => choose(id, { ...choice, versionId: event.target.value })}>
             {!template && <option value="" disabled>Choose template</option>}
-            {templates?.map(option => <option key={option.id} value={option.currentVersionId}>{option.name} · {option.format.toUpperCase()}</option>)}
+            {templates?.map(option => <option key={option.id} value={option.currentVersionId}>{option.name} · {option.format.toUpperCase()} · {option.currentVersionId}</option>)}
           </Select></label>
-          <Button type="button" aria-label={`Remove ${id}`} onClick={() => toggle(line, false)}>Remove</Button>
+          {!retry && <Button type="button" aria-label={`Remove ${id}`} onClick={() => toggle(line, false)}>Remove</Button>}
         </div>;
       })}
-      <Button type="button" className={styles.primary} disabled={!!review.unresolved} onClick={() => move(2)}>Review groups ({review.groups.length})</Button>
     </Panel>}
-    {current === 2 && <div className={layout.groups}>
-      {review.groups.map(({ supplier, template, lines }) => <Panel key={template.currentVersionId} aria-label={`${supplier.name} / ${template.name}`}>
-        <h3>{supplier.name} · {template.name}</h3>
-        <p>{template.format.toUpperCase()} · {lines.length} items · {lines.reduce((sum, line) => sum + line.quantity, 0)} units</p>
-        {lines.map(line => <div className={styles.rule} key={line.transactionId}><strong>{line.title} × {line.quantity}</strong>
-          <div>Order {line.receiptId} / Item {line.transactionId} · {line.sku || "No SKU"}</div></div>)}
-      </Panel>)}
+    {current > 0 && <div className={layout.groups}>
+      {sheets.map(({ supplier, template, versionId, rows, headers }, index) => {
+        const remote = server?.groups[index]?.versionId === versionId ? server.groups[index] : undefined;
+        const name = `${supplier.name} / ${template.name}`;
+        return <section key={versionId} aria-label={name}>
+          <Table regionLabel={`${name} sheet`} className={styles.previewTable} toolbar={<div>
+            <h3>{supplier.name} · {template.name}</h3>
+            <p>{template.format.toUpperCase()} · {rows.length} items · {rows.reduce((sum, row) => sum + row.line.quantity, 0)} units · Version {versionId}</p>
+            {rows.map(({ line, key }) => <div key={key}>{line.title} × {line.quantity} · Order {line.receiptId} / Item {line.transactionId}
+              {current === 1 && [...edits].filter(([old]) => old !== key && old.startsWith(`${line.transactionId}:`)).map(([old, changes]) =>
+                <details key={old}><summary>Previous version {old.split(":")[1]} · reference only</summary>
+                  {[...changes].map(([position, value]) => <p key={position}>Column {position}: {value}</p>)}</details>)}
+            </div>)}
+          </div>}>
+            <thead><tr>{(remote?.headers ?? headers).map((label, i) => <th scope="col" key={i} aria-label={label || `Blank column ${i + 1}`}>{label}</th>)}</tr></thead>
+            <tbody>{rows.map(({ line, key, cells }, row) => <tr key={key}>{cells.map((cell, i) => {
+              const position = i + 1;
+              const value = current === 2 && manifest && manifest.source !== "etsy"
+                ? manifest.groups[index].rows[row].cells[i] : remote?.grid?.[row]?.[i] ?? cell.value;
+              const problem = remote ? server?.issues.find(issue => issue.transactionId === line.transactionId && issue.position === position)?.code : cell.issue;
+              return <td key={i} className={layout.cell}>{current === 1 && cell.editable ? <>
+                <Textarea aria-label={`${headers[i]} column ${position} for ${line.transactionId}`} rows={2} value={value} aria-invalid={!!problem}
+                  onChange={event => {
+                    const next = new Map(edits);
+                    for (const target of rows) {
+                      if (target.key === key || (cell.shared && target.line.receiptId === line.receiptId)) {
+                        next.set(target.key, new Map(target.changes).set(position, event.target.value));
+                      }
+                    }
+                    setEdits(next);
+                    if (remote) setServer(undefined);
+                  }} />
+                {problem && <strong className={styles.warning}>{problem}</strong>}
+              </> : value}</td>;
+            })}</tr>)}</tbody>
+          </Table>
+        </section>;
+      })}
     </div>}
+    {current === 1 && <Button type="button" className={styles.primary} disabled={blocked || busy} onClick={prepare}>Review groups ({review.groups.length})</Button>}
+    {current === 2 && manifest && !history.active && <Panel>
+      {props.source === "file" && <p>Only selected final rows and required identifiers will be sent. Source facts stay local and cannot be verified by the server. Duplicate membership is checked at save.</p>}
+      <label><Input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Confirm all {sheets.length} groups · {lines.length} items</label>
+      <Button disabled={!confirmed || busy || history.locked} className={styles.primary} onClick={() => history.save(manifest)}>Save files</Button>
+    </Panel>}
+    </div>
+    {history.history(prior => {
+      const failed = sheets.find(sheet => sheet.groupId === prior.groupId)!;
+      setSelected(new Map(failed.rows.map(({ line }) => [line.transactionId, line])));
+      setServer(undefined);
+      setRetry(prior);
+      move(1);
+    })}
+    {!history.locked && (history.active || retry) && <Button disabled={busy} onClick={() => {
+      history.reset(); setRetry(undefined); setSelected(new Map()); setChoices(new Map()); setEdits(new Map()); setServer(undefined); move(0);
+    }}>New selection</Button>}
   </section>;
 }
