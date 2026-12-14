@@ -3,7 +3,10 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { Client } from 'pg';
+import { Client, Pool } from 'pg';
+import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
+import { FulfillmentRepository, exportClaims } from '../src/fulfillment/repository.js';
+import { FulfillmentHistory } from '../src/fulfillment/history.js';
 import { runner } from 'node-pg-migrate';
 import { migrationStatus, migrationsDirectory, runMigrations } from '../scripts/migrations.js';
 import { supplierBootstrap } from './supplier-bootstrap.js';
@@ -16,7 +19,8 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
     assert.equal(owned.port, 55442);
     const control = new Client({ ...database, database: 'etsy_fixture' });
     await control.connect();
-    await control.query('CREATE ROLE app_runtime NOLOGIN; CREATE ROLE app_operator NOLOGIN');
+    const password = randomUUID();
+    await control.query(`CREATE ROLE app_runtime LOGIN PASSWORD '${password}'; CREATE ROLE app_operator NOLOGIN`);
     // strictDatabaseFixture drops the isolated database before this hook runs.
     t.after(async () => {
       try { await control.query('DROP ROLE app_runtime, app_operator'); } finally { await control.end(); }
@@ -36,7 +40,9 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
     await client.query(`INSERT INTO bp_assignments VALUES ('${w}',8,true,9);
       INSERT INTO bp_drafts VALUES ('${w}',gen_random_uuid(),8,4,'{"edit":"Đơn"}');
       INSERT INTO bp_batches(workspace_id,id,draft_id,shop_id,actor_id,confirmation_key,draft_revision,summary,rows,csv)
-        SELECT workspace_id,'${batch}',id,8,'${owner}',gen_random_uuid(),4,'{}','[]','original' FROM bp_drafts;
+        SELECT workspace_id,'${batch}',id,8,'${owner}',gen_random_uuid(),4,
+          jsonb_build_object('id','${batch}','shopId','8','csvSha256',encode(sha256('original'::bytea),'hex')),
+          '[]','original' FROM bp_drafts;
       INSERT INTO bp_export_memberships VALUES ('${w}',8,9007199254740993,1,'${batch}')`);
     await runner({ dbClient: client, dir: migrationsDirectory, direction: 'up', count: 1,
       migrationsTable: 'foundation_migrations', schema: 'public', verbose: false });
@@ -115,10 +121,62 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
         VALUES ('${w}',8,${id},1,'${batch}')`);
       assert.equal((await history(w,'8')).rowCount,4);
     } finally { await client.query('ROLLBACK'); }
+    await t.test('rollback reader authenticates every original and never reclaims a saved line',async () => {
+      const member = randomUUID(), session = randomUUID(), memberSession = randomUUID();
+      await client.query(`CREATE SCHEMA auth;
+        CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,not_after timestamptz);
+        INSERT INTO auth.sessions VALUES ('${session}','${owner}',NULL),('${memberSession}','${member}',NULL);
+        INSERT INTO profiles(user_id,display_name) VALUES ('${member}','Member');
+        INSERT INTO memberships(workspace_id,user_id,role_code,status) VALUES ('${w}','${member}','member','active');
+        INSERT INTO etsy_connections(id,workspace_id,app_ref,intended_shop_id,etsy_user_id,shop_id,state)
+          VALUES (gen_random_uuid(),'${w}','synthetic',8,1,8,'active')`);
+      const pool = new Pool({...database,user:'app_runtime',password});
+      const db = new AppDatabase(pool), repo = new FulfillmentRepository(w,db);
+      const reader = new FulfillmentHistory(repo), signal = new AbortController().signal;
+      const identity = {userId:owner,sessionId:session,email:'owner@example.invalid'};
+      const download = () => reader.original(identity,'output',output,signal);
+      try {
+        const bytes = Buffer.from('Name\r\nĐơn\r\n');
+        assert.deepEqual(await download(),{bytes,filename:'saved.csv',contentType:'text/csv',
+          size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
+        const legacy = await reader.original(identity,'legacy',batch,signal);
+        assert.deepEqual(legacy.bytes,Buffer.from('original'));
+        assert.equal(legacy.sha256,createHash('sha256').update('original').digest('hex'));
+        await assert.rejects(reader.detail(identity,batch,signal),{code:'forbidden'});
+        await assert.rejects(reader.file(identity,batch,signal),{code:'forbidden'});
+        await assert.rejects(reader.file(identity,output,signal),{code:'not_found'});
+        await assert.rejects(reader.original(identity,'output',batch,signal),{code:'not_found'});
+        await assert.rejects(repo.transaction(identity,signal,c => repo.scope(c,'8')),{code:'forbidden'});
+        const claims = await repo.transaction(identity,signal,c => exportClaims(c,w,'8',[max,'9007199254740993']));
+        assert.equal(claims.get(max),null);
+        assert.equal(claims.get('9007199254740993'),batch);
+        await assert.rejects(pool.query(`INSERT INTO app_private.bp_export_memberships
+          (workspace_id,shop_id,transaction_id,receipt_id,batch_id) VALUES ($1,8,$2,1,$3)`,[w,max,batch]),{code:'23505'});
+        await assert.rejects(reader.original({...identity,userId:member,sessionId:memberSession},'output',output,signal),{code:'forbidden'});
+        await assert.rejects(new FulfillmentHistory(new FulfillmentRepository(later,db))
+          .original(identity,'output',output,signal),{code:'forbidden'});
+        const corrupt = randomUUID(), draft = randomUUID();
+        await client.query(`UPDATE etsy_connections SET shop_id=9,intended_shop_id=9;
+          INSERT INTO bp_drafts VALUES ('${w}','${draft}',9,1,'{}');
+          INSERT INTO bp_batches(workspace_id,id,draft_id,shop_id,actor_id,confirmation_key,draft_revision,summary,rows,csv)
+            VALUES ('${w}','${corrupt}','${draft}',9,'${owner}',gen_random_uuid(),1,
+              jsonb_build_object('csvSha256',repeat('0',64)),'[]','damaged');
+          INSERT INTO bp_export_memberships(workspace_id,shop_id,transaction_id,receipt_id,batch_id)
+            VALUES ('${w}',9,77,1,'${corrupt}')`);
+        await assert.rejects(reader.original(identity,'legacy',corrupt,signal),{code:'dependency_unavailable'});
+        await assert.rejects(download(),{code:'not_found'});
+        await assert.rejects(reader.original(identity,'legacy',batch,signal),{code:'not_found'});
+        await client.query("UPDATE etsy_connections SET shop_id=8,intended_shop_id=8,state='disconnected'");
+        await assert.rejects(download(),{code:'reconnect_required'});
+        await client.query("UPDATE etsy_connections SET state='active'; DELETE FROM auth.sessions");
+        await assert.rejects(download(),{code:'unauthenticated'});
+      } finally { await pool.end(); }
+    });
     await client.query('SET ROLE app_runtime');
     assert.deepEqual((await history(w,'8')).rows.map(row => row.bytes),[Buffer.from('original'),Buffer.from('Name\r\nĐơn\r\n')]);
     await assert.rejects(client.query('SELECT id FROM suppliers'), { code:'42501' });
     assert.deepEqual((await client.query(`SELECT transaction_id,output_id,quantity FROM bp_export_memberships ORDER BY transaction_id`)).rows,
-      [{transaction_id:'9007199254740993',output_id:null,quantity:null},{transaction_id:max,output_id:output,quantity:2}]);
+      [{transaction_id:'77',output_id:null,quantity:null},{transaction_id:'9007199254740993',output_id:null,quantity:null},
+        {transaction_id:max,output_id:output,quantity:2}]);
   });
 }
