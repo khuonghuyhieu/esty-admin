@@ -8,8 +8,16 @@ export async function exportSupplierFiles(page) {
   const field = name => page.getByRole("textbox", { name, exact: true });
   await page.goto("/fulfillment");
   await button("Create export").click();
-  await page.getByRole("radio", { name: "Supplier files" }).check();
-  await page.getByRole("radio", { name: "Import Etsy file" }).check();
+  const supplierFiles = page.getByRole("radio", { name: "Supplier files" });
+  await expect(supplierFiles).toBeEnabled();
+  await expect(page.getByRole("radio", { name: "BurgerPrints CSV" })).toBeChecked();
+  // Switching editors replaces the radio node. Assert the new editor's selection.
+  await supplierFiles.click();
+  await expect(page.getByText("Connected Etsy shop 8", { exact: true })).toBeVisible();
+  await expect(supplierFiles).toBeChecked();
+  const importFile = page.getByRole("radio", { name: "Import Etsy file" });
+  await expect(importFile).toBeEnabled();
+  await importFile.check();
   await page.locator('input[type="file"]').setInputFiles({ name: "mixed.csv", mimeType: "text/csv", buffer: Buffer.from([
     "Order ID,Transaction ID,Item Name,Quantity,Sale Date,SKU,Ship Name,Ship Address1,Ship City,Ship Zipcode,Ship State,Ship Country",
     "8042,501,Local Tee,5,09/03/2026,TEE-BP,Synthetic,Test St,Boston,02108,MA,US",
