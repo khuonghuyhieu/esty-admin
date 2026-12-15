@@ -212,6 +212,19 @@ function receiptMembers(zip, approvedZip, expectedDirectories, acceptsFile, diag
   if (hash(canonical(inventory)) !== inventoryLine.trim()) refuse();
   return { files, directories, archiveDigest: hash(compressed), inventoryDigest: inventoryLine.trim() };
 }
+export function supplierMaintenanceReceipts(zip, diagnostics) {
+  const report = 'migration-reports/3daa09a1-096b-4ec9-b8c5-43b38f9b5209.json';
+  const names = new Set([report, 'migration-authorized.json', 'migration-outcome.json',
+    'migration-reserving.json', 'migration-started.json',
+    ...Array.from({ length: 5 }, (_, i) => `release-outcome-000${i}.json`)]);
+  const { files } = receiptMembers(zip, supplierReceiptDigest, ['', 'migration-reports'], name => names.has(name), diagnostics);
+  if (files.size !== names.size) refuse();
+  const json = name => JSON.parse(files.get(name).bytes.toString('utf8'));
+  return { report: json(report), authorization: json('migration-authorized.json'),
+    outcome: json('migration-outcome.json'), terminal: json('release-outcome-0004.json') };
+}
+export const supplierReceiptDigest = '34d76cdcf89621389a52cd67c66f73acf389ffe0846b6b09b75279a2de85c136';
+
 export function validateFailedReplacementReceiptArchive(zip, diagnostics) {
   const proof = receiptMembers(zip, failedReplacementDispatch.zipDigest, ['', 'continuation'], () => false, diagnostics);
   if (proof.files.size !== 0 || proof.archiveDigest !== failedReplacementDispatch.archiveDigest

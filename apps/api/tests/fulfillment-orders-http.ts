@@ -136,20 +136,30 @@ export async function ordersHttp(admin: Client, repo: FulfillmentRepository, ide
     const bpKey = await call('operation-keys', { shopId: '8' });
     const bpBody = { ...bpKey, shopId: '8', source: 'csv', connectionRevision: 1, groups: [{ ...bp, supplierRevision: 1,
       configurationRevision: 1, assignmentRevision: 1, groupId: 'bp', gridDigest: gridDigest(bpLayout.headers, [cells]),
-      rows: [{ receiptId: '19', transactionId: '201', quantity: 5, cells }] }] };
-    const bpOutput = (await call('operations', bpBody)).groups[0].outputId;
+      rows: [{ receiptId: '19', transactionId: '201', quantity: 5, cells }] },
+    { ...binding, versionId: xlsx, groupId: 'art', gridDigest: gridDigest(['Units'], [['2']]),
+      rows: [{ receiptId: '19', transactionId: '203', quantity: 2, cells: ['2'] }] }] };
+    const confirmed = await call('operations', bpBody);
+    assert.deepEqual(confirmed.groups.map((group: { state: string }) => group.state), ['saved', 'saved']);
+    const bpOutput = confirmed.groups[0].outputId, artOutput = confirmed.groups[1].outputId;
+    const workbook = await fetch(`${base}outputs/${artOutput}/file`, { headers });
+    const workbookBytes = Buffer.from(await workbook.arrayBuffer());
+    assert.equal(workbook.headers.get('x-content-sha256'), createHash('sha256').update(workbookBytes).digest('hex'));
+    assert.match(Buffer.from(unzipSync(workbookBytes)['xl/worksheets/sheet1.xml']!).toString(), />2<\/t>/);
     const original = serializeCsv(bpRows([cells]));
     assert.deepEqual(Buffer.from(await (await fetch(`${base}outputs/${bpOutput}/file`, { headers })).arrayBuffer()), original);
-    const legacyId = randomUUID(), draftId = randomUUID();
     cells[44] = '202';
-    const legacyRows = bpRows([cells]), csv = serializeCsv(legacyRows);
-    await admin.query(`INSERT INTO bp_drafts VALUES ($1,$2,8,1,'{}')`, [repo.workspaceId, draftId]);
-    await admin.query(`INSERT INTO bp_batches(workspace_id,id,draft_id,shop_id,actor_id,confirmation_key,draft_revision,summary,rows,csv)
-      VALUES($1,$2,$3,8,$4,gen_random_uuid(),1,$5,$6,$7)`, [repo.workspaceId, legacyId, draftId, identity.userId,
-      { csvSha256: createHash('sha256').update(csv).digest('hex') }, JSON.stringify(legacyRows), csv]);
-    await admin.query(`INSERT INTO bp_export_memberships(workspace_id,shop_id,transaction_id,receipt_id,batch_id)
-      VALUES($1,8,202,19,$2)`, [repo.workspaceId, legacyId]);
-    await admin.query('UPDATE bp_assignments SET enabled=false,revision=revision+1');
+    const csv = serializeCsv(bpRows([cells]));
+    const legacyRequest = { shopId: '8', expectedConfigurationRevision: 1, idempotencyKey: randomUUID(),
+      rows: [{ receiptId: '19', transactionId: '202', values: { ...values, AS: '202' } }] };
+    const { id: legacyId, csvSha256 } = await call('file-exports', legacyRequest);
+    assert.equal(csvSha256, createHash('sha256').update(csv).digest('hex'));
+    for (const transactionId of ['201', '202', '203']) {
+      const conflict = await call('file-exports', { ...legacyRequest, idempotencyKey: randomUUID(),
+        rows: [{ receiptId: '19', transactionId, values: { ...values, AS: transactionId } }] }, 409);
+      assert.equal(conflict.code, 'already_exported');
+    }
+    await call('suppliers/bp/assignment', { shopId: '8', enabled: false, expectedRevision: 1 }, 200, 'PUT');
     const legacy = await call(`outputs/${legacyId}`);
     assert.equal(legacy.output.kind, 'legacy');
     assert.deepEqual(legacy.rows[0].cells, cells);
@@ -158,8 +168,18 @@ export async function ordersHttp(admin: Client, repo: FulfillmentRepository, ide
     const unseen = await call('operation-keys', { shopId: '8' });
     assert.equal((await call(`operations/${unseen.operationId}/close-unseen`, { shopId: '8' })).state, 'closed');
     await call('operations', { ...fileRequest, ...unseen }, 409);
+    // Stop initiating work. Read back durable outcomes, including keys whose responses could have been lost.
+    const receipts = await call('operations?shopId=8&limit=100');
+    assert.deepEqual(await call(`operations/${bpKey.operationId}`), confirmed);
     await admin.query(`UPDATE memberships SET role_code='member' WHERE user_id=$1`, [identity.userId]);
     await call(`outputs/${outputId}/file`, undefined, 403);
     await call('operations', request, 403);
+    return { receipts, originals: [
+      { kind: 'output', id: outputId, bytes, transactions: ['101', '102', '103', '104'] },
+      { kind: 'output', id: mixed.groups[1].outputId, bytes: Buffer.from('Units\r\n3\r\n'), transactions: ['105'] },
+      { kind: 'output', id: bpOutput, bytes: original, transactions: ['201'] },
+      { kind: 'output', id: artOutput, bytes: workbookBytes, transactions: ['203'] },
+      { kind: 'legacy', id: legacyId, bytes: csv, transactions: ['202'] },
+    ] as const };
   } finally { await app.close(); }
 }

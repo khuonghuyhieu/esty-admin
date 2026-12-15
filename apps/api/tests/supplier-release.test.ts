@@ -1,15 +1,16 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { once } from 'node:events';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { runner } from 'node-pg-migrate';
-import { Pool } from 'pg';
+import { PostgresProbe } from '../src/connectivity/adapters/postgres.js';
 import { migrationsDirectory, runMigrations } from '../scripts/migrations.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
-import { FulfillmentRepository } from '../src/fulfillment/repository.js';
+import { exportClaims, FulfillmentRepository } from '../src/fulfillment/repository.js';
+import { FulfillmentHistory } from '../src/fulfillment/history.js';
 import { readOwnedEtsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
 import { ordersApplication, ordersHttp } from './fulfillment-orders-http.js';
 
@@ -20,6 +21,7 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
   assert.match((await admin.query('SHOW server_version')).rows[0].server_version, /^17\./);
   const password = randomUUID(), workspace = randomUUID(), remainingOwner = randomUUID();
   const owner = { userId: randomUUID(), sessionId: randomUUID(), email: 'owner@example.invalid' };
+  const recoveryOwner = { userId: remainingOwner, sessionId: randomUUID(), email: 'recovery@example.invalid' };
   await admin.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}'; CREATE ROLE app_operator LOGIN NOINHERIT`);
   const seven = expectedMigrations.slice(0, 7);
   const baseline = await runner({ dbClient: admin, dir: migrationsDirectory, direction: 'up', count: 7,
@@ -33,12 +35,16 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
       VALUES ('${workspace}',gen_random_uuid(),repeat('a',64),'Synthetic');
     INSERT INTO memberships(workspace_id,user_id,role_code,status) VALUES
       ('${workspace}','${owner.userId}','owner','active'),('${workspace}','${remainingOwner}','owner','active');
-    INSERT INTO auth.sessions(id,user_id) VALUES ('${owner.sessionId}','${owner.userId}');
+    INSERT INTO auth.sessions(id,user_id) VALUES ('${owner.sessionId}','${owner.userId}'),
+      ('${recoveryOwner.sessionId}','${recoveryOwner.userId}');
     INSERT INTO etsy_connections(id,workspace_id,app_ref,intended_shop_id,etsy_user_id,shop_id,state,revision,next_version,active_version)
       VALUES(gen_random_uuid(),'${workspace}','synthetic_bp',8,7,8,'active',1,2,1);
     INSERT INTO bp_assignments VALUES ('${workspace}',8,true,1);
     COMMIT`);
-  const pool = new Pool({ ...database, user: 'app_runtime', password, max: 3 });
+  const runtime = { ...database, user: 'app_runtime', password };
+  const writer = new PostgresProbe(runtime);
+  const { pool } = writer;
+  const originals: { kind: 'legacy' | 'output'; id: string; bytes: Buffer; transactions: readonly string[] }[] = [];
   try {
     assert.equal((await pool.query('SELECT current_user')).rows[0].current_user, 'app_runtime');
     await assert.rejects(pool.query('SELECT id FROM app_private.supplier_operations'), { code: '42501' });
@@ -47,6 +53,8 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
     assert.deepEqual(report.before, seven);
     assert.deepEqual(report.attempted.map(m => m.name), ['1796860800002-bp-bootstrap-reader', '1796860800003-supplier-writers']);
     assert.deepEqual(report.after, expectedMigrations);
+    assert.equal(report.after.length, 9);
+    assert.equal(await writer.check(), 'current');
     const replay = await runMigrations(database);
     assert.equal(replay.result, 'success');
     assert.deepEqual(replay.attempted, []);
@@ -172,10 +180,68 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
       const result = await json('operations', 'POST', save);
       assert.equal(result.groups[0].state, 'saved');
       assert.deepEqual(await json('operations', 'POST', save), result);
-      assert.equal(await (await request(`outputs/${result.groups[0].outputId}/file`)).text(), 'Units,Note\r\n3,Edited\r\n');
+      const id = result.groups[0].outputId;
+      const bytes = Buffer.from(await (await request(`outputs/${id}/file`)).arrayBuffer());
+      assert.equal(bytes.toString(), 'Units,Note\r\n3,Edited\r\n');
+      originals.push({ kind: 'output', id, bytes, transactions: ['301'] });
     } finally { await app.close(); }
     // Exercise mixed outcomes, XLSX, BP and legacy originals, replay and revoked Owner access on the same runtime pool.
     const binding = { supplierId, versionId: units, supplierRevision: 1, assignmentRevision: 1, configurationRevision: 1 };
-    await ordersHttp(admin, new FulfillmentRepository(workspace, new AppDatabase(pool)), owner, binding, definition);
-  } finally { await pool.end(); }
+    const frozen = await ordersHttp(admin, new FulfillmentRepository(workspace, new AppDatabase(pool)), owner, binding, definition);
+    originals.push(...frozen.originals);
+    // Local traffic freeze: both Nest listeners are closed, all requests awaited. Never switch on an unknown result.
+    assert.equal(frozen.receipts.nextCursor, null);
+    const saved = new Set<string>();
+    for (const receipt of frozen.receipts.items) {
+      if (receipt.state === 'closed') continue;
+      assert.ok(receipt.groups?.length, 'unreserved key must be reconciled before cutover');
+      for (const group of receipt.groups) {
+        if (group.state === 'saved') saved.add(group.outputId);
+        else assert.equal(group.state, 'failed', 'pending group must be reconciled before cutover');
+      }
+    }
+    assert.deepEqual(saved, new Set(originals.filter(file => file.kind === 'output').map(file => file.id)));
+    const unresolved = await pool.query(`SELECT o.id FROM app_private.supplier_operations o
+      LEFT JOIN app_private.supplier_groups g ON (g.workspace_id,g.operation_id)=(o.workspace_id,o.id)
+      WHERE o.workspace_id=$1 AND (o.state='issued' OR (o.state='reserved' AND (g.state IS NULL OR g.state='pending')))`, [workspace]);
+    assert.deepEqual(unresolved.rows, []);
+  } finally { await writer.onModuleDestroy(); }
+
+  await t.test('strict-nine compatibility reader recovers all originals and exclusions after writer disposal', async () => {
+    const reader = new PostgresProbe(runtime);
+    const database = new AppDatabase(reader.pool);
+    const repo = new FulfillmentRepository(workspace, database);
+    const history = new FulfillmentHistory(repo);
+    const signal = new AbortController().signal;
+    try {
+      assert.equal(await reader.check(), 'current');
+      assert.equal((await reader.pool.query('SELECT current_user')).rows[0].current_user, 'app_runtime');
+      const expected = new Map<string, string | null>();
+      const parents = new Map<string, string>();
+      for (const file of originals) {
+        const recovered = await history.original(recoveryOwner, file.kind, file.id, signal);
+        assert.deepEqual(recovered.bytes, file.bytes);
+        assert.equal(recovered.sha256, createHash('sha256').update(file.bytes).digest('hex'));
+        await assert.rejects(history.original(owner, file.kind, file.id, signal), { code: 'forbidden' });
+        for (const id of file.transactions) {
+          assert.ok(!parents.has(id));
+          parents.set(id, file.id);
+          expected.set(id, file.kind === 'legacy' ? file.id : null);
+        }
+      }
+      await repo.transaction(recoveryOwner, signal, async client => {
+        const { shop_id } = await repo.connectedShop(client);
+        assert.equal(shop_id, '8');
+        assert.deepEqual(await exportClaims(client, workspace, shop_id, [...expected.keys(), '204']), expected);
+        const claims = await client.query(`SELECT transaction_id,coalesce(batch_id,output_id) AS parent
+          FROM app_private.bp_export_memberships WHERE workspace_id=$1 AND shop_id=$2`, [workspace, shop_id]);
+        assert.deepEqual(new Map(claims.rows.map(row => [row.transaction_id, row.parent])), parents);
+      });
+      await admin.query('DELETE FROM auth.sessions WHERE id=$1', [recoveryOwner.sessionId]);
+      await assert.rejects(history.original(recoveryOwner, originals[0]!.kind, originals[0]!.id, signal), { code: 'unauthenticated' });
+    } finally {
+      database.onModuleDestroy();
+      await reader.onModuleDestroy();
+    }
+  });
 });
