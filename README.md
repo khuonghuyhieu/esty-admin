@@ -4,6 +4,8 @@
 
 ## Supplier seven-to-nine bridge (one maintenance release)
 
+Do not rerun maintenance run `49363454044` or change journal `8545387839`. Its failed `lock/order` report recorded no SQL attempts and unchanged seven. Reconfirm exact seven and ACLs, then independently approve a fresh controller, checked artifact and packet against bridge record `8544642516`. Obtain new compatibility and recovery approvals for this window; neither prior digest may be reused. Reservation requires the original GitHub receipt and unchanged evidence. Stop on expiry, drift or another unresolved intent. Only the accepted successor carries this disposition; subsequent strict-nine releases verify that carrier without relying on expired Actions artifacts.
+
 Verify exact strict seven and its accepted deployment lineage first. This source packages strict nine. Install the bridge only from its independently approved historical seven-entry artifact, never from this build. For a separately approved **BE Deploy** (protected main, current schema only, no SQL), use the existing selectors below in their respective configuration stores, not as a migration command:
 
 ```sh

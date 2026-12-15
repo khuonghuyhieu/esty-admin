@@ -11,7 +11,7 @@ import type { RoutineSchema } from './ci-migrations.js';
 import { validateReleaseRequest } from './ci-delivery.js';
 import type { ReleaseDiagnostics, ReleaseRequest } from './ci-delivery.js';
 import { historicalHandoffDigest, historicalRecordId, historicalSnapshot, proveHistoricalHandoff, proveFailedAuthorizations,
-  historicalMetadataReadback, proveCompletedRecovery } from './historical-release.js';
+  historicalMetadataReadback, proveCompletedRecovery, proveSupplierStop } from './historical-release.js';
 import type { FailedAuthorizationAdmission, HistoricalAdmission, HistoricalItem, HistoricalIo } from './historical-release.js';
 import { stoppedEtsyContinuation, stoppedReadinessContinuation, committedEtsyContinuation, isFailedReplacementReservation,
   manualGithubIo, validateAuthorizationProducerArchive, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
@@ -607,7 +607,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
             && canonical(committed.status) === canonical(held.committed.statuses[0]), 'Committed SQL incident is absent or changed.');
         } else if (held?.committed) throw new Error('Committed SQL disposition requires its exact promote-only recovery route.');
       } else if (held) throw new Error('Held admission requires its separately typed continuation request.');
-      const remaining = held ? before.filter(item => item.entry.id !== heldEtsyIncident.journal
+      const unresolved = held ? before.filter(item => item.entry.id !== heldEtsyIncident.journal
         && (!held.stopped || item.entry.id !== stoppedEtsyContinuation.journal)
         && (!held.readinessStopped || item.entry.id !== stoppedReadinessContinuation.journal)
         && (!held.committed || item.entry.id !== committedEtsyContinuation.journal)) : before;
@@ -620,11 +620,14 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         'A previous delivery outcome is unresolved; owner reconciliation is required.');
       }
       const proofIo = manualGithubIo(credentials.github, signal, transport, diagnostics?.trace);
+      const stop = await proveSupplierStop(unresolved, approvedRequest, proofIo, signal);
+      const remaining = stop ? unresolved.filter(item => item !== stop.origin) : unresolved;
       const completed = historical && approvedRequest && ['current-schema-only', 'team-bridge-install', 'versioned-migration'].includes(approvedRequest.mode)
         ? await proveCompletedRecovery(remaining, approvedRequest, proofIo, signal) : undefined;
       predicate('reservation.fulfillment-complete-lineage',
         !transition
           || (historical && completed !== undefined), 'Registered fulfillment release requires the complete accepted lineage.');
+      if (stop && !completed) throw new Error('Supplier recovery requires complete historical lineage.');
       const refused = historical && approvedRequest
         ? await proveFailedAuthorizations(remaining, artifact, proofIo, signal, completed) : new Map<number, FailedAuthorizationAdmission>();
       const noEffectDispositions = [...refused.values()].filter(proof => !proof.consumed).map(proof => proof.marker);
@@ -656,6 +659,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
           await admission.recheck();
           await completed?.recheck();
           for (const proof of refused.values()) await proof.recheck();
+          await stop?.recheck();
           for (const item of before.filter(item => historicalRecordId(item.entry.id))) {
             diagnostics?.trace?.event('reservation.prior-record', 'passed', 'verified-historical-handoff', { actualId: String(item.entry.id) });
           }
@@ -688,6 +692,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
               ...(approvedRequest ? { releaseRequest: approvedRequest } : {}),
               ...(held ? { heldContinuation: continuationMarker(approvedRequest!.continuation!) } : {}),
               ...(admission ? { historicalHandoff: admission.marker } : {}),
+              ...(stop?.marker ? { supplierStop: stop.marker } : {}),
               ...(noEffectDispositions.length ? { noEffectDispositions } : {}),
               ...(schema?.strictPacketDigest ? { migrationPacket: schema.strictPacketDigest }
                 : schema?.migration ? { migrationPacket: schema.migration.digest } : {}) } }) }, 201));
