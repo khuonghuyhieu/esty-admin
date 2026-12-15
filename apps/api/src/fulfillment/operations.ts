@@ -5,7 +5,8 @@ import { etsyId } from '../etsy/provider.js';
 import { list, text } from './configuration.js';
 import type { Definition, Edit, Facts } from './definitions.js';
 import { compileProjection } from './projection.js';
-import { renderCsv } from './render.js';
+import { renderBpCsv, renderCsv, renderXlsx } from './render.js';
+import { bpDefinition, bpRows } from './order-bp.js';
 import { gridDigest, planRefresh, runDigest, type RefreshWindow, type RunGroup, type RunPreview } from './runs.js';
 
 // Pure decisions over locked snapshots, not a store. The adapter must renew Owner/shop
@@ -34,10 +35,8 @@ type Reserved = Key & Readonly<{
 export type Operation = (Key & { readonly state: 'issued' | 'closed' }) | Reserved;
 
 const responseLimit = 2 * 1024 * 1024;
-export class OperationSizeError extends Error {
-  readonly status = 413;
-  readonly code = 'too_large';
-  constructor(readonly limit: 'request' | 'preview' | 'receipt' | 'output') { super(limit); }
+export class OperationSizeError extends AppError {
+  constructor(readonly limit: 'request' | 'preview' | 'receipt' | 'output') { super('too_large'); }
 }
 
 function hash(value: unknown) {
@@ -104,7 +103,7 @@ function parseRequest(value: unknown, wireBytes: number) {
   const groups = list(body.groups, 20).map(input => {
     const group = record(input, [...fields, 'retryOf'], fields);
     const groupId = text(group.groupId, 2048), digest = text(group.gridDigest, 64);
-    if (labels.has(groupId) || !/^[a-f0-9]{64}$/.test(digest)) throw new AppError('invalid_request');
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(groupId) || labels.has(groupId) || !/^[a-f0-9]{64}$/.test(digest)) throw new AppError('invalid_request');
     labels.add(groupId);
     const prior = group.retryOf === undefined ? undefined : record(group.retryOf, ['operationId', 'groupId']);
     const retryOf = prior && { operationId: uuid(prior.operationId), groupId: text(prior.groupId, 2048) };
@@ -132,6 +131,9 @@ function validateFile(version: Version, rows: Row[], digest: string) {
   const { definition, versionId } = version;
   const headers = definition.columns.map(column => column.label);
   if (gridDigest(headers, rows.map(row => row.cells)) !== digest) stale();
+  if (definition === bpDefinition && rows.some(row => !row.cells[14]!.startsWith('https://') || !row.cells[16]!.startsWith('https://'))) {
+    throw new AppError('invalid_export');
+  }
   const edits: Edit[] = [];
   const facts: Facts[] = rows.map(({ receiptId, transactionId, quantity, cells }) => {
     const values: Record<string, string> = { receiptId, transactionId, quantity: String(quantity) };
@@ -190,7 +192,9 @@ export function reserveOperation(scope: Scope, snapshot: Operation | undefined, 
     const preview = run?.groups[index];
     const binding = file ?? preview ?? stale();
     const version = currentVersion(current, binding);
-    if (version.definition.format !== 'csv') throw new AppError('invalid_export');
+    if (version.definition.format !== 'csv' && !(version.definition.format === 'xlsx' && version.definition.sheet)) {
+      throw new AppError('invalid_export');
+    }
     if (preview && (preview.groupId !== groupId || preview.gridDigest !== gridDigest
       || preview.templateRevision !== version.templateRevision)) stale();
     if (file) validateFile(version, file.rows, gridDigest);
@@ -250,7 +254,7 @@ type Commit = {
 // Re-read the locked attempt after I/O. Insert the returned original, memberships
 // and saved receipt in ONE transaction only when bytes are returned. On a unique
 // race roll back, re-read the winner and only then record a definite conflict.
-export function commitCsvGroup(scope: Scope, op: Reserved, groupId: string, input: Commit) {
+export function commitGroup(scope: Scope, op: Reserved, groupId: string, input: Commit) {
   let bytes: Buffer | undefined;
   const operation = transition(scope, op, groupId, group => {
     const { current, refresh, now } = input;
@@ -268,11 +272,11 @@ export function commitCsvGroup(scope: Scope, op: Reserved, groupId: string, inpu
         line.transactionId !== rows[i]?.transactionId)) stale();
     }
     const { definition } = version;
-    if (definition.format !== 'csv') throw new AppError('invalid_export');
     const headers = definition.columns.map(column => column.label), grid = rows.map(row => row.cells);
     if (gridDigest(headers, grid) !== group.gridDigest || identities(scope, rows) !== group.identityDigest) stale();
     if (rows.some(row => input.memberships.has(row.transactionId))) return { state: 'failed', code: 'already_exported' };
-    bytes = renderCsv(headers, grid);
+    bytes = definition === bpDefinition ? renderBpCsv(bpRows(grid))
+      : definition.format === 'csv' ? renderCsv(headers, grid) : renderXlsx(headers, grid, definition.sheet!);
     return { state: 'saved', outputId: uuid(input.outputId) };
   });
   return { operation, bytes };
