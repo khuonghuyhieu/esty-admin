@@ -7,6 +7,7 @@ import type { VerifiedArtifact } from './artifact.js';
 import { verifyActivationArtifact } from './activation-journal.js';
 import type { ActivationPacket } from './activation-journal.js';
 import { failedPreflightProof, validateRetainedArtifactArchive, validateAuthorizationProducerArchive,
+  supplierMaintenanceReceipts, supplierReceiptDigest,
   validateAuthorizationReceiptArchive, completedEtsyRecovery, matchesPinnedHistoricalRun } from './activation-preflight-disposition.mjs';
 import { retainedActivation, retainedHistoricalArchive } from './activation-retained.mjs';
 import { extractRoutineBundle, verifyRoutineBundle } from './routine-retained.mjs';
@@ -314,6 +315,112 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
     catch (cleanup) { throw new AggregateError([cause, cleanup], 'Historical handoff proof and temporary evidence cleanup failed.', { cause }); }
     throw cause;
   }
+}
+
+const supplierStop = Object.freeze({
+  version: 1, kind: 'supplier-79-lock-order-not-started', journal: 8545387839,
+  recordDigest: '8119872ea1a2dbe66d26cac81eb45b50b82b1c63cb407f522ca97a7c976db754',
+  statusesDigest: '1d7f30a6b21ef4de6718aa46fb7cd5fd251c2cb4d3c0577c4a0dc28c8f1089fb',
+  jobsDigest: '1d93842cc1d91f43411f0ce80f51079477cd3ad4ac9863892d219ec4d860ad63',
+  receiptArtifact: 16797456093, receiptZipDigest: supplierReceiptDigest,
+});
+
+// Only this origin can retain the bridge without advancing it. The ordinary
+// handoff verifier still checks the bridge, carrier and every subsequent link.
+export async function proveSupplierStop(items: HistoricalItem[], request: ReleaseRequest | undefined,
+  io: HistoricalIo, signal: AbortSignal) {
+  const pin = supplierStop, origins = items.filter(row => row.entry.id === pin.journal);
+  const carriers = items.filter(row => row.entry.payload && typeof row.entry.payload === 'object'
+    && Object.hasOwn(row.entry.payload, 'supplierStop'));
+  if (!origins.length && !carriers.length) return undefined;
+  const origin = origins[0], carrier = carriers[0];
+  requireProof(!!request && !!origin && origins.length === 1 && carriers.length <= 1, 'supplier-stop-unique');
+  const index = items.indexOf(origin);
+  requireProof(items[index + 1]?.entry.id === 8544642516 && (carrier ? items[index - 1] === carrier : index === 0),
+    'supplier-stop-order');
+  const { proofIo, recheck } = historicalMetadataReadback(io, signal);
+  const record = await proofIo.read(`/deployments/${pin.journal}`);
+  const statuses = await proofIo.read(`/deployments/${pin.journal}/statuses?per_page=100`);
+  requireProof(equal(record, origin.entry) && sha256(canonical(record)) === pin.recordDigest
+    && Array.isArray(statuses) && statuses.length === 1 && equal(statuses[0], origin.status)
+    && sha256(canonical(statuses)) === pin.statusesDigest, 'supplier-stop-immutable');
+  const p = object(origin.entry.payload);
+  const old = validateReleaseRequest(p.releaseRequest, { version: 1, requestDigest: p.requestDigest });
+  const payload = carrier ? object(carrier.entry.payload) : undefined;
+  const next = payload ? validateReleaseRequest(payload.releaseRequest, { version: 1, requestDigest: payload.requestDigest })
+    : validateReleaseRequest(request, { version: 1, requestDigest: sha256(canonical(request)) });
+  requireProof(next.mode === 'versioned-migration' && next.migration !== null && next.target === old.target
+    && equal(next.schema, old.schema) && equal(next.migration.predecessor, old.migration!.predecessor)
+    && next.migration.packetDigest !== p.migrationPacket
+    && next.migration.compatibilityApproval !== old.migration!.compatibilityApproval
+    && next.migration.recoveryApproval !== old.migration!.recoveryApproval
+    && next.controller.run !== old.controller.run
+    && next.controller.revision !== old.controller.revision && next.controller.tree !== old.controller.tree
+    && next.producer.revision === next.controller.revision && next.producer.tree === next.controller.tree
+    && next.producer.run !== old.producer.run && next.producer.run !== next.controller.run
+    && next.artifactId !== old.artifactId && next.artifactDigest !== old.artifactDigest
+    && next.sourceDigest !== old.sourceDigest, 'supplier-stop-fresh-successor');
+  if (carrier && payload) {
+    requireProof(equal(payload.supplierStop, pin) && equal(payload.historicalHandoff, p.historicalHandoff)
+      && carrier.status.state === 'success' && positive(carrier.entry.id)
+      && request.mode === 'current-schema-only' && request.target === old.target && !request.schemaCompatibility
+      && equal(request.schema.before, old.schema.target) && equal(request.schema.target, old.schema.target),
+    'supplier-stop-consumed');
+    const remote = await proofIo.read(`/deployments/${carrier.entry.id}`);
+    const history = await proofIo.read(`/deployments/${carrier.entry.id}/statuses?per_page=100`);
+    const accepted = String(carrier.status.description), id = accepted.slice('accepted:'.length);
+    requireProof(equal(remote, carrier.entry) && /^accepted:dpl_[A-Za-z0-9]{1,124}$/.test(accepted)
+      && Array.isArray(history) && history.length === 6 && equal(history[0], carrier.status)
+      && history.every((status, i) => status.state === (i ? 'in_progress' : 'success')
+        && status.log_url === `https://github.com/${next.repository}/actions/runs/${next.controller.run}`
+        && status.environment_url === 'https://api.lovora.us' && positive(status.id) && (!i || status.id < history[i - 1].id))
+      && /^migration_committed:[a-f0-9]{64}$/.test(history[4].description)
+      && equal(history.map(row => row.description), [accepted, `promoting:${id}`, `ack:${id}`,
+        'create_intent_unknown_until_acknowledged', history[4].description, `migration_intent:${next.migration.packetDigest}`]),
+    'supplier-stop-carrier-history');
+    return { origin, recheck };
+  }
+  const base = `/actions/runs/${old.controller.run}`;
+  const run = object(await proofIo.read(base));
+  requireProof(run.id === 49363454044 && run.workflow_id === 404086547 && run.path === '.github/workflows/be-delivery.yml'
+    && run.head_sha === old.controller.revision && run.head_branch === 'main' && run.run_attempt === 1
+    && run.event === 'workflow_dispatch' && run.status === 'completed' && run.conclusion === 'failure'
+    && [run.repository, run.head_repository].every(repo => object(repo).id === 1430691691 && object(repo).full_name === old.repository),
+  'supplier-stop-run');
+  // Exact seven-job listing includes failed SQL step 17 and skipped delivery step 18.
+  const listing = object(await proofIo.read(`${base}/jobs?filter=all&per_page=100`));
+  requireProof(Array.isArray(listing.jobs) && listing.total_count === 7 && listing.jobs.length === 7, 'supplier-stop-job-count');
+  const jobs = listing.jobs.map(({ id, name, run_id, run_attempt, head_sha, head_branch, status, conclusion, steps }) =>
+    ({ id, name, run_id, run_attempt, head_sha, head_branch, status, conclusion, steps }));
+  requireProof(sha256(canonical({ total_count: listing.total_count, jobs })) === pin.jobsDigest, 'supplier-stop-jobs');
+  const list = object(await proofIo.read(`${base}/artifacts?per_page=100`));
+  requireProof(Array.isArray(list.artifacts) && list.total_count === list.artifacts.length && list.artifacts.length < 100
+    && new Set(list.artifacts.map(row => row.id)).size === list.artifacts.length, 'supplier-stop-artifacts');
+  const found = list.artifacts.filter(row => row.name === `be-delivery-receipts-${old.controller.run}-1`);
+  const receipt = found[0];
+  requireProof(found.length === 1 && receipt.id === pin.receiptArtifact && receipt.size_in_bytes === 4005
+    && receipt.digest === `sha256:${pin.receiptZipDigest}` && receipt.expired === false
+    && receipt.expires_at === '2027-01-13T18:52:22Z' && receipt.created_at === '2026-12-14T18:52:23Z'
+    && equal(receipt.workflow_run, { id: run.id, head_sha: run.head_sha, head_branch: 'main',
+      repository_id: 1430691691, head_repository_id: 1430691691 }), 'supplier-stop-receipt');
+  const checkBytes = async () => {
+    requireProof(Date.now() < timestamp(receipt.expires_at), 'supplier-stop-expired');
+    const zip = await proofIo.download(pin.receiptArtifact, receipt.size_in_bytes);
+    const { report, authorization, outcome, terminal } = supplierMaintenanceReceipts(zip, io.diagnostics);
+    requireProof(authorization.journal === pin.journal && authorization.requestDigest === p.requestDigest
+      && authorization.packetDigest === p.migrationPacket && equal(authorization.run, old.controller)
+      && equal(report, outcome.report) && report.result === 'failed' && report.stage === 'lock/order'
+      && report.database_outcome === 'not_started' && report.failed_version === null && report.reporting === 'written'
+      && report.source_revision === old.controller.revision && report.target === old.target
+      && report.manifest_digest === old.schema.targetDigest && equal(report.attempted, [])
+      && equal(report.before, old.schema.before.map(row => row.name)) && equal(report.after, report.before)
+      && terminal.terminal === true && equal(terminal.result.request, old) && terminal.result.status === 'unknown'
+      && terminal.result.deploymentId === null && terminal.result.effects.create === 'not-started'
+      && terminal.result.effects.promotion === 'not-started', 'supplier-stop-report');
+    signal.throwIfAborted();
+  };
+  await checkBytes();
+  return { origin, marker: pin, async recheck() { await recheck(); await checkBytes(); } };
 }
 
 export interface FailedAuthorizationAdmission {

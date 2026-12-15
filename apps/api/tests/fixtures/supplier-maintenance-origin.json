@@ -1,0 +1,724 @@
+{
+  "record": {
+    "url": "https://api.github.com/repos/khuonghuyhieu/esty-admin/deployments/8545387839",
+    "id": 8545387839,
+    "node_id": "DE_kwDOVUafa88AAAAB_VhFPw",
+    "task": "deploy:esty-be-ci",
+    "original_environment": "be-production",
+    "environment": "be-production",
+    "description": "Exact tested BE artifact delivery intent",
+    "created_at": "2026-12-14T18:52:01Z",
+    "updated_at": "2026-12-14T18:52:02Z",
+    "statuses_url": "https://api.github.com/repos/khuonghuyhieu/esty-admin/deployments/8545387839/statuses",
+    "repository_url": "https://api.github.com/repos/khuonghuyhieu/esty-admin",
+    "creator": {
+      "login": "github-actions[bot]",
+      "id": 41898282,
+      "node_id": "MDM6Qm90NDE4OTgyODI=",
+      "avatar_url": "https://avatars.githubusercontent.com/in/15368?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/github-actions%5Bbot%5D",
+      "html_url": "https://github.com/apps/github-actions",
+      "followers_url": "https://api.github.com/users/github-actions%5Bbot%5D/followers",
+      "following_url": "https://api.github.com/users/github-actions%5Bbot%5D/following{/other_user}",
+      "gists_url": "https://api.github.com/users/github-actions%5Bbot%5D/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/github-actions%5Bbot%5D/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/github-actions%5Bbot%5D/subscriptions",
+      "organizations_url": "https://api.github.com/users/github-actions%5Bbot%5D/orgs",
+      "repos_url": "https://api.github.com/users/github-actions%5Bbot%5D/repos",
+      "events_url": "https://api.github.com/users/github-actions%5Bbot%5D/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/github-actions%5Bbot%5D/received_events",
+      "type": "Bot",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+    "ref": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+    "payload": {
+      "version": 1,
+      "revision": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+      "run": "49363454044",
+      "tree": "200dce127fc65bcc739c43c040f1a53fe1ae5243",
+      "artifact": "6dad5ff975628c7be974129eac1e293a65729a8f9067b5f6145683f04db65d13",
+      "sourceDigest": "12f01790fb8ccdd25e283d8aa401a26d3b88bfca12b353fc216856aa41cf2dff",
+      "migrationDigest": "17d5dbc2e6b3e593cdece47f463e97f46e525847ab255ce87fed034b364a4f7d",
+      "project": "prj_uITHKLUGGE98VxrEcs5FoktBbcls",
+      "configDigest": "e52a2855eefb65cd11f58adf92d3736e643f43997fe1a2254c7733111fcdc516",
+      "requestDigest": "d50814f5b1a5bfef0f1aed73c67b7fe6d1e99a2954c987e9e019d2ac1c7798f8",
+      "releaseRequest": {
+        "accountProvisioning": "hosted-v1",
+        "archiveDigest": "255507d55e97bc132d7b3f081989fd09a96f2ee12843c49a7aeb0e9c1a1656e0",
+        "artifactDigest": "6dad5ff975628c7be974129eac1e293a65729a8f9067b5f6145683f04db65d13",
+        "artifactId": "16795847879",
+        "configDigest": "e52a2855eefb65cd11f58adf92d3736e643f43997fe1a2254c7733111fcdc516",
+        "controller": {
+          "revision": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+          "run": "49363454044",
+          "tree": "200dce127fc65bcc739c43c040f1a53fe1ae5243"
+        },
+        "historicalHandoffDigest": "a5df5170b136cb5e38ed8fe77609cde6e6411cb3607d4ac7957cac077aafa0c8",
+        "migration": {
+          "compatibilityApproval": "0ca68f83d650d50b3d1b4ce394e6d8b9a9aa1dc86e5cce134c983b2ef9a0f8ab",
+          "maintenanceApproval": null,
+          "packetDigest": "a14b7d89255b350a7ec8914d781d0fb80d7e8fc6e6159ed2dd47e0652a6eb545",
+          "predecessor": {
+            "artifactDigest": "fa571224e5b967955a56b794f5308d9077689420698e8bf380162b40d2a0064d",
+            "configDigest": "6bd4ee27dfec9c1bee4dbafda379258c5a4fa9461c5f5e15bd08873da543d95c",
+            "id": "dpl_7jDVqcbw2V3j61R8agWCb2cFNTEU",
+            "revision": "a41479f6815bbeaa93087ab1f3f64c5971b74c54"
+          },
+          "recoveryApproval": "deb0925a5d2d960e6cab9eea632fd0c5824e2d0a74aeb6bfa13e2465f2635996"
+        },
+        "mode": "versioned-migration",
+        "operatorDigest": "27b78c1b58e335b5ade6dd01b20d220094e3b7779329316b47687e3da57b99cf",
+        "producer": {
+          "revision": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+          "run": "49361762868",
+          "tree": "200dce127fc65bcc739c43c040f1a53fe1ae5243"
+        },
+        "repository": "khuonghuyhieu/esty-admin",
+        "schema": {
+          "before": [
+            {
+              "name": "1792972800000-foundation",
+              "sha256": "c3374f370c42d8543bde5771d4cddd91990e643e8969fcaf4bf1c5ffe3e4e851"
+            },
+            {
+              "name": "1792972800001-app-foundation",
+              "sha256": "4416736cb809720359dd0d650a3d530e6c3836be683f7c1700a8da8138df9608"
+            },
+            {
+              "name": "1792972800002-app-session-check",
+              "sha256": "49316100a5c98a852ef28ccb99d6e2a4306da9d5baf9631d4643a26d9d1c82f2"
+            },
+            {
+              "name": "1794890229976-etsy-connectivity",
+              "sha256": "45ab221e19b11735809d23d77d6acb86f7c3a983bf2f40c9905ff9a1b5de4688"
+            },
+            {
+              "name": "1796137200000-team-account-provisioning",
+              "sha256": "9845abadc3fbebe843667e95265089c5d06c4d7cf073cc0dfc5dbe2fa2521b6b"
+            },
+            {
+              "name": "1796860800000-burgerprints-fulfillment",
+              "sha256": "ab4dc2813f80dc35b95a8dd804d3d496460ceae551f5eec3580fcfbee1a88fd7"
+            },
+            {
+              "name": "1796860800001-dynamic-suppliers",
+              "sha256": "148f9565099eedf5513026e01fddb1bc353a5bee419e324ef50e0a918a4bc467"
+            }
+          ],
+          "beforeDigest": "0af05c601f7ce3a6eaaed3915f8318d1c616034342fe58e87f383ff157d5ae14",
+          "target": [
+            {
+              "name": "1792972800000-foundation",
+              "sha256": "c3374f370c42d8543bde5771d4cddd91990e643e8969fcaf4bf1c5ffe3e4e851"
+            },
+            {
+              "name": "1792972800001-app-foundation",
+              "sha256": "4416736cb809720359dd0d650a3d530e6c3836be683f7c1700a8da8138df9608"
+            },
+            {
+              "name": "1792972800002-app-session-check",
+              "sha256": "49316100a5c98a852ef28ccb99d6e2a4306da9d5baf9631d4643a26d9d1c82f2"
+            },
+            {
+              "name": "1794890229976-etsy-connectivity",
+              "sha256": "45ab221e19b11735809d23d77d6acb86f7c3a983bf2f40c9905ff9a1b5de4688"
+            },
+            {
+              "name": "1796137200000-team-account-provisioning",
+              "sha256": "9845abadc3fbebe843667e95265089c5d06c4d7cf073cc0dfc5dbe2fa2521b6b"
+            },
+            {
+              "name": "1796860800000-burgerprints-fulfillment",
+              "sha256": "ab4dc2813f80dc35b95a8dd804d3d496460ceae551f5eec3580fcfbee1a88fd7"
+            },
+            {
+              "name": "1796860800001-dynamic-suppliers",
+              "sha256": "148f9565099eedf5513026e01fddb1bc353a5bee419e324ef50e0a918a4bc467"
+            },
+            {
+              "name": "1796860800002-bp-bootstrap-reader",
+              "sha256": "026f5bb016adca68aa18ab612b67bb8cb581a1a6716eed10157f2da3f8aa92f7"
+            },
+            {
+              "name": "1796860800003-supplier-writers",
+              "sha256": "bcfa6cabcc851f67f2e876b49b28a803fbcf766f1c6dbbf20fecd81f143be4ac"
+            }
+          ],
+          "targetDigest": "17d5dbc2e6b3e593cdece47f463e97f46e525847ab255ce87fed034b364a4f7d"
+        },
+        "sourceDigest": "12f01790fb8ccdd25e283d8aa401a26d3b88bfca12b353fc216856aa41cf2dff",
+        "target": "supabase:eotmpaliqcxxcotrcols",
+        "version": 1
+      },
+      "historicalHandoff": {
+        "version": 1,
+        "evidenceDigest": "a5df5170b136cb5e38ed8fe77609cde6e6411cb3607d4ac7957cac077aafa0c8",
+        "predecessorRecord": 8544642516,
+        "predecessor": {
+          "id": "dpl_7jDVqcbw2V3j61R8agWCb2cFNTEU",
+          "revision": "a41479f6815bbeaa93087ab1f3f64c5971b74c54",
+          "tree": "d47afbe05abae44f077ac32674ca3ed3c2d8df83",
+          "artifactDigest": "fa571224e5b967955a56b794f5308d9077689420698e8bf380162b40d2a0064d",
+          "sourceDigest": "1e1a4b788f919c5871e157a95e282472cc3799d43d3393a2e173566db31bcff2",
+          "configDigest": "6bd4ee27dfec9c1bee4dbafda379258c5a4fa9461c5f5e15bd08873da543d95c"
+        }
+      },
+      "migrationPacket": "a14b7d89255b350a7ec8914d781d0fb80d7e8fc6e6159ed2dd47e0652a6eb545"
+    },
+    "transient_environment": false,
+    "production_environment": true,
+    "performed_via_github_app": null
+  },
+  "statuses": [
+    {
+      "url": "https://api.github.com/repos/khuonghuyhieu/esty-admin/deployments/8545387839/statuses/24804314468",
+      "id": 24804314468,
+      "node_id": "DES_kwDOVUafa88AAAAFxnPNZA",
+      "state": "in_progress",
+      "creator": {
+        "login": "github-actions[bot]",
+        "id": 41898282,
+        "node_id": "MDM6Qm90NDE4OTgyODI=",
+        "avatar_url": "https://avatars.githubusercontent.com/in/15368?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/github-actions%5Bbot%5D",
+        "html_url": "https://github.com/apps/github-actions",
+        "followers_url": "https://api.github.com/users/github-actions%5Bbot%5D/followers",
+        "following_url": "https://api.github.com/users/github-actions%5Bbot%5D/following{/other_user}",
+        "gists_url": "https://api.github.com/users/github-actions%5Bbot%5D/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/github-actions%5Bbot%5D/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/github-actions%5Bbot%5D/subscriptions",
+        "organizations_url": "https://api.github.com/users/github-actions%5Bbot%5D/orgs",
+        "repos_url": "https://api.github.com/users/github-actions%5Bbot%5D/repos",
+        "events_url": "https://api.github.com/users/github-actions%5Bbot%5D/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/github-actions%5Bbot%5D/received_events",
+        "type": "Bot",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "description": "migration_intent:a14b7d89255b350a7ec8914d781d0fb80d7e8fc6e6159ed2dd47e0652a6eb545",
+      "environment": "be-production",
+      "target_url": "https://github.com/khuonghuyhieu/esty-admin/actions/runs/49363454044",
+      "created_at": "2026-12-14T18:52:02Z",
+      "updated_at": "2026-12-14T18:52:02Z",
+      "deployment_url": "https://api.github.com/repos/khuonghuyhieu/esty-admin/deployments/8545387839",
+      "repository_url": "https://api.github.com/repos/khuonghuyhieu/esty-admin",
+      "environment_url": "https://api.lovora.us",
+      "log_url": "https://github.com/khuonghuyhieu/esty-admin/actions/runs/49363454044",
+      "performed_via_github_app": null
+    }
+  ],
+  "run": {
+    "id": 49363454044,
+    "workflow_id": 404086547,
+    "path": ".github/workflows/be-delivery.yml",
+    "head_branch": "main",
+    "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "failure",
+    "event": "workflow_dispatch",
+    "repository": {
+      "id": 1430691691,
+      "full_name": "khuonghuyhieu/esty-admin"
+    },
+    "head_repository": {
+      "id": 1430691691,
+      "full_name": "khuonghuyhieu/esty-admin"
+    }
+  },
+  "jobs": {
+    "total_count": 7,
+    "jobs": [
+      {
+        "id": 151916579855,
+        "name": "Select an approved checked routine bundle",
+        "run_id": 49363454044,
+        "run_attempt": 1,
+        "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1,
+            "started_at": "2026-12-14T18:43:00Z",
+            "completed_at": "2026-12-14T18:43:02Z"
+          },
+          {
+            "name": "Check out the actual published controller without persisted credentials",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2,
+            "started_at": "2026-12-14T18:43:02Z",
+            "completed_at": "2026-12-14T18:43:03Z"
+          },
+          {
+            "name": "Set exact runtime without application installation",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3,
+            "started_at": "2026-12-14T18:43:03Z",
+            "completed_at": "2026-12-14T18:43:08Z"
+          },
+          {
+            "name": "Authenticate consumer and successful producer before retrieval",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4,
+            "started_at": "2026-12-14T18:43:08Z",
+            "completed_at": "2026-12-14T18:43:10Z"
+          },
+          {
+            "name": "Download only the selected producer run and artifact",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5,
+            "started_at": "2026-12-14T18:43:10Z",
+            "completed_at": "2026-12-14T18:43:12Z"
+          },
+          {
+            "name": "Verify provenance, policy and archive before safe extraction and full closure verification",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6,
+            "started_at": "2026-12-14T18:43:12Z",
+            "completed_at": "2026-12-14T18:46:26Z"
+          },
+          {
+            "name": "Relay unchanged verified bytes and bounded request receipts",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7,
+            "started_at": "2026-12-14T18:46:26Z",
+            "completed_at": "2026-12-14T18:46:27Z"
+          },
+          {
+            "name": "Summarize retained selection and dependent checks",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 8,
+            "started_at": "2026-12-14T18:46:27Z",
+            "completed_at": "2026-12-14T18:46:27Z"
+          },
+          {
+            "name": "Retain public retrieval diagnostics even after selection failure",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 9,
+            "started_at": "2026-12-14T18:46:27Z",
+            "completed_at": "2026-12-14T18:46:29Z"
+          },
+          {
+            "name": "Disclose retrieval diagnostic upload loss",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 10,
+            "started_at": "2026-12-14T18:46:29Z",
+            "completed_at": "2026-12-14T18:46:29Z"
+          },
+          {
+            "name": "Post Set exact runtime without application installation",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 19,
+            "started_at": "2026-12-14T18:46:29Z",
+            "completed_at": "2026-12-14T18:46:29Z"
+          },
+          {
+            "name": "Post Check out the actual published controller without persisted credentials",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 20,
+            "started_at": "2026-12-14T18:46:29Z",
+            "completed_at": "2026-12-14T18:46:29Z"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 21,
+            "started_at": "2026-12-14T18:46:29Z",
+            "completed_at": "2026-12-14T18:46:29Z"
+          }
+        ]
+      },
+      {
+        "id": 151916583301,
+        "name": "Select the owner-approved retained activation bundle",
+        "run_id": 49363454044,
+        "run_attempt": 1,
+        "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 151916584030,
+        "name": "Activate the owner-approved retained bundle",
+        "run_id": 49363454044,
+        "run_attempt": 1,
+        "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 151916584092,
+        "name": "Install approved SQL-free Team bridge",
+        "run_id": 49363454044,
+        "run_attempt": 1,
+        "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 151916584116,
+        "name": "Prepare SQL-free Team bridge proposal",
+        "run_id": 49363454044,
+        "run_attempt": 1,
+        "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "skipped",
+        "steps": []
+      },
+      {
+        "id": 151919639881,
+        "name": "BE production delivery",
+        "run_id": 49363454044,
+        "run_attempt": 1,
+        "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "failure",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1,
+            "started_at": "2026-12-14T18:46:43Z",
+            "completed_at": "2026-12-14T18:46:45Z"
+          },
+          {
+            "name": "Check out the same published controller without persisted credentials",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2,
+            "started_at": "2026-12-14T18:46:45Z",
+            "completed_at": "2026-12-14T18:46:47Z"
+          },
+          {
+            "name": "Set exact delivery runtime without application installation",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3,
+            "started_at": "2026-12-14T18:46:47Z",
+            "completed_at": "2026-12-14T18:46:52Z"
+          },
+          {
+            "name": "Download only this run's verified immutable relay",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4,
+            "started_at": "2026-12-14T18:46:52Z",
+            "completed_at": "2026-12-14T18:46:54Z"
+          },
+          {
+            "name": "Reverify approved relay and exact controller/operator before executing bundle code",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5,
+            "started_at": "2026-12-14T18:46:54Z",
+            "completed_at": "2026-12-14T18:50:01Z"
+          },
+          {
+            "name": "Bootstrap independently verified public CLI before provider secrets",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6,
+            "started_at": "2026-12-14T18:50:01Z",
+            "completed_at": "2026-12-14T18:50:15Z"
+          },
+          {
+            "name": "Reserve the common durable exclusion and authorize the explicit migration mode",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7,
+            "started_at": "2026-12-14T18:50:15Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Claim held Etsy incident 45106877912 once",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 8,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Claim replacement Etsy candidate after 45539045779 once",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 9,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Claim readiness-fixed Etsy candidate after 45578212592 once",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 10,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Claim committed Etsy promotion recovery after 45646286338 once",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 11,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Inspect exactly strict three-entry history in the SQL-only worker",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 12,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Inspect exact committed four-entry history in the read-only SQL worker",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 13,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Create held strict4 once and authorize SQL only after exact pending readiness",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 14,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Reattest the original held ID without CREATE before fresh SQL authorization",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 15,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Reattest the exact replacement without CREATE before fresh SQL authorization",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 16,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:05Z"
+          },
+          {
+            "name": "Apply only the approved new suffix in the SQL-only worker",
+            "status": "completed",
+            "conclusion": "failure",
+            "number": 17,
+            "started_at": "2026-12-14T18:52:05Z",
+            "completed_at": "2026-12-14T18:52:22Z"
+          },
+          {
+            "name": "Confirm durable SQL outcome when selected and accept the same exact deployment",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 18,
+            "started_at": "2026-12-14T18:52:22Z",
+            "completed_at": "2026-12-14T18:52:22Z"
+          },
+          {
+            "name": "Preserve private receipt modes and record the exact transferable inventory",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 19,
+            "started_at": "2026-12-14T18:52:22Z",
+            "completed_at": "2026-12-14T18:52:22Z"
+          },
+          {
+            "name": "Retain sanitized receipts without secret-bearing subprocess logs",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 20,
+            "started_at": "2026-12-14T18:52:22Z",
+            "completed_at": "2026-12-14T18:52:23Z"
+          },
+          {
+            "name": "Summarize production boundaries without private output",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 21,
+            "started_at": "2026-12-14T18:52:23Z",
+            "completed_at": "2026-12-14T18:52:23Z"
+          },
+          {
+            "name": "Retain public production diagnostics on every outcome",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 22,
+            "started_at": "2026-12-14T18:52:23Z",
+            "completed_at": "2026-12-14T18:52:25Z"
+          },
+          {
+            "name": "Disclose production diagnostic upload loss",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 23,
+            "started_at": "2026-12-14T18:52:25Z",
+            "completed_at": "2026-12-14T18:52:25Z"
+          },
+          {
+            "name": "Post Set exact delivery runtime without application installation",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 45,
+            "started_at": "2026-12-14T18:52:25Z",
+            "completed_at": "2026-12-14T18:52:25Z"
+          },
+          {
+            "name": "Post Check out the same published controller without persisted credentials",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 46,
+            "started_at": "2026-12-14T18:52:25Z",
+            "completed_at": "2026-12-14T18:52:25Z"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 47,
+            "started_at": "2026-12-14T18:52:25Z",
+            "completed_at": "2026-12-14T18:52:25Z"
+          }
+        ]
+      },
+      {
+        "id": 151923979744,
+        "name": "BE completion",
+        "run_id": 49363454044,
+        "run_attempt": 1,
+        "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": "failure",
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1,
+            "started_at": "2026-12-14T18:52:34Z",
+            "completed_at": "2026-12-14T18:52:34Z"
+          },
+          {
+            "name": "Require accepted maintenance or activation",
+            "status": "completed",
+            "conclusion": "failure",
+            "number": 2,
+            "started_at": "2026-12-14T18:52:34Z",
+            "completed_at": "2026-12-14T18:52:35Z"
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3,
+            "started_at": "2026-12-14T18:52:35Z",
+            "completed_at": "2026-12-14T18:52:35Z"
+          }
+        ]
+      }
+    ]
+  },
+  "artifacts": {
+    "total_count": 4,
+    "artifacts": [
+      {
+        "id": 16798700787,
+        "name": "be-production-diagnostics-49363454044-1",
+        "size_in_bytes": 107090,
+        "digest": "sha256:d54cf7742b4d4970051459c093edbbdb340e37769fb4fb3400a0f7da5ecd7d7d",
+        "expired": false,
+        "created_at": "2026-12-14T18:52:25Z",
+        "expires_at": "2026-12-28T18:52:24Z",
+        "workflow_run": {
+          "id": 49363454044,
+          "repository_id": 1430691691,
+          "head_repository_id": 1430691691,
+          "head_branch": "main",
+          "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668"
+        }
+      },
+      {
+        "id": 16797615024,
+        "name": "be-routine-relay-49363454044-1",
+        "size_in_bytes": 15597179,
+        "digest": "sha256:2829aa50c42a8c586af3c15988d11e36fe1bb04b0b8e7da4bd6d25b2fef2a176",
+        "expired": false,
+        "created_at": "2026-12-14T18:46:27Z",
+        "expires_at": "2026-12-15T18:46:26Z",
+        "workflow_run": {
+          "id": 49363454044,
+          "repository_id": 1430691691,
+          "head_repository_id": 1430691691,
+          "head_branch": "main",
+          "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668"
+        }
+      },
+      {
+        "id": 16797456093,
+        "name": "be-delivery-receipts-49363454044-1",
+        "size_in_bytes": 4005,
+        "digest": "sha256:34d76cdcf89621389a52cd67c66f73acf389ffe0846b6b09b75279a2de85c136",
+        "expired": false,
+        "created_at": "2026-12-14T18:52:23Z",
+        "expires_at": "2027-01-13T18:52:22Z",
+        "workflow_run": {
+          "id": 49363454044,
+          "repository_id": 1430691691,
+          "head_repository_id": 1430691691,
+          "head_branch": "main",
+          "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668"
+        }
+      },
+      {
+        "id": 16796126001,
+        "name": "be-retrieval-diagnostics-49363454044-1",
+        "size_in_bytes": 55729,
+        "digest": "sha256:501641c0fa96b1fce198a87ffb541d785efa25d3852fd803f4b52b9a7018bf86",
+        "expired": false,
+        "created_at": "2026-12-14T18:46:28Z",
+        "expires_at": "2026-12-28T18:46:27Z",
+        "workflow_run": {
+          "id": 49363454044,
+          "repository_id": 1430691691,
+          "head_repository_id": 1430691691,
+          "head_branch": "main",
+          "head_sha": "0ca1f540cc8a781ffb4b3dc10a74d077def21668"
+        }
+      }
+    ]
+  },
+  "zip": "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"
+}
