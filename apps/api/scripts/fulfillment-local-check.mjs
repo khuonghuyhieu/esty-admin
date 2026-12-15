@@ -11,13 +11,16 @@ const args = process.argv.slice(2);
 const lanes = new Map([
   [undefined, ['fulfillment']],
   ['--etsy-file', ['fulfillment']],
+  ['--supplier-managed', ['supplier-managed']],
   ['--supplier-maintenance', ['supplier-maintenance','supplier-access','supplier-writers']],
   ['--supplier-release', ['supplier-release']],
   ['--fulfillment-operation-store', ['fulfillment-operation-store']],
 ]);
 const tests = lanes.get(args[0]);
-if (!tests || args.length > 1) throw new Error('Use at most one of --etsy-file, --supplier-maintenance, --supplier-release, --fulfillment-operation-store.');
-const isolated = args.length === 1 && args[0] !== '--supplier-maintenance';
+if (!tests || args.length > 1) throw new Error('Use at most one of --etsy-file, --supplier-managed, --supplier-maintenance, --supplier-release, --fulfillment-operation-store.');
+const managed = args[0] === '--supplier-managed';
+const bootstrap = managed ? 'supabase_admin' : 'postgres';
+const isolated = args.length === 1 && !managed && args[0] !== '--supplier-maintenance';
 const pgPort = isolated ? 55446 : 55442, apiPort = isolated ? 4316 : 4312;
 for (const port of [pgPort,apiPort]) {
   const server = createServer();
@@ -36,10 +39,10 @@ try {
   if (docker(['ps','-a','--filter',`name=^/${name}$`,'--format','{{.ID}}']).trim()) throw new Error('Name collision; no adoption.');
   id = docker(['run','--detach','--pull=never','--name',name,'--label',`esty.bp.owner=${name}`,
     '--publish',`127.0.0.1:${pgPort}:5432`,'--tmpfs','/var/lib/postgresql/data:rw,noexec,nosuid,size=256m',
-    '--env','POSTGRES_PASSWORD','--env','POSTGRES_DB=etsy_fixture','postgres:17-alpine'],{env:{...environment,POSTGRES_PASSWORD:password},timeout:30000}).trim();
+    '--env','POSTGRES_PASSWORD','--env',`POSTGRES_USER=${bootstrap}`,'--env','POSTGRES_DB=etsy_fixture','postgres:17-alpine'],{env:{...environment,POSTGRES_PASSWORD:password},timeout:30000}).trim();
   if (!/^[a-f0-9]{64}$/.test(id) || docker(['port',id,'5432/tcp']).trim() !== `127.0.0.1:${pgPort}`) throw new Error('Fixture binding mismatch.');
   await writeFile(join(directory,'fixture.json'),JSON.stringify({name,id,port:pgPort,password}),{mode:0o600,flag:'wx'});
-  const ready = spawnSync('docker',['exec',id,'sh','-c','for i in 1 2 3 4 5; do pg_isready -U postgres -d etsy_fixture >/dev/null && exit 0; sleep 1; done; exit 1'],{env:environment,timeout:10000,stdio:'ignore'});
+  const ready = spawnSync('docker',['exec',id,'sh','-c','for i in 1 2 3 4 5; do pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d etsy_fixture >/dev/null && exit 0; sleep 1; done; exit 1'],{env:environment,timeout:10000,stdio:'ignore'});
   if (ready.status !== 0) throw new Error('Fixture not ready.');
   console.log(`Owned BP PostgreSQL ${name}:${pgPort}; API:${apiPort}; tmpfs only.`);
   // The maintenance suites create cluster-wide roles. Finish each worker's cleanup before the next starts.
