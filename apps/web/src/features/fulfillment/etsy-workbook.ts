@@ -2,13 +2,16 @@ import { Unzip, UnzipInflate, unzipSync, zipSync } from "fflate";
 import { readSheet } from "read-excel-file/universal-single-thread";
 import { EtsyFileError, fileLimits, normalizeEtsyRows, type EtsyFile } from "./etsy-file.ts";
 
+function reject(): never {
+  throw new EtsyFileError("The workbook is malformed or exceeds the safe archive limits (20 MB expanded, 200 entries).");
+}
+
 // Both central-directory claims and actual streamed output are bounded. Repack the
 // checked entries without compression so the spreadsheet parser never re-inflates
 // the untrusted original archive. All buffers remain inside the disposable worker.
-export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySet<string>): Promise<EtsyFile> {
+export function boundedWorkbookParts(buffer: ArrayBuffer): Record<string, Uint8Array> {
   if (buffer.byteLength > fileLimits.bytes) throw new EtsyFileError("Choose a file no larger than 5 MB.");
   const bytes = new Uint8Array(buffer), declared = new Map<string, number>(); let claimed = 0;
-  const reject = () => { throw new EtsyFileError("The workbook is malformed or exceeds the safe archive limits (20 MB expanded, 200 entries)."); };
   unzipSync(bytes, { filter(entry) {
     claimed += entry.originalSize;
     if (declared.has(entry.name) || entry.name.length > 256 || entry.originalSize > fileLimits.expanded || claimed > fileLimits.expanded || declared.size >= fileLimits.entries) reject();
@@ -38,6 +41,11 @@ export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySe
   // Small compressed chunks bound each decompressor callback, including dishonest sizes.
   for (let offset = 0; offset < bytes.length; offset += 1024) unzip.push(bytes.subarray(offset, offset + 1024), offset + 1024 >= bytes.length);
   if (completed !== declared.size || !completed) reject();
+  return checked;
+}
+
+export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySet<string>): Promise<EtsyFile> {
+  const checked = boundedWorkbookParts(buffer);
   for (const [path, content] of Object.entries(checked)) {
     if (!path.endsWith(".xml") && !path.endsWith(".rels")) continue;
     const xml = new TextDecoder("utf-8", { fatal: true }).decode(content);

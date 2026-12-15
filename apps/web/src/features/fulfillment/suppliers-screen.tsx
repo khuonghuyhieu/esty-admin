@@ -2,12 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useEffectEvent, useState } from "react";
-import { Table } from "@/components/ui";
+import { Button, Table } from "@/components/ui";
+import dynamic from "next/dynamic";
 import type { components } from "@/lib/api/generated";
 import { useAppSession } from "../app-session/session-provider";
 import { useFulfillment } from "./shared";
 import styles from "./fulfillment.module.css";
 
+const SupplierSetup = dynamic(() => import("./supplier-setup-screen").then(module => module.SupplierSetup), {
+  loading: () => <p role="status">Loading supplier setup…</p>,
+});
 type Assignment = components["schemas"]["FulfillmentAssignment"];
 type Supplier = { code: Assignment["supplier"]; name: string; href: `/suppliers/${Assignment["supplier"]}` };
 const supportedSuppliers = [
@@ -34,8 +38,15 @@ export function SuppliersScreen() {
   if (view.phase !== "ready" || !view.me || !view.generation) return null;
   if (view.me.membership.role !== "owner") return <p>Only an Owner can view supplier settings.</p>;
   const { generation, me } = view;
-  return <Table regionLabel="Supported suppliers" className={styles.suppliers}>
+  return <OwnerSuppliers key={`${generation}:${me.workspace.id}:${me.profile.userId}`} generation={generation} />;
+}
+
+function OwnerSuppliers({ generation }: { generation: string }) {
+  const [manage, setManage] = useState(false);
+  if (manage) return <SupplierSetup generation={generation} close={() => setManage(false)} />;
+  return <Table regionLabel="Supported suppliers" className={styles.suppliers}
+    toolbar={<Button type="button" onClick={() => setManage(true)}>Manage suppliers &amp; templates</Button>}>
     <thead><tr><th scope="col">Supplier</th><th scope="col">Etsy shop ID</th><th scope="col">Status</th></tr></thead>
-    <tbody>{supportedSuppliers.map(supplier => <SupplierRow key={`${generation}:${me.workspace.id}:${supplier.code}`} supplier={supplier} generation={generation} />)}</tbody>
+    <tbody>{supportedSuppliers.map(supplier => <SupplierRow key={supplier.code} supplier={supplier} generation={generation} />)}</tbody>
   </Table>;
 }
