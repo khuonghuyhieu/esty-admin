@@ -1,5 +1,15 @@
 # Current handoff
 
+**Feature 013 · Current database state.** Schema nine was accepted in run `49450229843`. An independent read-only check verified 309 grants. This database acceptance does not establish product activation or hosted API and UI acceptance. Product testing is deferred until all changes are merged.
+
+## Feature 013 — earlier local integration, CI and maintenance evidence
+
+**Product code.** The merged API and web contracts, including dictionary validation, passed local API typecheck and build, API and web codegen checks, and web typecheck. On Node 24.22.1, the merged BFF also passed web lint, 8/8 dynamic functional tests and 1/1 production-build Next test with a synthetic upstream. The web build passed on retry after the Next.js 16.4.3 security advisory; the dependency was not upgraded.
+
+**Local database evidence.** Strict-nine supplier maintenance passed 19/19. The coordinator reran the permanent `--supplier-release` (1/1), `--fulfillment-operation-store` (9/9) and `--supplier-bff` (1/1) checks. A separate merged BFF run also passed 1/1 without skips: production-build Next → registered Nest fulfillment routes and ingress → disposable PostgreSQL 17 as `app_runtime`. It verified supplier setup, draft testing and publication, mixed BP/custom CSV save and replay, history, and original file hashes and bytes. The fixture was removed. Authentication and Etsy were synthetic; this run did not verify browser UI, live Etsy, or XLSX and Etsy runs against PostgreSQL.
+
+**CI and activation.** After #78 merged, backend CI on `main` succeeded (run `49352090977`). The #75 CI run `49352047666` failed on a blank fixture role; repair is in progress. Local results do not resolve that failure or establish production readiness. No production database change, deployment, route activation or hosted acceptance is reported.
+
 **Feature 013 · Maintenance recovery.** Run `49363454044` stopped at `lock/order` (`not_started`, no attempted migration, seven unchanged). The coordinator reports independent read-only seven and ACL checks. Local recovery binds journal `8545387839` to one fresh approved successor of bridge `8544642516`; no retry, journal update, SQL or deployment. Hosted acceptance remains open.
 
 **Feature 013 · Managed PostgreSQL 17 preflight.** The seven-to-nine checks now accept only the managed creator's exact ADMIN-only memberships (no SET or inheritance) alongside the existing superuser fixture path. Frozen migration bytes and ACL requirements are unchanged. On disposable PG 17.11, ADMIN alone failed function ownership transfer. Transaction-local SET for the fresh seed was removed before the eight and nine checks. Transfer, operator bootstrap, rollback and drift rejection passed. Node 24 typecheck, build, manifest and operator staging passed; managed fixture 12/12 and superuser/fulfillment 65/65 passed. The coordinator reported a successful read-only production preflight after approved cleanup (exact seven, 102 non-owner grants). No hosted migration or retry was run in this increment.

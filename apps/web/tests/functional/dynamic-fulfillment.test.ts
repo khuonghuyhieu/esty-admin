@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createHash } from "node:crypto";
+import { NextRequest } from "next/server.js";
+import { readSessionConfig } from "../../src/features/app-session/config.ts";
+import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
+import { handleFulfillmentRequest } from "../../src/features/fulfillment/handlers.ts";
+import { dynamicClient } from "../../src/features/fulfillment/dynamic-client.ts";
+import { csv, xlsx, responseLimit, requestLimit } from "../../src/features/fulfillment/dynamic-transport.ts";
+
+const env = { APP_SESSION_MODE: "local", APP_ORIGIN: "http://127.0.0.1:3212", APP_API_ORIGIN: "http://127.0.0.1:4322", APP_AUTH_URL: "http://127.0.0.1:4323", APP_API_TECHNICAL_KEY: "synthetic-technical", APP_AUTH_API_KEY: "synthetic-auth", APP_SESSION_COOKIE_KEY: Buffer.alloc(32, 12).toString("base64url") };
+const config = readSessionConfig(env), auth = newContext();
+const cookie = `${config.names.context}=${sealCookie(config, "context", auth)}; ${config.names.session}=${sealCookie(config, "session", { generation: auth.generation, accessToken: "synthetic-caller", refreshToken: "private-token", expiresAt: Math.floor(Date.now() / 1000) + 3600 })}`;
+const id = "12121212-1212-4212-8212-121212121212", other = "13131313-1313-4313-8313-131313131313";
+const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+const headers = { host: "127.0.0.1:3212", origin: config.origin, "sec-fetch-site": "same-origin", "x-session-generation": auth.generation, "x-csrf-token": auth.csrf, "content-type": "application/json", cookie };
+function request(path: string, method = "GET", body?: object | string, extra = {}) {
+  return new NextRequest(`${config.origin}/api/app/fulfillment/${path}`, { method, headers: { ...headers, ...extra }, body: typeof body === "string" ? body : body && JSON.stringify({ ...body, generation: auth.generation }) });
+}
+async function forward(input: Request, result: unknown, status = 200) {
+  return handleFulfillmentRequest(input, env, async () => result instanceof Response ? result : Response.json(result, { status }));
+}
+const testBody = { expectedRevision: 1, sample: "synthetic-order" };
+const definition = { language: 1, format: "csv", headerRow: 1, dataStart: 2, dataEnd: 3, excludeRows: [], omissions: [], lookups: { sizes: [{ sku: "A" }] },
+  columns: [{ position: 1, label: "SKU", map: { op: "if", when: { op: "eq", field: "sku", value: "A" }, then: { op: "source", field: "sku" }, else: { op: "manual" } } }] };
+const draft = { expectedRevision: 0, baseVersionId: null, definition, mappingsConfirmed: true };
+const shopId = "71", selection = [{ transactionId: "9007199254740993", receiptId: "17" }];
+const group = { groupId: "art-1", supplierId: other, versionId: id, transactionIds: [selection[0].transactionId], edits: [] };
+const run = { runId: id, shopId, revision: 2, connectionRevision: 1, selection, groups: [group], issues: [] };
+const grid = [["A"]], gridDigest = hash(JSON.stringify([["SKU"], grid]));
+const bindings = { supplierRevision: 1, assignmentRevision: 1, configurationRevision: 1 };
+const rows = [{ ...selection[0], quantity: 1, cells: ["A"] }];
+const manifest = { source: "csv" as const, shopId, connectionRevision: 1, groups: [{ groupId: group.groupId, supplierId: other, versionId: id, ...bindings, gridDigest, rows }] };
+const submit = { ...manifest, operationId: id };
+const pending = { operationId: id, groups: [{ groupId: group.groupId, state: "pending" }] };
+const saved = { operationId: id, groups: [{ groupId: group.groupId, state: "saved", outputId: other }] };
+
+test("directory separates management data, checks scope and never forwards browser credentials", async () => {
+  const supplier = { id, name: "Studio", code: "ART", active: true, revision: 1, builtinBp: false, assignment: { enabled: true, revision: 1 } };
+  const template = { id: other, name: "Sheet", active: true, revision: 1, currentVersionId: id, format: "csv" };
+  const directory = { suppliers: [{ ...supplier, templates: [template] }], nextCursor: null };
+  const path = "directory?shopId=71";
+  const result = await handleFulfillmentRequest(request(path), env, async (url, init) => {
+    assert.equal(url, `${config.apiOrigin}/v1/app/fulfillment/${path}`);
+    assert.equal(init?.redirect, "manual");
+    assert.equal(new Headers(init?.headers).get("x-app-access-token"), "synthetic-caller");
+    assert.equal(new Headers(init?.headers).has("cookie"), false);
+    return Response.json(directory);
+  });
+  assert.deepEqual(await result.json(), directory);
+  assert.equal(result.headers.get("cache-control"), "private, no-store");
+  const management = { suppliers: [{ ...supplier, active: false, templates: [{ ...template, draftRevision: 0 }] }], nextCursor: null };
+  assert.equal((await forward(request(path), management)).status, 503);
+  assert.equal((await forward(request(path + "&view=management"), management)).status, 200);
+  const version = { versionId: id, supplierId: other, templateId: id, supplierRevision: 1, templateRevision: 1, digest: gridDigest, definition };
+  assert.equal((await forward(request(`versions/${id}`), version)).status, 503);
+  assert.equal((await forward(request(`versions/${id}`), { ...version, configurationRevision: 3 })).status, 200);
+});
+
+test("directory cursors are opaque base64url; Orders cursors are scoped last UUIDs", async () => {
+  const cursor = Buffer.from(`${id}:${hash("scope")}`).toString("base64url");
+  const supplier = { id, name: "Studio", code: "ART", active: true, revision: 1, builtinBp: false,
+    assignment: { enabled: false, revision: 0 }, templates: [] };
+  const page = { suppliers: [supplier], nextCursor: cursor };
+  const path = "directory?shopId=71&limit=1";
+  assert.deepEqual(await (await forward(request(path), page)).json(), page);
+  assert.equal((await forward(request(`${path}&cursor=${cursor}`), page)).status, 503);
+  for (const malformed of [id, cursor.slice(1), cursor + "A", cursor.slice(1) + "!"]) {
+    assert.equal((await forward(request(`${path}&cursor=${malformed}`), page)).status, 400);
+    assert.equal((await forward(request(path), { ...page, nextCursor: malformed })).status, 503);
+  }
+  const items = [{ operationId: id, state: "issued" }];
+  const operations = "operations?shopId=71&limit=1";
+  assert.equal((await forward(request(operations), { items, nextCursor: id })).status, 200);
+  assert.equal((await forward(request(operations), { items, nextCursor: other })).status, 503);
+  assert.equal((await forward(request(`${operations}&cursor=${id}`), { items, nextCursor: null })).status, 503);
+  assert.equal((await forward(request(`${operations}&cursor=${cursor}`), { items, nextCursor: null })).status, 400);
+  const legacy = { kind: "legacy", id, supplier: "BurgerPrints", exportedAt: "2026-01-01T00:00:00Z", lineCount: 1, sha256: gridDigest, versionId: null };
+  for (const [entry, status] of [[legacy, 200], [{ ...legacy, versionId: id }, 503], [{ ...legacy, kind: "output" }, 503]] as const) {
+    assert.equal((await forward(request("outputs?shopId=71"), { items: [entry], nextCursor: null })).status, status);
+  }
+});
+
+test("Nest failures preserve only valid status, request ID and bounded retry metadata", async () => {
+  for (const [code, status] of [["invalid_export", 400], ["too_large", 413], ["upstream_rate_limited", 429], ["forbidden", 403], ["connection_busy", 409]] as const) {
+    const body = { code, requestId: id, ...(status === 429 ? { retryAfterSeconds: 86400 } : {}) };
+    const response = await forward(request(`operations/${id}`), body, status);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("x-request-id"), id);
+    assert.equal(response.headers.get("retry-after"), status === 429 ? "86400" : null);
+    assert.deepEqual(await response.json(), body);
+  }
+  for (const retryAfterSeconds of [0, 86401, "private"]) {
+    const response = await forward(request(`operations/${id}`), { code: "upstream_rate_limited", requestId: id, retryAfterSeconds }, 429);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.has("retry-after"), false);
+  }
+});
+
+test("malformed routes, nested keys, overlapping groups and session failures never reach Nest", async () => {
+  let calls = 0;
+  const bad = [request("directory"), request("directory?shopId=71&shopId=71"), request("outputs?shopId=71&limit=101"), request("operations?shopId=71&cursor=oops"),
+    request(`outputs/${id}?kind=legacy`), request(`operations/${id}/groups/Bad/close`, "POST", { expectedState: "pending" }),
+    request(`templates/${id}/draft`, "PUT", { ...draft, mappingsConfirmed: false }), request(`templates/${id}/draft`, "PUT", { ...draft, definition: { ...definition, lookups: { a: [{ b: 3 }] } } }),
+    ...["01", "0", "101"].map(key => request(`template-drafts/${id}/test`, "POST", { ...testBody, sampleValues: { manual: { [key]: "private" } } })),
+    request(`template-drafts/${id}/test`, "POST", { ...testBody, sampleValues: { fields: { receiptId: "17" } } }),
+    request(`runs/${id}`, "PATCH", { expectedRevision: 1, selection, groups: [group, group] }), request("operations", "POST", { ...submit, groups: [...submit.groups, { ...submit.groups[0], groupId: "second" }] }),
+    request("operations", "POST", { ...submit, extra: "private" }), request("operation-keys", "POST", { shopId }, { "content-type": "text/plain" })];
+  for (const [input, status] of [...bad.map(r => [r, 400] as const), [request("runs", "DELETE"), 405], [request("operations?shopId=71", "GET", undefined, { cookie: "" }), 401],
+    [request("operation-keys", "POST", { shopId }, { "x-csrf-token": "x" }), 403], [request("operation-keys", "POST", JSON.stringify({ shopId, generation: "old" })), 409]] as const) {
+    const response = await handleFulfillmentRequest(input, env, async () => { calls++; return Response.json({}); });
+    assert.equal(response.status, status, input.url);
+  }
+  assert.equal(calls, 0);
+});
+
+test("setup writes strip generation and require resource-bound receipts", async () => {
+  const supplier = { name: "Studio", code: "ART", active: true };
+  for (const [path, method, body, result] of [
+    [`directory/${id}`, "PUT", { ...supplier, expectedRevision: 0 }, { ...supplier, id, revision: 1 }],
+    [`directory/${id}/shops/71`, "PUT", { enabled: true, expectedRevision: 0 }, { supplierId: id, shopId, enabled: true, revision: 1 }],
+    [`directory/${id}/templates/${other}`, "PUT", { name: "Sheet", active: true, expectedRevision: 0 }, { supplierId: id, id: other, name: "Sheet", active: true, revision: 1, currentVersionId: null }],
+    [`templates/${id}/draft`, "PUT", draft, { draftId: other, revision: 1, digest: gridDigest, issues: [], diff: { fields: [], columns: [] } }],
+    [`template-drafts/${id}/publish`, "POST", { expectedRevision: 1, expectedCurrentVersionId: null, testReceipt: other, acknowledgeDownload: true, acceptDiff: true }, { versionId: other, revision: 1, digest: gridDigest }],
+  ] as const) {
+    const response = await handleFulfillmentRequest(request(path, method, body), env, async (_, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)), body);
+      return Response.json(result);
+    });
+    assert.deepEqual(await response.json(), result, path);
+    assert.equal((await forward(request(path, method, body), { ...result, debug: "private" })).status, 503);
+  }
+});
+
+test("run preview verifies ordered grid hash and status; pending close cannot claim cancellation", async () => {
+  const update = () => request(`runs/${id}`, "PATCH", { expectedRevision: 1, selection, groups: [group] });
+  assert.equal((await forward(update(), run)).status, 200);
+  assert.equal((await forward(update(), { ...run, groups: [{ ...group, versionId: other }] })).status, 503);
+  const create = (expectedConnectionRevision: number) => request("runs", "POST", { shopId, expectedConnectionRevision, selection });
+  const initial = { ...run, revision: 1, groups: [] };
+  assert.equal((await forward(create(1), initial)).status, 200);
+  assert.equal((await forward(create(2147483647), initial)).status, 400);
+  assert.equal((await forward(create(1), { ...initial, shopId: "72" })).status, 503);
+  const preview = { ...run, revision: 3, groups: [{ ...group, ...bindings, code: "ART", templateId: other, templateRevision: 1, headers: ["SKU"], grid, gridDigest }] };
+  const input = () => request(`runs/${id}/preview`, "POST", { expectedRevision: 2 });
+  assert.equal((await forward(input(), { remaining: 1 }, 202)).status, 202);
+  assert.equal((await forward(input(), { remaining: 1 })).status, 503);
+  assert.equal((await forward(input(), preview)).status, 200);
+  assert.equal((await forward(input(), { ...preview, groups: [{ ...preview.groups[0], grid: [["B"]] }] })).status, 503);
+  assert.equal((await forward(request("operations", "POST", submit), pending, 202)).status, 202);
+  assert.equal((await forward(request("operations", "POST", submit), pending)).status, 503);
+  assert.equal((await forward(request("operations", "POST", submit), saved)).status, 200);
+  assert.equal((await forward(request(`operations/${id}/close-unseen`, "POST", { shopId }), saved)).status, 200);
+  const close = () => request(`operations/${id}/groups/art-1/close`, "POST", { expectedState: "pending" });
+  assert.equal((await forward(close(), pending)).status, 503);
+  assert.equal((await forward(close(), saved)).status, 200);
+  assert.equal((await forward(request(`operations/${id}`), { ...saved, operationId: other })).status, 503);
+  const output = { kind: "output", id, exportedAt: "2026-01-01T00:00:00Z", supplier: "Studio", versionId: other, lineCount: 1, sha256: gridDigest };
+  const detail = { output, rows, membership: [{ ...selection[0], quantity: 1 }] };
+  assert.equal((await forward(request(`outputs/${id}`), detail)).status, 200);
+  assert.equal((await forward(request(`outputs/${id}`), { ...detail, membership: [{ ...selection[0], quantity: 2 }] })).status, 503);
+});
+
+function file(data: Buffer<ArrayBuffer>, filename: string, type: string, extra = {}) {
+  return new Response(data, { headers: { "content-disposition": `attachment; filename="${filename}"`, "content-type": type, "content-length": String(data.length), "x-content-sha256": hash(data), ...extra } });
+}
+test("attachments verify size, hash, MIME, exact names, receipt and cancellation before release", async () => {
+  const sample = () => request(`template-drafts/${id}/test`, "POST", testBody);
+  const data = Buffer.from("SKU\r\nA\r\n");
+  const response = await forward(sample(), file(data, "sample.csv", csv, { "x-test-receipt": other }));
+  assert.equal(response.headers.get("x-test-receipt"), other);
+  assert.equal(await response.text(), data.toString());
+  assert.equal((await forward(sample(), file(data, "sample.csv", csv))).status, 503);
+  const path = `outputs/${id}/file`, filename = `ART-${id}.xlsx`;
+  assert.equal((await forward(request(path), file(data, filename, xlsx))).status, 503);
+  assert.equal((await forward(request(path), file(data, `burgerprints-${id}.csv`, "text/csv"))).status, 200);
+  for (const invalid of [Buffer.from([0xff]), Buffer.from([0])]) {
+    assert.equal((await forward(request(path), file(invalid, `ART-${id}.csv`, csv))).status, 503);
+  }
+  const workbook = Buffer.from([0x50, 0x4b, 3, 4, 1]);
+  for (const extra of [{ "content-type": csv }, { "x-content-sha256": hash("wrong") }, { "content-length": "1" }, { "content-disposition": "attachment; filename=private" }]) {
+    assert.equal((await forward(request(path), file(workbook, filename, xlsx, extra))).status, 503);
+  }
+  for (const delta of [0, 1]) {
+    const bytes = Buffer.alloc(responseLimit + delta, 65);
+    bytes.writeUInt32BE(0x504b0304);
+    const result = await forward(request(path), file(bytes, filename, xlsx, { "content-length": String(responseLimit) }));
+    assert.equal(result.status, delta ? 503 : 200);
+    if (!delta) assert.equal((await result.arrayBuffer()).byteLength, responseLimit);
+  }
+  const controller = new AbortController();
+  let cancelled = false;
+  const stalled = new Response(new ReadableStream({ cancel() { cancelled = true; } }), { headers: file(data, filename, xlsx).headers });
+  const pendingRead = forward(new Request(request(path), { signal: controller.signal }), stalled);
+  setImmediate(() => controller.abort());
+  assert.equal((await pendingRead).status, 503);
+  assert.ok(cancelled);
+});
+
+test("actual UTF-8 request and JSON response ceilings, error redaction and browser preflight", async () => {
+  const wire = JSON.stringify({ generation: auth.generation, shopId });
+  const json = JSON.stringify(saved);
+  for (const delta of [0, 1]) {
+    const body = wire.padEnd(requestLimit + delta);
+    assert.equal((await forward(request("operation-keys", "POST", body), { operationId: id })).status, delta ? 413 : 200);
+    const response = new Response(json.padEnd(responseLimit + delta), { headers: { "content-type": "application/json" } });
+    assert.equal((await forward(request(`operations/${id}`), response)).status, delta ? 503 : 200);
+  }
+  const client = dynamicClient(auth.generation, new AbortController().signal);
+  const large = { ...manifest, groups: [{ ...manifest.groups[0], rows: Array.from({ length: 3 }, (_, i) => ({ ...rows[0], transactionId: String(i + 1), cells: Array(100).fill("界".repeat(2048)) })) }] };
+  assert.throws(() => client.preflight(large), { code: "too_large" });
+  await assert.rejects(client.submit({ ...large, operationId: id }), { code: "too_large" });
+  await assert.rejects(client.operation("../directory"), { code: "invalid_request" });
+  for (const result of [Response.redirect("https://example.invalid/"), Response.json({ code: "private", requestId: id }, { status: 409 }), Response.json({ ...saved, private: "private" })]) {
+    const response = await forward(request(`operations/${id}`), result);
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /private/);
+  }
+});

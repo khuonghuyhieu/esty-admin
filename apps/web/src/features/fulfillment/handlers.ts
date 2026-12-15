@@ -8,6 +8,8 @@ import { boundedJson, type Fetcher } from "../app-session/transport.ts";
 import { fulfillmentId, isFulfillment, type FulfillmentSchema } from "./contract.ts";
 import { pickerResponse } from "./picker-response.ts";
 import { purchasedField } from "./model.ts";
+import { endpoints, matchRoute, validQuery, validResult } from "./dynamic-contract.ts";
+import { attachment, csv, DynamicFailure, readJson, requestLimit, serialize, xlsx } from "./dynamic-transport.ts";
 
 type Operation = { input?: FulfillmentSchema; output: FulfillmentSchema | "file" };
 // Intentionally fixed: new canonical endpoints do not automatically become BFF operations.
@@ -106,14 +108,18 @@ export async function handleFulfillmentRequest(request: Request,
     const id = index >= 0 ? parts[index] : undefined;
     if (id !== undefined) { if (!fulfillmentId(id)) throw new SessionFailure(400, "invalid_request"); parts[index] = ":id"; }
     const route = parts.join("/");
-    if (!Object.hasOwn(routes, route)) throw new SessionFailure(404, "not_found");
-    const operation = Object.hasOwn(routes[route], request.method) ? routes[route][request.method] : undefined;
-    if (!operation) { headers.set("allow", Object.keys(routes[route]).join(", ")); throw new SessionFailure(405, "invalid_request"); }
+    const matched = matchRoute(path, request.method);
+    const name = matched?.name;
+    const dynamic = name && endpoints[name];
+    if (!matched && !Object.hasOwn(routes, route)) throw new SessionFailure(404, "not_found");
+    const operation = !matched && Object.hasOwn(routes[route], request.method) ? routes[route][request.method] : undefined;
+    if (!dynamic && !operation) { headers.set("allow", matched?.allow ?? Object.keys(routes[route]).join(", ")); throw new SessionFailure(405, "invalid_request"); }
     const config = readSessionConfig(environment);
     requireSameOrigin(request, config);
     const { context, session } = readAuthCookies(config, request.headers.get("cookie"));
     if (!context || !session) throw new SessionFailure(401, "unauthenticated");
-    const query = queryFor(route, url);
+    if (name && !validQuery(name, url)) throw new SessionFailure(400, "invalid_request");
+    const query = name ? url.search : queryFor(route, url);
     let body: Record<string, unknown> | undefined;
     if (request.method === "GET") {
       requireGeneration(context, request.headers.get("x-session-generation"));
@@ -122,11 +128,14 @@ export async function handleFulfillmentRequest(request: Request,
       if (url.search) throw new SessionFailure(400, "invalid_request");
       requireCsrf(request, config, context);
       requireGeneration(context, request.headers.get("x-session-generation"));
-      const input = await boundedJson(request, route === "suppliers/bp/catalog-imports" ? 2 * 1024 * 1024 : 512 * 1024, signal, true);
+      const input = dynamic ? await readJson(request, signal, requestLimit).catch(error => {
+        if (error instanceof DynamicFailure && error.code === "too_large") throw new SessionFailure(413, "too_large");
+        throw new SessionFailure(400, "invalid_request");
+      }) : await boundedJson(request, route === "suppliers/bp/catalog-imports" ? maximumResponse : requestLimit, signal, true);
       if (!input || typeof input !== "object" || Array.isArray(input)) throw new SessionFailure(400, "invalid_request");
       const { generation, ...payload } = input as Record<string, unknown>;
       requireGeneration(context, generation);
-      if (!operation.input || !isFulfillment(payload, operation.input)) throw new SessionFailure(400, "invalid_request");
+      if (dynamic ? !("input" in dynamic && dynamic.input(payload)) : !operation?.input || !isFulfillment(payload, operation.input)) throw new SessionFailure(400, "invalid_request");
       if ((route === "drafts" || route === "drafts/:id") && Object.hasOwn(payload, "importedFacts")) throw new SessionFailure(400, "invalid_request");
       if (route === "drafts/:id" && isFulfillment(payload, "FulfillmentDraftUpdate")
         && payload.edits?.some(edit => purchasedField(edit.field) && edit.value !== null)) throw new SessionFailure(400, "invalid_request");
@@ -136,10 +145,36 @@ export async function handleFulfillmentRequest(request: Request,
     // Never forward browser bearer/cookies, arbitrary headers, URLs or a synthetic fallback.
     const upstream = await transport(`${config.apiOrigin}/v1/app/fulfillment/${path}${query}`, {
       method: request.method, cache: "no-store", redirect: "manual", credentials: "omit", signal,
-      headers: { accept: operation.output === "file" ? "text/csv" : "application/json", authorization: `Bearer ${config.technicalKey}`,
+      headers: { accept: operation?.output === "file" ? "text/csv" : typeof dynamic?.output === "string" ? `${csv}, ${xlsx}` : "application/json", authorization: `Bearer ${config.technicalKey}`,
         "x-app-access-token": session.accessToken, ...(body ? { "content-type": "application/json" } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body ? { body: dynamic ? serialize(body) : JSON.stringify(body) } : {}),
     });
+    if (name && dynamic) {
+      if (upstream.redirected || (upstream.status >= 300 && upstream.status < 400)) {
+        void upstream.body?.cancel().catch(() => {});
+        throw new SessionFailure(503, "upstream_unavailable");
+      }
+      if (upstream.status === 200 && typeof dynamic.output === "string") {
+        const file = await attachment(upstream, signal, name === "file" ? parts[1] : undefined);
+        headers.set("content-disposition", `attachment; filename="${file.filename}"`);
+        headers.set("cache-control", "private, no-store, no-transform");
+        headers.set("content-type", file.type);
+        headers.set("content-length", String(file.data.length));
+        headers.set("x-content-sha256", file.sha256);
+        if (file.receipt) headers.set("x-test-receipt", file.receipt);
+        return new Response(file.data, { headers });
+      }
+      const result = await readJson(upstream, signal);
+      const status = upstream.status;
+      if (isAppError(result, status)) throw new SessionFailure(status, result.code, result.requestId, result.retryAfterSeconds);
+      if (!await validResult(name, url, body, status, result)) throw new SessionFailure(503, "upstream_unavailable");
+      signal.throwIfAborted();
+      const json = JSON.stringify(result);
+      if (Buffer.byteLength(json) > maximumResponse) throw new SessionFailure(503, "upstream_unavailable");
+      headers.set("content-type", "application/json");
+      return new Response(json, { headers, status });
+    }
+    if (!operation) throw new SessionFailure(503, "upstream_unavailable");
     if (upstream.status === 200 && operation.output === "file") return csvResponse(upstream, id!, headers, signal);
     const result = await boundedJson(upstream, maximumResponse, signal);
     if (upstream.status === 200 && operation.output === "FulfillmentOrders") {
@@ -159,7 +194,8 @@ export async function handleFulfillmentRequest(request: Request,
     if (isAppError(result, upstream.status)) throw new SessionFailure(upstream.status, result.code, result.requestId, result.retryAfterSeconds);
     throw new SessionFailure(503, "upstream_unavailable");
   } catch (error) {
-    const failure = error instanceof SessionFailure ? error : new SessionFailure(503, "upstream_unavailable");
+    const failure = error instanceof SessionFailure ? error : error instanceof DynamicFailure && error.code === "invalid_request"
+      ? new SessionFailure(400, "invalid_request") : new SessionFailure(503, "upstream_unavailable");
     headers.set("x-request-id", failure.requestId ?? requestId);
     if (failure.retryAfterSeconds !== undefined) headers.set("retry-after", String(failure.retryAfterSeconds));
     return Response.json({ code: failure.code, requestId: failure.requestId ?? requestId,

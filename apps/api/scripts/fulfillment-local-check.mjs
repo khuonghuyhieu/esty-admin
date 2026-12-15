@@ -8,10 +8,20 @@ import { fileURLToPath } from 'node:url';
 
 if (process.versions.node.split('.')[0] !== '24') throw new Error('Use approved Node24.');
 const args = process.argv.slice(2);
-if (args.some(arg => !['--etsy-file','--supplier-managed'].includes(arg)) || args.length > 1) throw new Error('Choose one isolated fixture lane.');
-const managed = args.includes('--supplier-managed');
+const lanes = new Map([
+  [undefined, ['fulfillment']],
+  ['--etsy-file', ['fulfillment']],
+  ['--supplier-managed', ['supplier-managed']],
+  ['--supplier-maintenance', ['supplier-maintenance','supplier-access','supplier-writers']],
+  ['--supplier-release', ['supplier-release']],
+  ['--fulfillment-operation-store', ['fulfillment-operation-store']],
+]);
+const tests = lanes.get(args[0]);
+if (!tests || args.length > 1) throw new Error('Use at most one of --etsy-file, --supplier-managed, --supplier-maintenance, --supplier-release, --fulfillment-operation-store.');
+const managed = args[0] === '--supplier-managed';
 const bootstrap = managed ? 'supabase_admin' : 'postgres';
-const pgPort = args.includes('--etsy-file') ? 55446 : 55442, apiPort = args.includes('--etsy-file') ? 4316 : 4312;
+const isolated = args.length === 1 && !managed && args[0] !== '--supplier-maintenance';
+const pgPort = isolated ? 55446 : 55442, apiPort = isolated ? 4316 : 4312;
 for (const port of [pgPort,apiPort]) {
   const server = createServer();
   await new Promise((resolve,reject) => { server.once('error',reject); server.listen(port,'127.0.0.1',resolve); });
@@ -35,7 +45,9 @@ try {
   const ready = spawnSync('docker',['exec',id,'sh','-c','for i in 1 2 3 4 5; do pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d etsy_fixture >/dev/null && exit 0; sleep 1; done; exit 1'],{env:environment,timeout:10000,stdio:'ignore'});
   if (ready.status !== 0) throw new Error('Fixture not ready.');
   console.log(`Owned BP PostgreSQL ${name}:${pgPort}; API:${apiPort}; tmpfs only.`);
-  const result = spawnSync(process.execPath,['--test',managed ? 'apps/api/build/tests/supplier-managed.test.js' : 'apps/api/build/tests/fulfillment.test.js'],{
+  // The maintenance suites create cluster-wide roles. Finish each worker's cleanup before the next starts.
+  const testArgs = tests.length > 1 ? ['--test','--test-concurrency=1'] : ['--test'];
+  const result = spawnSync(process.execPath,[...testArgs,...tests.map(test => `apps/api/build/tests/${test}.test.js`)],{
     cwd:fileURLToPath(new URL('../../../',import.meta.url)),env:{...environment,BP_TEST_FIXTURE_DIRECTORY:directory},stdio:'inherit',timeout:180000 });
   process.exitCode = result.status ?? 1;
 } finally {
