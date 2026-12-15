@@ -8,6 +8,7 @@ import { saveFile } from "./client";
 import { fields, type BatchDetail, type BatchPage } from "./model";
 import { countLabel, Modal, Notice, useFulfillment } from "./shared";
 import { DraftScreen } from "./draft-screen";
+import { SupplierOrders } from "./supplier-orders";
 import styles from "./fulfillment.module.css";
 
 const exportDate = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -29,7 +30,6 @@ function History({ generation, onCreate }: { generation: string; onCreate: () =>
       <Button type="button" className={styles.primary} onClick={onCreate}>Create export</Button>
     </div>
     <Notice message={message} busy={busy} />
-    {batches?.items.length === 0 && <section className={styles.empty}><h3>No exports yet</h3><p>Choose Create export to select Etsy items, correct the preview and save your first CSV.</p></section>}
     <div className={styles.batchGrid}>{batches?.items.map(batch => {
       const date = `${exportDate.format(new Date(batch.exportedAt))} UTC`;
       const items = countLabel(batch.itemCount, "item");
@@ -42,6 +42,7 @@ function History({ generation, onCreate }: { generation: string; onCreate: () =>
       </Button>;
     })}</div>
     {batches?.nextCursor && <Button disabled={busy} onClick={() => void run(client => client.batches(batches.nextCursor!), next => setBatches({ ...next, items: [...batches.items, ...next.items.filter(item => !batches.items.some(existing => existing.id === item.id))] }))}>Load older exports</Button>}
+    <SupplierOrders generation={generation} legacyEmpty={batches?.items.length === 0} />
     <Modal open={!!detail} title="Export details" drawer returnFocus={opener} onClose={() => setDetail(null)}>{detail && <>
       <p className={styles.badge}>BurgerPrints · CSV saved</p>
       <p>{detail.shopName} / {countLabel(detail.orderCount, "order")} / {countLabel(detail.itemCount, "item")}</p>

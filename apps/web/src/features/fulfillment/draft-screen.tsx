@@ -9,6 +9,7 @@ import { FulfillmentFailure, saveFile } from "./client";
 import type { CsvColumn } from "./csv-columns";
 import { draftView } from "./adapter";
 import { ExportSummary } from "./export-summary";
+import { ExportMethod, SupplierOrders } from "./supplier-orders";
 import { validateExport, type ExportIntent } from "./export-validation";
 import { apiReviewRows, completeReview, editKey, exportCellIssue, fields, matchesReview, pendingEdits, purchasedField, type Batch, type Configuration, type Draft, type ItemPage, type Selection } from "./model";
 import { countLabel, Notice, useFulfillment, useUnsavedWarning } from "./shared";
@@ -27,7 +28,7 @@ function PickerThumbnail({ thumbnail, title }: { thumbnail: { url: string } | nu
   </span>;
 }
 
-function DraftEditor({ generation, onBack }: { generation: string; onBack: () => void }) {
+function DraftEditor({ generation, onBack, onSupplier }: { generation: string; onBack: () => void; onSupplier: () => void }) {
   const { run, busy, message, setMessage, denied } = useFulfillment(generation);
   const [config, setConfig] = useState<Configuration | null>(null);
   const [shopId, setShopId] = useState("");
@@ -271,6 +272,7 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
       })}
     </ol>
     <Notice message={message} busy={busy} />
+    {step === 0 && <ExportMethod supplier={false} disabled={busy || parsing || !!selection.length || !!file || !!draft} onSwitch={onSupplier} />}
     {!config && <Button disabled={busy} onClick={loadEditor}>Check availability</Button>}
     {config && !batch && !review && <>
       <div className={styles.pickerControls}>
@@ -381,9 +383,15 @@ function DraftEditor({ generation, onBack }: { generation: string; onBack: () =>
       <p>The original file is also available in Export history.</p></Panel>}
   </>;
 }
+function DraftChoice({ generation, onBack }: { generation: string; onBack: () => void }) {
+  const [supplier, setSupplier] = useState(false);
+  return supplier ? <SupplierOrders generation={generation} onBack={onBack} onLegacy={() => setSupplier(false)} /> :
+    <DraftEditor generation={generation} onBack={onBack} onSupplier={() => setSupplier(true)} />;
+}
+
 export function DraftScreen({ onBack }: { onBack?: () => void }) {
   const { view, navigate } = useAppSession();
   if (view.phase !== "ready" || !view.me || !view.generation) return null;
   if (view.me.membership.role !== "owner") return <p>Fulfillment is currently available to workspace Owners only.</p>;
-  return <div className={styles.root}><DraftEditor key={`${view.generation}:${view.me.workspace.id}`} generation={view.generation} onBack={onBack ?? (() => navigate("/fulfillment"))} /></div>;
+  return <div className={styles.root}><DraftChoice key={`${view.generation}:${view.me.workspace.id}`} generation={view.generation} onBack={onBack ?? (() => navigate("/fulfillment"))} /></div>;
 }
