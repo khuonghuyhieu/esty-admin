@@ -67,7 +67,7 @@ import { verifyHeldAppAcceptance, heldRetainedCandidate, verifyHistoricalFinalAc
 import { heldAppPolicy, heldD2, heldD2Sources } from '../scripts/activation-held-contract.mjs';
 import { runtimeConfigDigest } from '../src/config/activation-config.js';
 import { historicalHandoffDigest, historicalMetadataReadback, historicalSnapshot, proveHistoricalHandoff,
-  proveFailedAuthorization, proveFailedAuthorizations } from '../scripts/historical-release.js';
+  proveFailedAuthorization, proveFailedAuthorizations, proveSupplierStop } from '../scripts/historical-release.js';
 import { historicalReleaseEvidence } from '../scripts/historical-release-evidence.js';
 import { bridgeInstallFixture } from './artifact-fixture.js';
 import { bridgeBeforeDigest, bridgePackagedDigest, bridgeWitness, assertBridgeRuntimeSource, authenticateBridgeExecution, assertBridgeWindow } from '../scripts/team-bridge-policy.mjs';
@@ -1129,6 +1129,67 @@ function releaseRequest(mode: 'current-schema-only' | 'versioned-migration' | 'e
   };
 }
 const releaseApproval = (request: unknown) => ({ version: 1, requestDigest: sha256(canonical(request)) });
+
+test('supplier maintenance: only the pinned no-SQL stop admits a fresh successor, then strict nine', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T00:00:00Z') });
+  const f = JSON.parse(readFileSync(new URL('../../tests/fixtures/supplier-maintenance-origin.json', import.meta.url), 'utf8'));
+  const origin = { entry: f.record, status: f.statuses[0] }, bridge = { entry: { id: 8544642516 }, status: { state: 'success' } };
+  const items = [origin, bridge], old = f.record.payload.releaseRequest;
+  const controller = { revision: 'a'.repeat(40), tree: 'b'.repeat(40), run: '50000000001' };
+  const next = { ...old, controller, producer: { ...controller, run: '50000000000' }, artifactId: '17777777777',
+    artifactDigest: sha256('new artifact'), sourceDigest: sha256('new source'), operatorDigest: sha256('new operator'),
+    archiveDigest: sha256('new archive'), migration: { ...old.migration, packetDigest: sha256('new packet'),
+      compatibilityApproval: sha256('compatibility'), recoveryApproval: sha256('recovery') } };
+  const base = '/actions/runs/49363454044', journal = '/deployments/8545387839';
+  const data = new Map<string, unknown>([[journal, f.record], [`${journal}/statuses?per_page=100`, f.statuses],
+    [base, f.run], [`${base}/jobs?filter=all&per_page=100`, f.jobs], [`${base}/artifacts?per_page=100`, f.artifacts]]);
+  const bytes = Buffer.from(f.zip, 'base64');
+  const io: HistoricalIo = { async read(path) { assert.ok(data.has(path), path); return data.get(path); },
+    async download(id, maximum) { assert.equal(id, 16797456093); assert.equal(maximum, bytes.length); return bytes; } };
+  const prove = (rows: HistoricalItem[] = items, request = next) => proveSupplierStop(rows, request, io, new AbortController().signal);
+  const proof = await prove();
+  assert.equal(proof?.marker?.journal, 8545387839);
+  await proof!.recheck();
+  await assert.rejects(prove(items, old));
+  for (const key of ['packetDigest', 'compatibilityApproval', 'recoveryApproval']) {
+    await assert.rejects(prove(items, { ...next, migration: { ...next.migration, [key]: old.migration[key] } }),
+      /supplier-stop-fresh-successor/);
+  }
+  await assert.rejects(prove(items, { ...next, migration: { ...next.migration, predecessor: { ...old.migration.predecessor, id: 'dpl_other' } } }));
+  await assert.rejects(prove([origin, origin, bridge]));
+  await assert.rejects(prove([bridge, origin]));
+  await assert.rejects(prove([{ entry: { id: 123 }, status: { state: 'error' } }, ...items]));
+  for (const [obj, key, value] of [[f.record, 'sha', controller.revision], [f.statuses[0], 'state', 'success'],
+    [f.run, 'run_attempt', 2], [f.run, 'head_sha', controller.revision], [f.jobs.jobs[5].steps[16], 'conclusion', 'success'],
+    [f.artifacts.artifacts[2], 'digest', `sha256:${sha256('different')}`], [f.artifacts.artifacts[2], 'expired', true]]) {
+    const saved = obj[key]; obj[key] = value;
+    await assert.rejects(prove()); await assert.rejects(proof!.recheck());
+    obj[key] = saved;
+  }
+  bytes.writeUInt8(bytes.readUInt8(99) ^ 1, 99);
+  await assert.rejects(prove()); await assert.rejects(proof!.recheck());
+  const payload = { ...f.record.payload, ...controller, releaseRequest: next, requestDigest: sha256(canonical(next)),
+    artifact: next.artifactDigest, sourceDigest: next.sourceDigest, migrationPacket: next.migration.packetDigest, supplierStop: proof!.marker };
+  const entry = { ...f.record, id: 9000000000, sha: controller.revision, ref: controller.revision, payload };
+  const history = ['accepted:dpl_new', 'promoting:dpl_new', 'ack:dpl_new', 'create_intent_unknown_until_acknowledged',
+    `migration_committed:${sha256('report')}`, `migration_intent:${next.migration.packetDigest}`].map((description, i) =>
+    ({ description, id: 100 - i, state: i ? 'in_progress' : 'success', environment_url: 'https://api.lovora.us',
+      log_url: `https://github.com/${next.repository}/actions/runs/${controller.run}` }));
+  const carrier = { entry, status: history[0]! };
+  data.set(`/deployments/${entry.id}`, entry); data.set(`/deployments/${entry.id}/statuses?per_page=100`, history);
+  const routine = { ...next, migration: null, mode: 'current-schema-only', controller: { ...controller, run: '50000000002' },
+    schema: { ...next.schema, before: next.schema.target, beforeDigest: next.schema.targetDigest } };
+  t.mock.timers.tick(40 * 86400000);
+  await assert.rejects(prove());
+  const consumed = await prove([carrier, ...items], routine);
+  assert.ok(consumed && !consumed.marker); await consumed.recheck();
+  await assert.rejects(prove([carrier, ...items]));
+  await assert.rejects(prove([carrier, carrier, ...items], routine));
+  await assert.rejects(prove([carrier, bridge], routine));
+  history.pop();
+  await assert.rejects(prove([carrier, ...items], routine));
+  await assert.rejects(consumed.recheck());
+});
 
 test('L0 request admits independently approved modes without treating bundle declarations as approval', () => {
   for (const mode of ['current-schema-only', 'versioned-migration', 'etsy-strict-cutover'] as const) {
