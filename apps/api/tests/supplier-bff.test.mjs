@@ -60,7 +60,7 @@ async function startNext(t, technicalKey, accessToken, userId, workspace) {
     if (!response.ok) t.diagnostic(`${init.method ?? 'GET'} ${path}: ${response.status}`);
     return response;
   });
-  return dynamicClient(context.generation, t.signal);
+  return { client: dynamicClient(context.generation, t.signal), cookie };
 }
 
 async function publish(client, supplierId) {
@@ -160,9 +160,15 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
     app.useGlobalFilters(new AppErrorFilter());
     try {
       await app.listen(4319, '127.0.0.1');
-      const client = await startNext(t, key, owner.sessionId, owner.userId, workspace);
+      const { client, cookie } = await startNext(t, key, owner.sessionId, owner.userId, workspace);
       const version = await publish(client, randomUUID());
       await mixedExport(client, version);
+      if (process.env.SUPPLIER_BROWSER_E2E === '1') {
+        const { withSupplierBrowser } = await import('../../web/tests/supplier-preview/live.mjs');
+        const { exportSupplierFiles } = await import('../../web/tests/order-routing/live.mjs');
+        await t.test('browser saves edited BP and Ink files and downloads both originals', () =>
+          withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, exportSupplierFiles));
+      }
     } finally { await app.close(); }
   } finally { await pool.end(); }
 });
