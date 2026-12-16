@@ -6,6 +6,7 @@ import { setup } from "../../src/features/fulfillment/dynamic-setup.ts";
 import { dynamicClient } from "../../src/features/fulfillment/dynamic-client.ts";
 import { layout } from "../e2e/fulfillment-fixture.ts";
 import { setupAdapter, setupFailure, type SetupClient } from "../../src/features/fulfillment/supplier-setup-adapter.ts";
+import { readSupplierPreset, savePresetTemplate } from "../../src/features/fulfillment/supplier-preset.ts";
 
 const inactive: Supplier = { id: "old", name: "Studio", code: "ABC", active: false, revision: 3, templates: [], assignments: {} };
 const seed = { renderer: "bp-v1", language: 1, format: "csv", headers: layout.headers, positions: Object.values(layout.positions) } as const;
@@ -22,6 +23,79 @@ const ordinary: Definition = {
     { position: 4, label: "Note", map: { op: "empty" }, editable: false },
   ],
 };
+
+const preset = { schema: 1, supplier: { name: "Paper Studio", code: "PAP" }, template: { name: "Packing", definition: ordinary } };
+const jsonFile = (data: unknown) => new File([JSON.stringify(data)], "preset.json");
+
+test("local preset accepts only a bounded new supplier and current ordinary template", async () => {
+  const serialized = JSON.stringify(preset);
+  const exact = serialized.padEnd(256 * 1024);
+  const parsed = await readSupplierPreset(new File([exact], "preset.json"), []);
+  assert.deepEqual(parsed.template, preset.template);
+  assert.equal(parsed.issue, undefined);
+  await assert.rejects(readSupplierPreset(new File([exact + " "], "preset.json"), []));
+  await assert.rejects(readSupplierPreset(new File([new Uint8Array([255])], "invalid.json"), []));
+  for (const invalid of [null, {}, { ...preset, schema: "1" }, { ...preset, shopId: "71" },
+    { ...preset, supplier: { ...preset.supplier, id: crypto.randomUUID() } },
+    { ...preset, template: { ...preset.template, active: true } },
+    { ...preset, template: { name: "   ", definition: ordinary } }]) {
+    await assert.rejects(readSupplierPreset(jsonFile(invalid), []));
+  }
+  for (const definition of [seed, { ...ordinary, excludeRows: [1] }, { ...ordinary, lookups: {} },
+    { ...ordinary, columns: [{ position: 1, label: "Note", map: { op: "bpDefault" } }] },
+    { ...ordinary, columns: [{ ...ordinary.columns[0], editable: true }] },
+    { ...ordinary, columns: [{ ...ordinary.columns[0], label: "  =unsafe" }] },
+    { ...ordinary, columns: [{ position: 1, label: "Note", map: { op: "fixed", value: "+unsafe" } }] },
+    { ...ordinary, format: "xlsx", sheet: "bad/name" },
+    { ...ordinary, lookups: { units: [{ sku: "A", id: "@unsafe" }] } }]) {
+    await assert.rejects(readSupplierPreset(jsonFile({ ...preset, template: { ...preset.template, definition } }), []));
+  }
+  for (const code of ["bp", "abc"]) {
+    const blocked = await readSupplierPreset(jsonFile({ ...preset, supplier: { ...preset.supplier, code } }), [inactive]);
+    assert.ok(blocked.issue);
+  }
+});
+
+test("preset recovery rechecks the created supplier, never replays an unknown write and stops on denial", async () => {
+  const created = { ...inactive, id: crypto.randomUUID(), active: true, revision: 1 };
+  const templateId = crypto.randomUUID();
+  const pending = { created, templateId, template: preset.template };
+  const saved: Supplier = { ...created, templates: [{ id: templateId, revision: 1, active: true, format: "csv", name: "Packing", currentVersionId: crypto.randomUUID() }] };
+  let current: Supplier = created;
+  const calls: string[] = [];
+  const port = {
+    directory: async () => { calls.push("read"); return [current]; },
+    saveVersion: async (supplierId: string, id: string, body: unknown) => {
+      calls.push("write");
+      assert.equal(supplierId, created.id);
+      assert.equal(id, templateId);
+      assert.deepEqual(body, { ...preset.template, baseVersionId: null, expectedRevision: 0 });
+      throw { code: "dependency_unavailable" };
+    },
+  };
+  assert.equal((await savePresetTemplate(port, pending, false)).state, "empty");
+  assert.deepEqual(calls.splice(0), ["write", "read"]);
+  for (const row of [{ ...created, revision: 2 }, { ...created, active: false },
+    { ...saved, templates: [{ ...saved.templates[0], id: crypto.randomUUID() }] }]) {
+    current = row;
+    assert.equal((await savePresetTemplate(port, pending, true)).state, "changed");
+    assert.deepEqual(calls.splice(0), ["read"]);
+  }
+  current = saved;
+  assert.equal((await savePresetTemplate(port, pending, false)).state, "saved");
+  assert.deepEqual(calls.splice(0), ["write", "read"]);
+  assert.equal((await savePresetTemplate(port, pending, true)).state, "saved");
+  assert.deepEqual(calls.splice(0), ["read"]);
+  current = created;
+  const retry = { ...port, saveVersion: async () => {
+    calls.push("write"); current = saved;
+    return { revision: 1, versionId: saved.templates[0].currentVersionId!, digest: "a".repeat(64) };
+  } };
+  assert.equal((await savePresetTemplate(retry, pending, true)).state, "saved");
+  assert.deepEqual(calls.splice(0), ["read", "write", "read"]);
+  await assert.rejects(savePresetTemplate({ ...port, saveVersion: async () => { throw { code: "forbidden" }; } }, pending, false), { code: "forbidden" });
+  assert.deepEqual(calls, []);
+});
 
 test("management retains BP IDs and revisions but excludes historical layouts from editing and new exports", async t => {
   const versionId = crypto.randomUUID(), templateId = crypto.randomUUID(), supplierId = crypto.randomUUID();

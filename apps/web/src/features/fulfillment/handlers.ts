@@ -160,6 +160,7 @@ export async function handleFulfillmentRequest(request: Request,
         headers.set("cache-control", "private, no-store, no-transform");
         headers.set("content-type", file.type);
         headers.set("content-length", String(file.data.length));
+        headers.set("x-fulfillment-length", String(file.data.length));
         headers.set("x-content-sha256", file.sha256);
         if (file.receipt) headers.set("x-test-receipt", file.receipt);
         return new Response(file.data, { headers });

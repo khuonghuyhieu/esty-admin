@@ -144,6 +144,91 @@ for (const width of [1440, 390, 360]) test(`Owner saves multiple templates and r
   await capture("general");
 });
 
+for (const outcome of ["success", "retry", "forbidden", "session_changed"] as const) test(`local preset creates one supplier; template save: ${outcome}`, async ({ page }) => {
+  const interrupted = outcome === "retry";
+  await installProbe(page);
+  const { button, select } = controls(page);
+  await openSetup(page);
+  const writes: { path: string; body: Record<string, unknown> }[] = [];
+  page.on("request", request => {
+    if (request.method() === "PUT") writes.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+  });
+  const input = page.getByLabel("Supplier preset (optional)", { exact: true });
+  const definition: Definition = { language: 1, format: "csv", headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [],
+    omissions: [], lookups: {}, columns: [{ position: 1, label: "Item", map: { op: "source", field: "sku" }, editable: true }] };
+  const upload = (code: string) => input.setInputFiles({ name: "local-only.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ schema: 1, supplier: { name: "Paper Studio", code }, template: { name: "Packing", definition } })) });
+  await upload("BP");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("reserved");
+  await expect(button("Create supplier")).toBeDisabled();
+  await upload("PAP");
+  await expect(page.getByLabel("Supplier name")).toHaveValue("Paper Studio");
+  await expect(page.getByLabel("Supplier code")).toHaveValue("PAP");
+  await expect(page.getByText("Template: Packing")).toBeVisible();
+  expect(writes).toEqual([]);
+  if (outcome === "forbidden" || outcome === "session_changed") {
+    await page.route("**/templates/*/version", route => route.fulfill({
+      status: outcome === "forbidden" ? 403 : 409, json: { code: outcome, requestId: crypto.randomUUID() },
+    }), { times: 1 });
+    const created = page.waitForResponse(response => response.request().method() === "PUT"
+      && /\/directory\/[^/]+$/.test(response.url()));
+    await button("Create supplier").click();
+    expect((await created).status()).toBe(200);
+    const setup = page.getByRole("region", { name: "Supplier setup", exact: true });
+    await expect(setup.getByRole("alert")).toContainText("Access changed");
+    await expect(setup.getByRole("button")).toHaveText(["Check session"]);
+    await expect(setup.locator("input, select, textarea, table, details")).toHaveCount(0);
+    await expect(page.getByRole("main")).not.toContainText(/Paper Studio|PAP|Packing|local-only\.json/);
+    expect(writes).toHaveLength(2);
+    expect(writes[1].path.startsWith(`${writes[0].path}/templates/`)).toBe(true);
+    await button("Check session").click();
+    const row = page.getByRole("row").filter({ has: button("Paper Studio") });
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("Not set");
+    await button("Paper Studio").click();
+    await page.getByRole("tab", { name: "Templates" }).click();
+    await expect(page.getByText(/No templates yet/)).toBeVisible();
+    await expect(button("Retry template")).toHaveCount(0);
+    await button("Back to suppliers").click();
+    await button("Add supplier").click();
+    await expect(page.getByLabel("Supplier name")).toHaveValue("");
+    await expect(page.getByLabel("Supplier code")).toHaveValue("");
+    await expect(page.getByText("Template: Packing")).toHaveCount(0);
+    await upload("PAP");
+    await expect(setup.getByRole("alert")).toContainText("already belongs");
+    await expect(button("Create supplier")).toBeDisabled();
+    expect(writes).toHaveLength(2);
+    return;
+  }
+  if (interrupted) await page.route("**/templates/*/version", route => route.fulfill({
+    status: 503, json: { code: "dependency_unavailable", requestId: crypto.randomUUID() },
+  }), { times: 1 });
+  await button("Create supplier").click();
+  if (interrupted) {
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("Supplier created");
+    await expect(button("Create supplier")).toHaveCount(0);
+    expect(writes).toHaveLength(2);
+    await button("Retry template").click();
+  }
+  await expect(button("Packing · CSV")).toBeVisible();
+  expect(writes).toHaveLength(interrupted ? 3 : 2);
+  expect(writes[0].body).toMatchObject({ name: "Paper Studio", code: "PAP", active: true, expectedRevision: 0 });
+  expect(writes[1].path).toMatch(/^\/api\/app\/fulfillment\/directory\/[a-f0-9-]+\/templates\/[a-f0-9-]+\/version$/);
+  expect(writes[1].path.startsWith(`${writes[0].path}/templates/`)).toBe(true);
+  expect(writes[1].body).toMatchObject({ name: "Packing", expectedRevision: 0, baseVersionId: null, definition });
+  if (interrupted) expect(writes[2]).toEqual(writes[1]);
+  await button("Packing · CSV").click();
+  await expect(select("Mapping 1")).toHaveValue("source");
+  await page.getByRole("tab", { name: "General" }).click();
+  await expect(input).toHaveCount(0);
+  await button("Back to suppliers").click();
+  await button("Add supplier").click();
+  await upload("pap");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("already belongs");
+  await expect(button("Create supplier")).toBeDisabled();
+  expect(writes).toHaveLength(interrupted ? 3 : 2);
+});
+
 test("removal requires confirmation, reserves the code and restores templates and assignments", async ({ page }) => {
   await installProbe(page);
   const { button, csv } = controls(page);

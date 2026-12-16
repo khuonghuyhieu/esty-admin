@@ -9,6 +9,7 @@ import { scheduledRequest } from "./request-budget";
 import { useAppSession } from "../app-session/session-provider";
 import { Button, Input, Panel, Table, TableActions } from "@/components/ui";
 import { ambiguousTemplates, supplierIssue, type Definition, type SetupPort, type Supplier, type Template } from "./supplier-setup";
+import { readSupplierPreset, savePresetTemplate, type PendingPreset } from "./supplier-preset";
 import { TemplateImport } from "./template-import-panel";
 import { Icon } from "../application-preview/icon";
 import { templateLabels } from "./order-routing";
@@ -28,6 +29,47 @@ export function SupplierSetup({ generation, directory, port, supplier, update, d
   const tabList = useRef<HTMLDivElement>(null);
   const id = supplier?.id ?? "";
   const [message, notify] = useState("");
+  const [preset, setPreset] = useState<PendingPreset["template"]>();
+  const [pending, setPending] = useState<PendingPreset>();
+  const [invalidPreset, setInvalidPreset] = useState(false);
+  const newId = useRef<string | null>(null);
+  const submitting = useRef(false);
+  const latestFile = useRef<File | null>(null);
+  async function importPreset(file: File, form: HTMLFormElement) {
+    latestFile.current = file;
+    setPreset(undefined);
+    setInvalidPreset(true);
+    form.reset();
+    try {
+      const result = await readSupplierPreset(file, directory);
+      if (!form.isConnected || latestFile.current !== file) return;
+      if (result.issue) return notify(result.issue);
+      (form.elements.namedItem("name") as HTMLInputElement).value = result.supplier.name;
+      (form.elements.namedItem("code") as HTMLInputElement).value = result.supplier.code;
+      setPreset(result.template);
+      setInvalidPreset(false);
+    } catch {
+      if (latestFile.current === file) notify("Choose a valid supplier preset JSON file up to 256 KiB.");
+    } finally {
+      if (latestFile.current === file) latestFile.current = null;
+    }
+  }
+  async function finishPreset(attempt: PendingPreset, retry: boolean) {
+    try {
+      const { current, state } = await savePresetTemplate(port, attempt, retry);
+      update(current);
+      setPending(state === "empty" ? attempt : undefined);
+      activate("Templates");
+      if (state === "empty") notify("Supplier created. The template was not saved.");
+      if (state === "changed") notify("Supplier settings changed. Check the saved templates before continuing.");
+    } catch (error) {
+      if (setupFailure(error).denied) throw error;
+      if (!retry) update(attempt.created);
+      setPending(undefined);
+      activate("Templates");
+      notify("Supplier created. Reload settings to check whether the template was saved.");
+    }
+  }
   function activate(next: Tab) {
     if (next === "Assigned Shops") setShopsOpened(true);
     setTab(next);
@@ -66,30 +108,52 @@ export function SupplierSetup({ generation, directory, port, supplier, update, d
         }}>{name}</Button>)}
     </div>
     {message && <p role="alert">{message}</p>}
+    {pending && tab === "Templates" && <div className={styles.row}>
+      <Button type="button" disabled={busy} onClick={() => void run(() => finishPreset(pending, true))}>Retry template</Button>
+      <Button type="button" disabled={busy} onClick={() => { setPending(undefined); notify(""); }}>Dismiss</Button>
+    </div>}
     <fieldset disabled={busy} aria-busy={busy}>
       <div role="tabpanel" id="supplier-panel-0" aria-labelledby="supplier-tab-0" hidden={tab !== "General"}>
       <Panel className={styles.stack}>
         <form key={`${id}:${supplier?.revision}`} className={styles.stack} onSubmit={event => {
           event.preventDefault();
-          if (busy || tab !== "General" || supplier?.builtinBp) return;
+          if (busy || submitting.current || latestFile.current || invalidPreset || tab !== "General" || supplier?.builtinBp) return;
           const data = new FormData(event.currentTarget);
           const name = String(data.get("name")).trim(), raw = String(data.get("code")).trim();
           const issue = supplierIssue(directory, id, name, raw);
           if (issue) return notify(issue);
+          submitting.current = true;
           void run(async () => {
-            const saved = await port.supplier(id || crypto.randomUUID(), { name, code: raw.toUpperCase(), active: supplier?.active ?? true, expectedRevision: supplier?.revision ?? 0 });
-            update({ assignments: {}, templates: [], ...supplier, ...saved });
+            const supplierId = id || (newId.current ??= crypto.randomUUID());
+            const saved = await port.supplier(supplierId, { name, code: raw.toUpperCase(), active: supplier?.active ?? true, expectedRevision: supplier?.revision ?? 0 });
+            const created = { assignments: {}, templates: [], ...supplier, ...saved };
+            if (!supplier && preset) {
+              if (saved.id !== supplierId || saved.revision !== 1 || !saved.active || saved.code !== raw.toUpperCase()) throw new Error("Unconfirmed supplier");
+              setPreset(undefined);
+              return finishPreset({ created, templateId: crypto.randomUUID(), template: preset }, false);
+            }
+            update(created);
             if (!supplier) {
               activate("Templates");
               requestAnimationFrame(() => focusTab(1));
             }
-          });
+          }).finally(() => { submitting.current = false; });
         }}>
           <div className={styles.panelHeading}>
             <h2>Supplier details</h2>
-            {!supplier?.builtinBp && <Button type="submit" className={styles.primary}>{supplier ? "Save supplier" : "Create supplier"}</Button>}
+            {!supplier?.builtinBp && <Button type="submit" disabled={invalidPreset} className={styles.primary}>{supplier ? "Save supplier" : "Create supplier"}</Button>}
           </div>
           <div className={styles.inputs}>
+            {!supplier && <>
+              <label>Supplier preset (optional)<Input type="file" accept=".json,application/json" onChange={event => {
+                const file = event.currentTarget.files?.[0], form = event.currentTarget.form;
+                if (file && form) void run(() => importPreset(file, form));
+              }} /></label>
+              {preset && <p role="status">Template: {preset.name}</p>}
+              {(preset || invalidPreset) && <Button type="button" onClick={event => {
+                latestFile.current = null; event.currentTarget.form?.reset(); setPreset(undefined); setInvalidPreset(false); notify("");
+              }}>Clear preset</Button>}
+            </>}
             <label>Supplier name<Input name="name" required maxLength={100} readOnly={supplier?.builtinBp} defaultValue={supplier?.name} /></label>
             <label>Supplier code<Input name="code" required maxLength={32} readOnly={supplier?.builtinBp} defaultValue={supplier?.code} /></label>
           </div>
@@ -98,7 +162,7 @@ export function SupplierSetup({ generation, directory, port, supplier, update, d
       </div>
       <div role="tabpanel" id="supplier-panel-1" aria-labelledby="supplier-tab-1" hidden={tab !== "Templates"}>
       <fieldset disabled={tab !== "Templates"}>
-      {supplier && <Templates key={supplier.id} {...{ supplier, port, run, update, notify, busy }} />}
+      {supplier && !pending && <Templates key={supplier.id} {...{ supplier, port, run, update, notify, busy }} />}
       </fieldset>
       </div>
       <div role="tabpanel" id="supplier-panel-2" aria-labelledby="supplier-tab-2" hidden={tab !== "Assigned Shops"}>
