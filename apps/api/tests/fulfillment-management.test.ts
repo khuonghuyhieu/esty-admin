@@ -53,7 +53,8 @@ test('Owner management on disposable PostgreSQL 17 (55448)', async t => {
   assert.deepEqual((await admin.query('SELECT revision,enabled FROM bp_assignments')).rows,[{ revision:10,enabled:false }]);
   assert.deepEqual((await admin.query('SELECT supplier_id FROM supplier_assignments')).rows,[{ supplier_id:id }]);
   await assert.rejects(directory.saveTemplate(owner,bp.id,bp.template,{ ...template,expectedRevision:1 },signal),{ code:'forbidden' });
-  await assert.rejects(versions.saveDraft(owner,bp.template,{ ...draft,baseVersionId:bp.version },signal),{ code:'forbidden' });
+  const firstBp = await versions.saveDraft(owner,bp.template,{ ...draft,baseVersionId:bp.version },signal);
+  assert.deepEqual(firstBp.diff.columns.map(change => change.kind),['added','added','added']);
   await directory.saveTemplate(owner,id,templateId,template,signal);
   await assert.rejects(directory.saveTemplate(owner,id,templateId,template,signal),stale);
   const save = (body: unknown) => versions.saveDraft(owner,templateId,body,signal);
@@ -93,11 +94,17 @@ test('Owner management on disposable PostgreSQL 17 (55448)', async t => {
   assert.deepEqual(next.diff,{ fields:['lookups'],columns:[] });
   const replacement = await versions.testDraft(owner,next.draftId,sample,signal);
   assert.match(replacement.bytes.toString(),/SKU-2/);
+  const sibling = randomUUID();
+  await directory.saveTemplate(owner,id,sibling,{...template,name:'Alternate'},signal);
+  assert.deepEqual((await admin.query('SELECT id FROM supplier_templates WHERE supplier_id=$1 AND active',[id])).rows,[{id:sibling}]);
   const successor = await versions.publish(owner,next.draftId,{ ...request,expectedCurrentVersionId:current.versionId,testReceipt:replacement.testReceipt },signal);
   assert.deepEqual((await admin.query('SELECT current_version_id,revision FROM supplier_templates WHERE id=$1',[templateId])).rows,
-    [{ current_version_id:successor.versionId,revision:3 }]);
+    [{ current_version_id:successor.versionId,revision:4 }]);
+  assert.deepEqual((await admin.query('SELECT id FROM supplier_templates WHERE supplier_id=$1 AND active',[id])).rows,[{id:templateId}]);
+  assert.deepEqual((await admin.query('SELECT active,revision FROM supplier_templates WHERE id=$1',[sibling])).rows,
+    [{active:false,revision:2}]);
   assert.deepEqual((await admin.query('SELECT definition FROM supplier_versions WHERE id=$1',[current.versionId])).rows,[{ definition }]);
-  assert.equal((await admin.query('SELECT routing_revision FROM suppliers WHERE id=$1',[id])).rows[0].routing_revision,5);
+  assert.equal((await admin.query('SELECT routing_revision FROM suppliers WHERE id=$1',[id])).rows[0].routing_revision,6);
   for (const table of ['supplier_versions','supplier_test_receipts']) {
     await assert.rejects(admin.query(`UPDATE ${table} SET digest=repeat('a',64)`),{ code:'23514' });
     await assert.rejects(admin.query(`DELETE FROM ${table}`),{ code:'23514' });

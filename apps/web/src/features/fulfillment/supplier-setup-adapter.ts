@@ -1,4 +1,5 @@
 import type { DynamicClient } from "./dynamic-client.ts";
+import { checkLegacyVersion } from "./legacy-definition.ts";
 import type { SetupPort, Supplier } from "./supplier-setup.ts";
 
 export type SetupClient = Pick<DynamicClient, "directory" | "version" | "putSupplier" | "putAssignment" | "putTemplate" | "saveDraft" | "testDraft" | "publishDraft">;
@@ -62,6 +63,7 @@ export function setupAdapter(client: SetupClient): SetupPort {
     async version(id, supplierId, templateId) {
       const version = await client.version(id);
       if (version.versionId !== id || version.supplierId !== supplierId || version.templateId !== templateId) throw new Error("Invalid version");
+      checkLegacyVersion(version);
       const definition = version.definition;
       if ("renderer" in definition) throw new Error("Use BP settings");
       return definition;

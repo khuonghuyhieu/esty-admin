@@ -131,9 +131,6 @@ function validateFile(version: Version, rows: Row[], digest: string) {
   const { definition, versionId } = version;
   const headers = definition.columns.map(column => column.label);
   if (gridDigest(headers, rows.map(row => row.cells)) !== digest) stale();
-  if (definition === bpDefinition && rows.some(row => !row.cells[14]!.startsWith('https://') || !row.cells[16]!.startsWith('https://'))) {
-    throw new AppError('invalid_export');
-  }
   const edits: Edit[] = [];
   const facts: Facts[] = rows.map(({ receiptId, transactionId, quantity, cells }) => {
     const values: Record<string, string> = { receiptId, transactionId, quantity: String(quantity) };
@@ -196,7 +193,8 @@ export function reserveOperation(scope: Scope, snapshot: Operation | undefined, 
       throw new AppError('invalid_export');
     }
     if (preview && (preview.groupId !== groupId || preview.gridDigest !== gridDigest
-      || preview.templateRevision !== version.templateRevision)) stale();
+      || preview.templateRevision !== version.templateRevision
+      || (preview.routingRevision !== undefined && preview.routingRevision !== version.routingRevision))) stale();
     if (file) validateFile(version, file.rows, gridDigest);
     const identityDigest = identities(scope, file?.rows ?? preview!.lines);
     let predecessor: string | undefined;

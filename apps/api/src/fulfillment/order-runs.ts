@@ -6,10 +6,9 @@ import { record, revision, uuid } from '../app-foundation/application/validation
 import { etsyId } from '../etsy/provider.js';
 import type { EtsyService } from '../etsy/service.js';
 import { decodeLabel, list, text, type Selection } from './configuration.js';
-import type { Edit, Facts } from './definitions.js';
+import { isVariationField, type Edit, type Facts, type VariationField } from './definitions.js';
 import { itemVariants, type SourceItem } from './etsy-source.js';
 import { loadCurrent, required } from './operation-snapshots.js';
-import { bpDefinition, projectBp } from './order-bp.js';
 import { checkPreviewSize } from './operations.js';
 import { compileProjection, type ProjectionIssue } from './projection.js';
 import type { FulfillmentRepository } from './repository.js';
@@ -60,13 +59,19 @@ function facts(source: SourceItem): Facts {
   const { receiptId, transactionId, item, shipping, mockup } = source;
   if (!item.quantity || !/^[1-9]\d{0,8}$/.test(item.quantity)) throw new AppError('stale_preview');
   const variants = itemVariants(item);
+  // itemVariants already decodes entities, normalizes NFC and trims exactly once.
+  const options: Record<VariationField, string | undefined> = {};
+  for (const { name, value } of variants) {
+    const field = `variation:${name}`;
+    if (isVariationField(field)) options[field] = Object.hasOwn(options, field) ? undefined : value;
+  }
   const variant = (name: string) => variants.find(v => v.name.trim().toLowerCase() === name)?.value;
   return { receiptId, transactionId, quantity: item.quantity, sku: item.sku || undefined,
     title: item.title ? decodeLabel(item.title) : undefined, product: variant('product'), size: variant('size'), color: variant('color'),
     recipient: shipping.name || undefined, address1: shipping.first_line || undefined, address2: shipping.second_line || undefined,
     city: shipping.city || undefined, region: shipping.state || undefined, postalCode: shipping.zip || undefined,
     country: shipping.country_iso || undefined, shipping: item.shipping_upgrade || item.shipping_method || undefined,
-    mockupFront: mockup || undefined };
+    mockupFront: mockup || undefined, ...options };
 }
 function line(item: SourceItem) {
   const { receiptId, transactionId } = item, quantity = item.item.quantity;
@@ -136,27 +141,29 @@ export class OrderRuns {
       const scope = { workspaceId: this.repo.workspaceId, actorId: this.identity.userId, shopId: view.shopId };
       const { versions } = await loadCurrent(client, scope, view.connectionRevision, view.groups.map(g => g.versionId));
       const byId = new Map(rows.map(row => [row.transactionId, row]));
-      const bp = [...versions.values()].some(v => v.definition === bpDefinition) ? await this.repo.configuration(client) : undefined;
       const groups: RunGroup[] = [];
       view.groups = view.groups.map(choice => {
         const version = versions.get(choice.versionId);
         if (!version || version.supplierId !== choice.supplierId) throw new AppError('stale_preview');
         const { code, supplierRevision, assignmentRevision, configurationRevision, templateId, templateRevision, definition } = version;
         const members = choice.transactionIds.map(id => required(byId.get(id)));
-        const { grid, issues } = definition === bpDefinition ? projectBp(members, required(bp), choice.edits)
-          : compileProjection(choice.versionId, definition)(members.map(facts), choice.edits);
+        const { grid, issues } = compileProjection(choice.versionId, definition)(members.map(facts), choice.edits);
         view.issues.push(...issues);
         const headers = definition.columns.map(column => column.label);
         const binding = { code, supplierRevision, assignmentRevision, configurationRevision, templateId, templateRevision,
           gridDigest: gridDigest(headers, grid) };
-        groups.push({ ...binding, groupId: choice.groupId, supplierId: choice.supplierId, versionId: choice.versionId,
+        groups.push({ ...binding, routingRevision: version.routingRevision,
+          groupId: choice.groupId, supplierId: choice.supplierId, versionId: choice.versionId,
           lines: members.map(({ receiptId, transactionId, item }) => ({ receiptId, transactionId, quantity: item.quantity! })) });
         return { ...choice, ...binding, headers, grid };
       });
       view.revision++;
+      if (view.issues.length) {
+        await this.save(client, { view });
+        return view;
+      }
       const preview = { shopId: view.shopId, revision: view.revision, connectionRevision: view.connectionRevision, selection: rows.map(line), groups };
-      const digest = runDigest(preview);
-      await this.save(client, view.issues.length ? { view } : { view, preview, digest });
+      await this.save(client, { view, preview, digest: runDigest(preview) });
       return view;
     });
   }

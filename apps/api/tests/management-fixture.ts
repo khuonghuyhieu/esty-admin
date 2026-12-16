@@ -13,7 +13,7 @@ import { FulfillmentRepository } from '../src/fulfillment/repository.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
 
 // Never accept a URL, existing data directory or alternate port. A bind failure stops before any client connects.
-export async function managementFixture(t: TestContext) {
+export async function managementFixture(t: TestContext, connected = true) {
   const env = { PATH:process.env.PATH,LC_ALL:'C' };
   const run = (command: string, args: string[]) => execFileSync(command,args,{ env,encoding:'utf8',timeout:20000 });
   assert.match(run('initdb',['--version']),/PostgreSQL\) 17\./);
@@ -50,10 +50,12 @@ export async function managementFixture(t: TestContext) {
       INSERT INTO app_private.memberships(workspace_id,user_id,role_code,status)
         VALUES('${workspace}','${actor.userId}','${actor === member ? 'member' : 'owner'}','active');
       INSERT INTO auth.sessions(id,user_id) VALUES('${actor.sessionId}','${actor.userId}');`).join('\n')}
+    COMMIT`);
+  const connectShop = () => admin.query(`
     INSERT INTO app_private.etsy_connections(id,workspace_id,app_ref,intended_shop_id,etsy_user_id,shop_id,state)
       VALUES(gen_random_uuid(),'${workspace}','synthetic',71,1,71,'active');
-    INSERT INTO app_private.bp_assignments VALUES('${workspace}',71,true,9);
-    COMMIT`);
+    INSERT INTO app_private.bp_assignments VALUES('${workspace}',71,true,9)`);
+  if (connected) await connectShop();
   const suppliers = await migrate(3);
   assert.deepEqual([...baseline,...suppliers].map(entry => entry.name),expectedMigrations);
   await admin.query('SET search_path=app_private,public');
@@ -66,5 +68,5 @@ export async function managementFixture(t: TestContext) {
     has_column_privilege('app_private.suppliers','builtin_bp','UPDATE') AS change_builtin`);
   assert.deepEqual(access.rows,[{role:'app_runtime',read_draft:true,publish:true,
     rewrite_version:false,rewrite_receipt:false,change_builtin:false}]);
-  return { admin,owner,member,other,workspace,repo:new FulfillmentRepository(workspace,new AppDatabase(pool)) };
+  return { admin,owner,member,other,workspace,connectShop,repo:new FulfillmentRepository(workspace,new AppDatabase(pool)) };
 }

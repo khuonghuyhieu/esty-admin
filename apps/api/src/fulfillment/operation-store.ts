@@ -142,7 +142,7 @@ export class OperationStore {
       // No completed observation is not evidence of failure (for example, an
       // upstream timeout). Leave the attempt available for refresh or closure.
       if (op.source === 'etsy' && !evidence) return operationStatus(this.scope, op);
-      const current = await loadCurrent(client, this.scope, revision, [group.versionId], op.runId);
+      const current = await loadCurrent(client, this.scope, revision, [group.versionId], op.runId, undefined, group);
       const lines = current.run?.preview.groups.find(item => item.groupId === groupId)?.lines;
       if (current.run && evidence && evidence.refresh.checked < current.run.preview.selection.length) {
         return operationStatus(this.scope, op);

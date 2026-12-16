@@ -1,6 +1,6 @@
 import { AppError } from '../app-foundation/application/errors.js';
 import { httpsAsset } from './configuration.js';
-import { sourceFields, type Column, type Definition, type Edit, type Facts, type Mapping,
+import { isSourceField, type Column, type Definition, type Edit, type Facts, type Mapping,
   type Predicate, type SourceField } from './definitions.js';
 
 type Code = 'required' | 'unresolved' | 'invalid_choice' | 'too_long' | 'invalid_url' | 'unsafe_text';
@@ -14,14 +14,18 @@ function purchased(field: SourceField) {
   return field === 'transactionId' || field === 'receiptId' || field === 'quantity';
 }
 function input(field: SourceField) {
-  check(sourceFields.includes(field) && !purchased(field));
+  check(isSourceField(field) && !purchased(field));
 }
 function literal(value: string) {
   check(typeof value === 'string' && value.length <= 2048 && value.isWellFormed());
 }
+// Only duplicate variation labels have an explicit undefined value. Missing labels are absent.
+function ambiguous(facts: Facts, field: SourceField) {
+  return facts[field] === undefined && field.startsWith('variation:') && Object.hasOwn(facts, field);
+}
 function predicate(rule: Predicate) {
   const { field } = rule;
-  check(sourceFields.includes(field));
+  check(isSourceField(field));
   switch (rule.op) {
     case 'present': return (facts: Facts) => facts[field] !== undefined;
     case 'eq':
@@ -43,15 +47,15 @@ function predicate(rule: Predicate) {
 function compileMap(map: Mapping, tables: Definition['lookups'], branch = false): Evaluate {
   switch (map.op) {
     case 'source':
-      check(sourceFields.includes(map.field) && !(branch && purchased(map.field)));
-      return facts => facts[map.field] ?? '';
+      check(isSourceField(map.field) && !(branch && purchased(map.field)));
+      return facts => ambiguous(facts, map.field) ? undefined : facts[map.field] ?? '';
     case 'fixed':
       literal(map.value);
       return () => map.value;
     case 'default':
       input(map.field);
       literal(map.value);
-      return facts => facts[map.field] || map.value;
+      return facts => ambiguous(facts, map.field) ? undefined : facts[map.field] || map.value;
     case 'split':
       input(map.field);
       literal(map.separator);
@@ -61,7 +65,8 @@ function compileMap(map: Mapping, tables: Definition['lookups'], branch = false)
       literal(map.separator);
       check(map.fields.length > 0);
       map.fields.forEach(input);
-      return facts => map.fields.map(field => facts[field]).filter(Boolean).join(map.separator);
+      return facts => map.fields.some(field => ambiguous(facts, field))
+        ? undefined : map.fields.map(field => facts[field]).filter(Boolean).join(map.separator);
     case 'manual': return () => undefined;
     case 'empty': return () => '';
     case 'lookup': {
@@ -88,7 +93,7 @@ function compileMap(map: Mapping, tables: Definition['lookups'], branch = false)
       check(!branch);
       const matches = predicate(map.when);
       const yes = compileMap(map.then, tables, true), no = compileMap(map.else, tables, true);
-      return facts => matches(facts) ? yes(facts) : no(facts);
+      return facts => ambiguous(facts, map.when.field) ? undefined : matches(facts) ? yes(facts) : no(facts);
     }
     default: throw new AppError('invalid_request');
   }
@@ -152,7 +157,7 @@ export function compileProjection(versionId: string, definition: Definition) {
     for (const facts of rows) {
       check(canonicalId(facts.transactionId) && canonicalId(facts.receiptId) && !corrections.has(facts.transactionId));
       check(typeof facts.quantity === 'string' && /^[1-9]\d*$/.test(facts.quantity));
-      for (const field of sourceFields) if (facts[field] !== undefined) check(typeof facts[field] === 'string');
+      for (const value of Object.values(facts)) check(value === undefined || typeof value === 'string');
       corrections.set(facts.transactionId, new Map());
     }
     for (const edit of edits) {

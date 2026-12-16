@@ -19,6 +19,7 @@ export interface RunGroup {
   configurationRevision: number;
   templateId: string;
   templateRevision: number;
+  routingRevision?: number;
   versionId: string;
   gridDigest: string;
   lines: readonly (Selection & { quantity: string })[];
@@ -90,7 +91,8 @@ export function runDigest(run: RunPreview): string {
     if (!/^[A-Z0-9]{1,32}$/.test(group.code)) throw new AppError('invalid_request');
     return [group.groupId, uuid(group.supplierId), group.code, positiveRevision(group.supplierRevision),
       positiveRevision(group.assignmentRevision), positiveRevision(group.configurationRevision), uuid(group.templateId),
-      positiveRevision(group.templateRevision), uuid(group.versionId), group.gridDigest, members];
+      positiveRevision(group.templateRevision), uuid(group.versionId), group.gridDigest, members,
+      ...(group.routingRevision === undefined ? [] : [positiveRevision(group.routingRevision)])];
   });
   if (remaining.size) throw new AppError('invalid_request');
   return digest([exactId(run.shopId), positiveRevision(run.revision), positiveRevision(run.connectionRevision), facts, groups]);

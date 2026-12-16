@@ -325,6 +325,40 @@
       }
     }
   },
+  "FulfillmentVariationField": {
+    "type": "string",
+    "description": "variation: followed by an exact, already decoded NFC option label. Trim outer whitespace, preserve case and reject control characters. Length counts Unicode code points.",
+    "minLength": 11,
+    "maxLength": 110,
+    "pattern": "^variation:(?!\\s)(?!.*\\s$)[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+  },
+  "FulfillmentInputField": {
+    "oneOf": [
+      {
+        "type": "string",
+        "enum": [
+          "sku",
+          "title",
+          "product",
+          "size",
+          "color",
+          "recipient",
+          "address1",
+          "address2",
+          "city",
+          "region",
+          "postalCode",
+          "country",
+          "shipping",
+          "designFront",
+          "mockupFront"
+        ]
+      },
+      {
+        "$ref": "#/components/schemas/FulfillmentVariationField"
+      }
+    ]
+  },
   "FulfillmentPredicate": {
     "oneOf": [
       {
@@ -340,26 +374,18 @@
             "const": "present"
           },
           "field": {
-            "type": "string",
-            "enum": [
-              "receiptId",
-              "transactionId",
-              "quantity",
-              "sku",
-              "title",
-              "product",
-              "size",
-              "color",
-              "recipient",
-              "address1",
-              "address2",
-              "city",
-              "region",
-              "postalCode",
-              "country",
-              "shipping",
-              "designFront",
-              "mockupFront"
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "receiptId",
+                  "transactionId",
+                  "quantity"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/FulfillmentInputField"
+              }
             ]
           }
         }
@@ -378,26 +404,18 @@
             "const": "eq"
           },
           "field": {
-            "type": "string",
-            "enum": [
-              "receiptId",
-              "transactionId",
-              "quantity",
-              "sku",
-              "title",
-              "product",
-              "size",
-              "color",
-              "recipient",
-              "address1",
-              "address2",
-              "city",
-              "region",
-              "postalCode",
-              "country",
-              "shipping",
-              "designFront",
-              "mockupFront"
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "receiptId",
+                  "transactionId",
+                  "quantity"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/FulfillmentInputField"
+              }
             ]
           },
           "value": {
@@ -420,26 +438,18 @@
             "const": "in"
           },
           "field": {
-            "type": "string",
-            "enum": [
-              "receiptId",
-              "transactionId",
-              "quantity",
-              "sku",
-              "title",
-              "product",
-              "size",
-              "color",
-              "recipient",
-              "address1",
-              "address2",
-              "city",
-              "region",
-              "postalCode",
-              "country",
-              "shipping",
-              "designFront",
-              "mockupFront"
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "receiptId",
+                  "transactionId",
+                  "quantity"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/FulfillmentInputField"
+              }
             ]
           },
           "values": {
@@ -469,24 +479,7 @@
             "const": "source"
           },
           "field": {
-            "type": "string",
-            "enum": [
-              "sku",
-              "title",
-              "product",
-              "size",
-              "color",
-              "recipient",
-              "address1",
-              "address2",
-              "city",
-              "region",
-              "postalCode",
-              "country",
-              "shipping",
-              "designFront",
-              "mockupFront"
-            ]
+            "$ref": "#/components/schemas/FulfillmentInputField"
           }
         }
       },
@@ -522,24 +515,7 @@
             "const": "default"
           },
           "field": {
-            "type": "string",
-            "enum": [
-              "sku",
-              "title",
-              "product",
-              "size",
-              "color",
-              "recipient",
-              "address1",
-              "address2",
-              "city",
-              "region",
-              "postalCode",
-              "country",
-              "shipping",
-              "designFront",
-              "mockupFront"
-            ]
+            "$ref": "#/components/schemas/FulfillmentInputField"
           },
           "value": {
             "type": "string",
@@ -567,24 +543,7 @@
           "keys": {
             "type": "array",
             "items": {
-              "type": "string",
-              "enum": [
-                "sku",
-                "title",
-                "product",
-                "size",
-                "color",
-                "recipient",
-                "address1",
-                "address2",
-                "city",
-                "region",
-                "postalCode",
-                "country",
-                "shipping",
-                "designFront",
-                "mockupFront"
-              ]
+              "$ref": "#/components/schemas/FulfillmentInputField"
             },
             "minItems": 1
           },
@@ -608,24 +567,7 @@
             "const": "split"
           },
           "field": {
-            "type": "string",
-            "enum": [
-              "sku",
-              "title",
-              "product",
-              "size",
-              "color",
-              "recipient",
-              "address1",
-              "address2",
-              "city",
-              "region",
-              "postalCode",
-              "country",
-              "shipping",
-              "designFront",
-              "mockupFront"
-            ]
+            "$ref": "#/components/schemas/FulfillmentInputField"
           },
           "separator": {
             "type": "string",
@@ -655,24 +597,7 @@
           "fields": {
             "type": "array",
             "items": {
-              "type": "string",
-              "enum": [
-                "sku",
-                "title",
-                "product",
-                "size",
-                "color",
-                "recipient",
-                "address1",
-                "address2",
-                "city",
-                "region",
-                "postalCode",
-                "country",
-                "shipping",
-                "designFront",
-                "mockupFront"
-              ]
+              "$ref": "#/components/schemas/FulfillmentInputField"
             },
             "minItems": 1
           },
@@ -759,6 +684,20 @@
           },
           "else": {
             "$ref": "#/components/schemas/FulfillmentLeaf"
+          }
+        }
+      },
+      {
+        "type": "object",
+        "description": "Top-level only, on the twelve editable built-in BP fields. Inherit the existing BP projection unless explicitly corrected.",
+        "additionalProperties": false,
+        "required": [
+          "op"
+        ],
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "bpDefault"
           }
         }
       }
@@ -1090,8 +1029,56 @@
       },
       "configurationRevision": {
         "type": "integer",
-        "minimum": 1,
-        "maximum": 2147483647
+        "minimum": 0,
+        "maximum": 2147483647,
+        "description": "Zero only for BP without an assignment. Orders require a positive revision."
+      }
+    }
+  },
+  "FulfillmentTemplateVersionUpdate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "expectedRevision",
+      "baseVersionId",
+      "definition"
+    ],
+    "properties": {
+      "expectedRevision": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483646
+      },
+      "baseVersionId": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "definition": {
+        "$ref": "#/components/schemas/FulfillmentDefinition"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      }
+    }
+  },
+  "FulfillmentTemplateExample": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "definition"
+    ],
+    "properties": {
+      "definition": {
+        "$ref": "#/components/schemas/FulfillmentDefinition"
       }
     }
   },

@@ -17,8 +17,8 @@ export function fulfillmentIngress(request: IncomingMessage & {body?:unknown}, r
   const setup = /^(directory|versions|templates|template-drafts)(\/|$)/.test(path);
   if (setup) {
     const valid = request.method === 'GET' ? /^(directory|versions\/[a-f0-9-]+)$/.test(path)
-      : request.method === 'PUT' ? /^(directory\/[a-f0-9-]+(\/shops\/\d+|\/templates\/[a-f0-9-]+)?|templates\/[a-f0-9-]+\/draft)$/.test(path)
-      : request.method === 'POST' && /^template-drafts\/[a-f0-9-]+\/(test|publish)$/.test(path);
+      : request.method === 'PUT' ? /^(directory\/[a-f0-9-]+(\/shops\/\d+|\/templates\/[a-f0-9-]+(\/version)?)?|templates\/[a-f0-9-]+\/draft)$/.test(path)
+      : request.method === 'POST' && /^(templates\/example|template-drafts\/[a-f0-9-]+\/(test|publish))$/.test(path);
     if (!valid || (parts.length > 1 && path !== 'directory') || keys.some(key => !['shopId','cursor','limit','view'].includes(key))) {fail();return;}
   }
   const orders = /^(runs|operation-keys|operations|outputs)(\/|$)/.test(path);

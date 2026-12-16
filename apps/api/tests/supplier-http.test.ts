@@ -19,7 +19,7 @@ import { previewAccess } from '../src/platform/preview-access.js';
 import { managementFixture } from './management-fixture.js';
 
 test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposable PG17:55448 and Nest:4318', async t => {
-  const {admin,workspace,repo,owner,member,other} = await managementFixture(t);
+  const {admin,workspace,repo,owner,member,other,connectShop} = await managementFixture(t,false);
   const key = randomBytes(32).toString('hex');
   const identities = new Map<string,typeof owner>([owner,member,other].map(actor => [actor.sessionId,actor]));
   @Module({
@@ -54,6 +54,16 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       return result;
     }
     const directory = 'directory?shopId=71', management = directory+'&view=management';
+    const workspaceView = 'directory?view=management', neutral = {enabled:false,revision:0};
+    assert.equal((await fetch(root+workspaceView,{headers:{authorization:`Bearer ${key}`}})).status,401);
+    assert.equal((await json(workspaceView,'GET',undefined,403,member)).code,'forbidden');
+    for (const path of [workspaceView+'&shopId=',workspaceView+'&shopId=0',workspaceView+'&view=management',
+      'directory?view=orders','directory?limit=1',workspaceView+'&workspaceId='+randomUUID()]) {
+      await json(path,'GET',undefined,400);
+    }
+    for (const path of [directory,management]) {
+      assert.equal((await json(path,'GET',undefined,409)).code,'reconnect_required');
+    }
     await json(directory+'&view=other','GET',undefined,400);
     assert.equal((await fetch(root+directory)).status,401);
     assert.equal((await fetch(root+directory,{headers:{authorization:`Bearer ${key}`}})).status,401);
@@ -63,15 +73,85 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
     }
     assert.equal((await json('directory?shopId=72','GET',undefined,409)).code,'reconnect_required');
     assert.equal((await request(directory,'HEAD')).status,400);
-    const bp = (await json(directory)).suppliers[0];
+    const bp = (await json(workspaceView)).suppliers[0];
     assert.equal(bp.builtinBp,true);
-    assert.deepEqual(bp.assignment,{enabled:true,revision:9});
+    assert.deepEqual(bp.assignment,neutral);
     const bpVersion = `versions/${bp.templates[0].currentVersionId}`;
-    const legacy = await json(bpVersion);
-    assert.equal(legacy.definition.renderer,'bp-v1');
-    assert.equal(legacy.supplierRevision,1);
-    assert.equal(legacy.configurationRevision,9);
-    assert.equal((await json('suppliers/bp/assignment')).revision,9);
+    const seed = await json(bpVersion);
+    assert.equal(seed.configurationRevision,0);
+    assert.equal(seed.definition.renderer,'bp-v1');
+    const bpDirect = `directory/${bp.id}/templates/${seed.templateId}/version`;
+    const bpMetadata = `directory/${bp.id}/templates/${seed.templateId}`;
+    const activateBp = {expectedRevision:seed.templateRevision,name:bp.templates[0].name,active:true};
+    await json(bpMetadata,'PUT',activateBp,403);
+    const bpDefinition = {language:1,format:'xlsx',sheet:'Print',headerRow:1,dataStart:2,dataEnd:21,
+      excludeRows:[],omissions:[],lookups:{},columns:[
+        {position:1,label:'Order',map:{op:'source',field:'receiptId'}},
+        {position:2,label:'Text',map:{op:'fixed',value:'Template only'}},
+        {position:3,label:'',map:{op:'empty'}},
+        {position:4,label:'Design',map:{op:'source',field:'sku'}},
+      ]};
+    const saveBp = {expectedRevision:seed.templateRevision,baseVersionId:seed.versionId,definition:bpDefinition};
+    await json(bpDirect,'PUT',saveBp,403,member);
+    await json(bpDirect,'PUT',{...saveBp,definition:seed.definition},400);
+    await json(bpDirect,'PUT',{...saveBp,baseVersionId:null},409);
+    await json(bpDirect,'PUT',{...saveBp,acknowledgeDownload:true},400);
+    await json(bpDirect,'POST',saveBp,400);
+    await json(bpDirect+'?shopId=71','PUT',saveBp,400);
+    for (const map of [{op:'bpDefault'}, {op:'if',when:{field:'title',op:'present'},then:{op:'bpDefault'},else:{op:'manual'}}]) {
+      const columns = [...bpDefinition.columns.slice(0,3),{position:4,label:'Design',map}];
+      await json(bpDirect,'PUT',{...saveBp,definition:{...bpDefinition,columns}},400);
+    }
+    const example = 'templates/example';
+    const exampleCsv = {language:1,format:'csv',headerRow:1,dataStart:2,dataEnd:21,excludeRows:[],omissions:[],
+      lookups:{sizes:[{size:'XL',code:'XL-1'}]},columns:[
+        {position:1,label:'Units',map:{op:'source',field:'quantity'}},
+        {position:2,label:'Input',map:{op:'manual'},required:true},
+        {position:3,label:'Code',map:{op:'lookup',table:'sizes',keys:['size'],return:'code'},required:true},
+        {position:4,label:'Tail',map:{op:'empty'}},
+      ]};
+    await json(example,'POST',{definition:exampleCsv},403,member);
+    await json(example,'PUT',{definition:exampleCsv},400);
+    await json(example,'POST',{definition:exampleCsv,sampleValues:{}},400);
+    await json(example,'POST',{definition:{...exampleCsv,columns:[]}},400);
+    for (const definition of [exampleCsv,bpDefinition]) {
+      const response = await request(example,'POST',{definition});
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('cache-control'),'private, no-store');
+      assert.equal(response.headers.get('x-test-receipt'),null);
+      assert.equal(response.headers.get('content-disposition'),`attachment; filename="sample.${definition.format}"`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(response.headers.get('x-content-sha256'),createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(Number(response.headers.get('content-length')),bytes.length);
+      if (definition.format==='csv') assert.equal(bytes.toString(),'Units,Input,Code,Tail\r\n2,,,\r\n');
+      else assert.match(Buffer.from(unzipSync(bytes)['xl/worksheets/sheet1.xml']!).toString(),/Template only/);
+    }
+    const fresh = {expectedRevision:0,baseVersionId:null,definition:exampleCsv};
+    const optionLayout = {...exampleCsv,columns:[
+      {position:1,label:'Variant',map:{op:'lookup',keys:['variation:Pack','variation:Style'],table:'options',return:'code'}},
+      {position:2,label:'Name',map:{op:'source',field:'variation:Enter Your Name'}},
+    ],lookups:{options:[{'variation:Pack':'No Box - Pack 1','variation:Style':'Heart shape & Blue',code:'ORN-HEART-BLUE'}]}};
+    const unsaved = await request(example,'POST',{definition:optionLayout});
+    assert.equal(unsaved.status,200);
+    assert.equal(await unsaved.text(),'Variant,Name\r\n,\r\n');
+    await json(example,'POST',{definition:{...optionLayout,lookups:{options:[{Pack:'One',Style:'Blue',code:'bad'}]}}},400);
+    const bpExtra = `directory/${bp.id}/templates/${randomUUID()}/version`;
+    await json(bpExtra,'PUT',fresh,409);
+    assert.equal((await json(workspaceView)).suppliers[0].templates[0].currentVersionId,seed.versionId);
+    const bpPublished = await json(bpDirect,'PUT',saveBp);
+    assert.equal(bpPublished.revision,seed.templateRevision+1);
+    assert.deepEqual((await json(`versions/${bpPublished.versionId}`)).definition,bpDefinition);
+    await json(bpDirect,'PUT',saveBp,409);
+    for (const field of ['variation:', 'variation: Pack', 'variation:Pa\nck', 'variation:'+'x'.repeat(101)]) {
+      await json(bpExtra,'PUT',{...fresh,definition:{...optionLayout,columns:[{position:1,label:'Name',map:{op:'source',field}}]}},400);
+    }
+    const bpSecond = await json(bpExtra,'PUT',{...fresh,definition:optionLayout});
+    assert.equal(bpSecond.revision,1);
+    assert.deepEqual((await json(`versions/${bpSecond.versionId}`)).definition,optionLayout);
+    for (const table of ['supplier_template_drafts','supplier_test_receipts']) {
+      assert.equal((await admin.query(`SELECT FROM ${table}`)).rowCount,0);
+    }
+    assert.equal((await admin.query('SELECT FROM supplier_versions WHERE test_receipt_id IS NOT NULL')).rowCount,0);
     await json(bpVersion+'?shopId=71','GET',undefined,400);
     await json(`versions/${randomUUID()}`,'GET',undefined,404);
     const id = randomUUID(), supplier = `directory/${id}`, input = {expectedRevision:0,name:'Studio',code:' art ',active:true};
@@ -96,22 +176,32 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
     assert.equal(error.code,'too_large');
     assert.deepEqual(await json(supplier,'PUT',input),{id,name:'Studio',code:'ART',revision:1,active:true});
     await json(supplier,'PUT',input,409);
-    const page = await json(directory+'&limit=1');
+    const findSupplier = async (path: string) => (await json(path)).suppliers.find((s:{id:string})=>s.id===id);
+    await json(supplier,'PUT',{...input,expectedRevision:1,name:'Studio revised',active:false});
+    const inactive = await findSupplier(workspaceView);
+    assert.equal(inactive.name,'Studio revised');
+    assert.equal(inactive.active,false);
+    assert.deepEqual(inactive.assignment,neutral);
+    const page = await json(workspaceView+'&limit=1');
     assert.match(page.nextCursor,/^[A-Za-z0-9_-]{135}$/);
-    await json(management+'&cursor='+page.nextCursor,'GET',undefined,400);
-    const last = await json(directory+'&cursor='+page.nextCursor);
+    const last = await json(workspaceView+'&cursor='+page.nextCursor);
     assert.equal(last.nextCursor,null);
     assert.deepEqual([page.suppliers[0].id,last.suppliers[0].id].sort(),[id,bp.id].sort());
     await admin.query('UPDATE suppliers SET configuration_revision=17 WHERE id=$1',[id]);
     const assignment = {expectedRevision:0,enabled:true};
-    await json(supplier+'/shops/72','PUT',assignment,409);
-    assert.deepEqual(await json(supplier+'/shops/71','PUT',assignment),{supplierId:id,shopId:'71',enabled:true,revision:1});
+    await json(supplier+'/shops/71','PUT',assignment,409);
+    const create = {expectedRevision:0,name:'Default',active:false};
     const templateId = randomUUID(), template = supplier+'/templates/'+templateId;
-    await json(template,'PUT',{expectedRevision:0,name:'Orders',active:true});
-    const findSupplier = async (path: string) => (await json(path)).suppliers.find((s:{id:string})=>s.id===id);
-    assert.deepEqual((await findSupplier(directory)).templates,[]);
-    assert.equal((await findSupplier(management)).templates[0].draftRevision,0);
+    await json(template,'PUT',create);
+    await json(template,'PUT',create,409);
+    const unpublished = (await findSupplier(workspaceView)).templates[0];
+    assert.equal(unpublished.active,false);
+    assert.equal(unpublished.currentVersionId,null);
+    assert.equal(unpublished.draftRevision,0);
+    await json(template,'PUT',{expectedRevision:1,name:'Orders revised',active:true});
     const draftPath = `templates/${templateId}/draft`;
+    await json(draftPath,'PUT',{...fresh,mappingsConfirmed:true,definition:{...bpDefinition,
+      columns:[{position:1,label:'Invalid',map:{op:'bpDefault'}}]}},400);
     let baseVersionId = null;
     for (const format of ['csv','xlsx']) {
       const definition = {language:1,format,...(format==='xlsx'?{sheet:'Orders'}:{}),headerRow:1,dataStart:2,dataEnd:10,
@@ -121,10 +211,12 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       await json(draftPath,'PUT',{...draft,mappingsConfirmed:false},400);
       const saved = await json(draftPath,'PUT',draft);
       assert.equal(saved.revision,1);
+      assert.equal((await findSupplier(workspaceView)).templates[0].draftRevision,1);
       assert.ok(saved.diff.fields.includes('format'));
       const path = `template-drafts/${saved.draftId}`, sample = {expectedRevision:1,sample:'synthetic-order'};
       await json(path+'/test','POST',{...sample,sampleValues:{manual:{1:'99'}}},400);
       await json(path+'/test','POST',{...sample,sampleValues:{fields:{quantity:'99'}}},400);
+      await json(path+'/test','POST',{...sample,sampleValues:{fields:{'variation:Enter Your Name':'Owen'}}},400);
       await json(path+'/test','POST',{...sample,expectedRevision:2},409);
       const response = await request(path+'/test','POST',{...sample,sampleValues:{manual:{2:'Synthetic only'}}});
       assert.equal(response.status,200);
@@ -146,28 +238,111 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       assert.equal(version.digest,saved.digest);
       assert.equal(version.templateRevision,published.revision);
       assert.equal(version.supplierId,id);
-      assert.equal(version.supplierRevision,1);
+      assert.equal(version.supplierRevision,2);
       assert.equal(version.configurationRevision,17);
-      const entry = await findSupplier(management);
+      const entry = await findSupplier(workspaceView);
+      assert.deepEqual(entry.assignment,neutral);
+      assert.equal(entry.templates[0].name,'Orders revised');
       assert.equal(entry.templates[0].currentVersionId,published.versionId);
       assert.equal(entry.templates[0].draftRevision,0);
       assert.equal(entry.templates[0].format,format);
       if (baseVersionId) assert.equal((await json('versions/'+baseVersionId)).definition.format,'csv');
       baseVersionId = published.versionId;
     }
+    await json(supplier,'PUT',{...input,expectedRevision:2});
+    await connectShop();
+    const legacy = await json(bpVersion);
+    assert.equal(legacy.definition.renderer,'bp-v1');
+    assert.equal(legacy.supplierRevision,1);
+    assert.equal(legacy.configurationRevision,9);
+    assert.equal((await json('suppliers/bp/assignment')).revision,9);
+    const configuredBp = (await json(directory)).suppliers.find((s:{id:string})=>s.id===bp.id);
+    assert.deepEqual(configuredBp.assignment,{enabled:true,revision:9});
+    assert.deepEqual(configuredBp.templates.map((t:{currentVersionId:string})=>t.currentVersionId),[bpSecond.versionId]);
+    const switchBp = {...activateBp,expectedRevision:bpPublished.revision+1};
+    await json(bpMetadata,'PUT',{...switchBp,name:'Renamed'},403);
+    await json(bpMetadata,'PUT',{...switchBp,active:false},403);
+    await json(bpMetadata,'PUT',switchBp,403,member);
+    await json(bpMetadata,'PUT',{...switchBp,expectedRevision:bpPublished.revision},409);
+    assert.equal((await json(bpMetadata,'PUT',switchBp)).revision,switchBp.expectedRevision+1);
+    const bpRows = async (view:string) => (await json(view)).suppliers.find((s:{id:string})=>s.id===bp.id).templates;
+    assert.deepEqual((await bpRows(directory)).map((t:{currentVersionId:string})=>t.currentVersionId),[bpPublished.versionId]);
+    const off = (await bpRows(management)).find((t:{id:string})=>t.id!==seed.templateId);
+    assert.equal(off.active,false);
+    assert.equal(off.revision,2);
+    await admin.query('UPDATE supplier_templates SET active=true WHERE supplier_id=$1',[bp.id]);
+    assert.deepEqual(await bpRows(directory),[]);
+    assert.equal((await bpRows(management)).filter((t:{active:boolean})=>t.active).length,2);
+    await json(bpMetadata,'PUT',{...switchBp,expectedRevision:switchBp.expectedRevision+1});
+    assert.equal((await bpRows(directory))[0].format,'xlsx');
+    assert.equal((await bpRows(management)).find((t:{id:string})=>t.id===off.id).revision,3);
+    await json(workspaceView+'&shopId=72','GET',undefined,409);
+    await json(supplier+'/shops/72','PUT',assignment,409);
+    assert.deepEqual((await findSupplier(management)).assignment,neutral);
+    assert.deepEqual(await json(supplier+'/shops/71','PUT',assignment),{supplierId:id,shopId:'71',enabled:true,revision:1});
+    assert.deepEqual((await findSupplier(management)).assignment,{enabled:true,revision:1});
+    for (const entry of (await json(workspaceView)).suppliers) assert.deepEqual(entry.assignment,neutral);
+    for (const scope of [workspaceView,management,directory]) {
+      const first = await json(scope+'&limit=1');
+      const second = await json(scope+'&cursor='+first.nextCursor);
+      assert.deepEqual([first.suppliers[0].id,second.suppliers[0].id].sort(),[id,bp.id].sort());
+      for (const target of [workspaceView,management,directory]) {
+        if (target !== scope) await json(target+'&cursor='+first.nextCursor,'GET',undefined,400);
+      }
+    }
     const orders = await findSupplier(directory);
+    assert.deepEqual(orders.assignment,{enabled:true,revision:1});
     assert.equal(orders.templates[0].currentVersionId,baseVersionId);
     assert.equal(Object.hasOwn(orders.templates[0],'draftRevision'),false);
     assert.equal((await findSupplier(management)).templates[0].draftRevision,0);
-    await json(template,'PUT',{expectedRevision:3,name:'Orders',active:false});
+    await json(template,'PUT',{expectedRevision:4,name:'Orders',active:false});
     assert.deepEqual((await findSupplier(directory)).templates,[]);
     assert.equal((await findSupplier(management)).templates[0].active,false);
-    await json(supplier,'PUT',{...input,expectedRevision:1,active:false});
+    const another = `directory/${randomUUID()}`;
+    await json(another,'PUT',{...input,name:'Another studio',code:'NEW'});
+    const paths = [randomUUID(),randomUUID()].map(candidate=>`${another}/templates/${candidate}/version`);
+    await json(paths[0]!,'PUT',{...fresh,definition:{...exampleCsv,columns:[]}},400);
+    await json(paths[0]!,'PUT',{...fresh,name:'  '},400);
+    const created = await Promise.all(paths.map(path=>json(path,'PUT',fresh)));
+    const listed = (await json(workspaceView)).suppliers.find((s:{id:string})=>`directory/${s.id}`===another);
+    assert.deepEqual(listed.templates.map((t:{name:string})=>t.name).sort(),['Template 1','Template 2']);
+    assert.equal(listed.templates.filter((t:{active:boolean})=>t.active).length,1);
+    assert.deepEqual(listed.templates.map((t:{revision:number})=>t.revision).sort(),[1,2]);
+    const target = listed.templates.find((t:{currentVersionId:string})=>t.currentVersionId===created[0].versionId);
+    const edit = {expectedRevision:target.revision,baseVersionId:created[0].versionId,definition:bpDefinition,name:'Revised'};
+    await json(paths[0]!,'PUT',{...edit,baseVersionId:created[1].versionId},409);
+    await json(paths[0]!.replace(another,supplier),'PUT',edit,409);
+    const race = await Promise.all([owner,other].map(actor=>request(paths[0]!,'PUT',edit,actor)));
+    assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+    assert.equal((await race.find(r=>r.status===200)!.json() as {revision:number}).revision,target.revision+1);
+    assert.equal((await race.find(r=>r.status===409)!.json() as {code:string}).code,'revision_conflict');
+    assert.deepEqual((await json(`versions/${created[0].versionId}`)).definition,exampleCsv);
+    // Older workspaces can have more than one template. Never choose or remove one implicitly.
+    const historical = randomUUID();
+    await admin.query(`INSERT INTO supplier_templates(workspace_id,supplier_id,id,name)
+      VALUES($1,$2,$3,'Historical')`,[workspace,id,historical]);
+    await json(`${supplier}/templates/${historical}`,'PUT',{expectedRevision:1,name:'Archived',active:false});
+    await json(template,'PUT',{expectedRevision:5,name:'Revised',active:true});
+    const retained = (await findSupplier(management)).templates;
+    assert.deepEqual(retained.map((item:{id:string})=>item.id).sort(),[templateId,historical].sort());
+    assert.equal(retained.find((item:{id:string})=>item.id===templateId).currentVersionId,baseVersionId);
+    assert.equal(retained.find((item:{id:string})=>item.id===historical).name,'Archived');
+    const reactivated = await json(`${supplier}/templates/${historical}/version`,'PUT',{...fresh,expectedRevision:2});
+    assert.equal(reactivated.revision,3);
+    assert.deepEqual((await findSupplier(directory)).templates.map((t:{currentVersionId:string})=>t.currentVersionId),
+      [reactivated.versionId]);
+    const staleActivate = {expectedRevision:6,name:'Revised',active:true};
+    await json(template,'PUT',staleActivate,409);
+    await json(template,'PUT',{...staleActivate,expectedRevision:7});
+    assert.equal((await findSupplier(directory)).templates[0].currentVersionId,baseVersionId);
+    assert.equal((await findSupplier(management)).templates.find((t:{id:string})=>t.id===historical).revision,4);
+    await json(supplier,'PUT',{...input,expectedRevision:3,active:false});
     assert.equal(await findSupplier(directory),undefined);
     assert.equal((await findSupplier(management)).active,false);
     assert.equal((await admin.query('SELECT count(*) FROM supplier_test_receipts')).rows[0].count,'2');
     assert.equal((await admin.query('SELECT count(*) FROM supplier_outputs')).rows[0].count,'0');
     await admin.query('DELETE FROM auth.sessions WHERE id=$1',[owner.sessionId]);
     await json(directory,'GET',undefined,401);
+    await json(workspaceView,'GET',undefined,401);
   } finally { await app.close(); }
 });
