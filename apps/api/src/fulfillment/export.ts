@@ -37,6 +37,7 @@ export async function exportDraft(drafts: FulfillmentDrafts, identity: VerifiedI
       if (batch.confirmation_key !== key || batch.draft_revision !== expected) throw new AppError('revision_conflict');
       return {batch:batch.summary};
     }
+    await repo.requireActiveBp(client);
     if (view.revision !== expected) throw new AppError('revision_conflict');
     if (view.configurationRevision !== config.assignment.revision) throw new AppError('stale_preview');
     if (view.state !== 'ready' || !view.previewComplete || view.rows.length !== view.selection.length) throw new AppError('invalid_export');
@@ -78,6 +79,7 @@ export async function exportDraft(drafts: FulfillmentDrafts, identity: VerifiedI
       if (batch.confirmation_key !== key || batch.draft_revision !== expected) throw new AppError('revision_conflict');
       return {state:'exported',batch:batch.summary};
     }
+    await repo.requireActiveBp(client);
     if (view.revision !== expected) throw new AppError('revision_conflict');
     if (latest.assignment.revision !== config.assignment.revision || expired(validation.startedAt)) throw new AppError('stale_preview');
     if (current.validation && (current.validation.key !== key || current.validation.revision !== expected)) throw new AppError('revision_conflict');

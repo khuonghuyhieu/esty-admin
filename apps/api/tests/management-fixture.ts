@@ -13,7 +13,8 @@ import { FulfillmentRepository } from '../src/fulfillment/repository.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
 
 // Never accept a URL, existing data directory or alternate port. A bind failure stops before any client connects.
-export async function managementFixture(t: TestContext, connected = true) {
+export async function managementFixture(t: TestContext, connected = true,
+  beforeUpgrade?: (repo: FulfillmentRepository, owner: { userId:string;sessionId:string;email:string }) => Promise<void>) {
   const env = { PATH:process.env.PATH,LC_ALL:'C' };
   const run = (command: string, args: string[]) => execFileSync(command,args,{ env,encoding:'utf8',timeout:20000 });
   assert.match(run('initdb',['--version']),/PostgreSQL\) 17\./);
@@ -56,6 +57,8 @@ export async function managementFixture(t: TestContext, connected = true) {
       VALUES(gen_random_uuid(),'${workspace}','synthetic',71,1,71,'active');
     INSERT INTO app_private.bp_assignments VALUES('${workspace}',71,true,9)`);
   if (connected) await connectShop();
+  const repo = new FulfillmentRepository(workspace,new AppDatabase(pool));
+  if (beforeUpgrade) await beforeUpgrade(repo,owner);
   const suppliers = await migrate(3);
   assert.deepEqual([...baseline,...suppliers].map(entry => entry.name),expectedMigrations);
   await admin.query('SET search_path=app_private,public');
@@ -68,5 +71,5 @@ export async function managementFixture(t: TestContext, connected = true) {
     has_column_privilege('app_private.suppliers','builtin_bp','UPDATE') AS change_builtin`);
   assert.deepEqual(access.rows,[{role:'app_runtime',read_draft:true,publish:true,
     rewrite_version:false,rewrite_receipt:false,change_builtin:false}]);
-  return { admin,owner,member,other,workspace,connectShop,repo:new FulfillmentRepository(workspace,new AppDatabase(pool)) };
+  return { admin,owner,member,other,workspace,connectShop,repo };
 }

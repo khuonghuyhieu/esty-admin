@@ -37,6 +37,14 @@ export class FulfillmentRepository {
   transaction<T>(identity: VerifiedIdentity, signal: AbortSignal, work: (client: PoolClient) => Promise<T>): Promise<T> {
     return this.database.transaction(signal,async client => { await this.authorize(client,identity); return work(client); });
   }
+  // Call under the workspace lock only for new issuance, never for replay or history.
+  async requireActiveBp(client: PoolClient) {
+    // Earlier releases either lack suppliers or have no runtime supplier read rights.
+    if (!(await client.query(`SELECT 1 FROM public.foundation_migrations
+      WHERE name='1796860800003-supplier-writers'`)).rowCount) return;
+    if (!(await client.query(`SELECT 1 FROM app_private.suppliers
+      WHERE workspace_id=$1 AND builtin_bp AND active`,[this.workspaceId])).rowCount) throw new AppError('forbidden');
+  }
   async configuration(client: PoolClient): Promise<Configuration> {
     const row = (await client.query<{ shop_id: string; enabled: boolean; revision: number }>('SELECT shop_id,enabled,revision FROM app_private.bp_assignments WHERE workspace_id=$1',[this.workspaceId])).rows[0];
     const rules = (await client.query<{ rule: Rule }>('SELECT rule FROM app_private.bp_rules WHERE workspace_id=$1 ORDER BY combination',[this.workspaceId])).rows.map(row => row.rule);

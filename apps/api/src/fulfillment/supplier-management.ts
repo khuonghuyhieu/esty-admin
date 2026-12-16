@@ -47,11 +47,16 @@ export class SupplierManagement {
     const expected = revision(input.expectedRevision), name = displayName(input.name), active = input.active;
     const code = typeof input.code === 'string' && normalizeSupplierCode(input.code);
     if (!code || typeof active !== 'boolean') throw new AppError('invalid_request');
-    // Seven seeds BP only for workspaces present at migration time. Reserve it even on fresh installs.
-    if (code === 'BP') throw new AppError('revision_conflict');
+    // Only the seeded row can use BP. Its public identity is immutable, even while removed.
+    if (code === 'BP' && (!expected || input.code !== code || input.name !== name)) throw new AppError('revision_conflict');
     return this.repo.transaction(identity,signal,async client => {
       const args = [workspace,id,name,code,active];
-      if (expected === 0) {
+      if (code === 'BP') {
+        const saved = await client.query(`UPDATE app_private.suppliers SET active=$5,
+          revision=revision+1,routing_revision=routing_revision+1
+          WHERE workspace_id=$1 AND id=$2 AND builtin_bp AND name=$3 AND code=$4 AND revision=$6`,[...args,expected]);
+        if (!saved.rowCount) throw new AppError('revision_conflict');
+      } else if (expected === 0) {
         const saved = await client.query(`INSERT INTO app_private.suppliers(workspace_id,id,name,code,active)
           VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,args);
         if (!saved.rowCount) throw new AppError('revision_conflict');
