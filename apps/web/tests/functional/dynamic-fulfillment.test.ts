@@ -164,6 +164,36 @@ test("run preview verifies ordered grid hash and status; pending close cannot cl
 function file(data: Buffer<ArrayBuffer>, filename: string, type: string, extra = {}) {
   return new Response(data, { headers: { "content-disposition": `attachment; filename="${filename}"`, "content-type": type, "content-length": String(data.length), "x-content-sha256": hash(data), ...extra } });
 }
+test("only the browser may use the verified byte length on chunked downloads", async t => {
+  const data = Buffer.from("SKU,été"), filename = `burgerprints-${id}.csv`, path = `outputs/${id}/file`;
+  const length = String(data.length), header = "x-fulfillment-length";
+  const upstream = file(data, filename, csv, { [header]: length });
+  upstream.headers.delete("content-length");
+  assert.equal((await forward(request(path), upstream)).status, 503);
+  assert.equal((await forward(request(path), file(data, filename, csv, { [header]: "1" }))).status, 503);
+  const client = dynamicClient(auth.generation, t.signal);
+  let response = await forward(request(path), file(data, filename, csv));
+  assert.equal(response.headers.get(header), length);
+  t.mock.method(globalThis, "fetch", async () => response);
+  response.headers.delete("content-length");
+  assert.deepEqual(Buffer.from(await (await client.file(id, hash(data))).blob.arrayBuffer()), data);
+  response = file(data, filename, csv, { [header]: length });
+  assert.equal((await client.file(id)).blob.size, data.length);
+  for (const value of [null, "", "0" + length, "1", length + ", " + length, String(responseLimit + 1)]) {
+    response = file(data, filename, csv);
+    response.headers.delete("content-length");
+    if (value !== null) response.headers.set(header, value);
+    await assert.rejects(client.file(id), { code: value === String(responseLimit + 1) ? "too_large" : "upstream_unavailable" });
+  }
+  response = file(data, filename, csv, { [header]: "1" });
+  await assert.rejects(client.file(id), { code: "upstream_unavailable" });
+  for (const extra of [{ "x-content-sha256": hash("bad") }, { "content-encoding": "gzip" }]) {
+    response = file(data, filename, csv, { ...extra, [header]: length });
+    response.headers.delete("content-length");
+    await assert.rejects(client.file(id), { code: "upstream_unavailable" });
+  }
+});
+
 test("attachments verify size, hash, MIME, exact names, receipt and cancellation before release", async () => {
   const sample = () => request(`template-drafts/${id}/test`, "POST", testBody);
   const data = Buffer.from("SKU\r\nA\r\n");

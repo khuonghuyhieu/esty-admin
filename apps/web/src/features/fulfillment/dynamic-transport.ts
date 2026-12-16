@@ -19,13 +19,12 @@ export function serialize(value: unknown) {
 }
 
 // Fetch can decompress responses. An encoded length is not a decoded byte budget.
-async function bytes(source: Request | Response, signal: AbortSignal, limit: number) {
+async function bytes(source: Request | Response, signal: AbortSignal, limit: number, length = source.headers.get("content-length")) {
   const reader = source.body?.getReader();
   if (!reader) throw new DynamicFailure();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    const length = source.headers.get("content-length");
     if (length !== null && !/^(0|[1-9]\d*)$/.test(length)) throw new DynamicFailure();
     if (Number(length) > limit) throw new DynamicFailure("too_large");
     const chunks: Uint8Array[] = [];
@@ -64,20 +63,23 @@ export async function sha256(data: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function attachment(response: Response, signal: AbortSignal, outputId?: string) {
+export async function attachment(response: Response, signal: AbortSignal, outputId?: string, hop: "upstream" | "browser" = "upstream") {
   const h = response.headers;
+  // Next can strip Content-Length when streaming the verified BFF response.
+  const declared = h.get("content-length"), verified = h.get("x-fulfillment-length");
+  const length = declared ?? (hop === "browser" ? verified : null);
   const hash = h.get("x-content-sha256"), receipt = h.get("x-test-receipt");
   const type = h.get("content-type");
   const ext = type === csv || (outputId && type === "text/csv") ? "csv" : type === xlsx ? "xlsx" : null;
   const filename = /^attachment; filename="([^"]+)"$/.exec(h.get("content-disposition") ?? "")?.[1];
-  if (!ext || !filename || !digest(hash) || !h.has("content-length") || h.has("content-encoding")
+  if (!ext || !filename || !digest(hash) || length === null || (verified !== null && verified !== length) || h.has("content-encoding")
     || (outputId ? receipt !== null || !(filename === `burgerprints-${outputId}.csv`
       || (/^[A-Z0-9]{1,32}-/.test(filename) && filename.slice(filename.indexOf("-") + 1) === `${outputId}.${ext}`))
       : !uuid(receipt) || filename !== `sample.${ext}`)) {
     void response.body?.cancel().catch(() => {});
     throw new DynamicFailure();
   }
-  const data = await bytes(response, signal, responseLimit);
+  const data = await bytes(response, signal, responseLimit, length);
   if (ext === "xlsx") {
     if (data.length < 4 || new DataView(data.buffer).getUint32(0) !== 0x504b0304) throw new DynamicFailure();
   } else {
