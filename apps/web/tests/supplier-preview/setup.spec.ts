@@ -250,7 +250,6 @@ test("removal requires confirmation, reserves the code and restores templates an
   page.on("request", request => {
     if (request.method() === "PUT") writes.push(request.postDataJSON());
   });
-  await expect(button("Delete BurgerPrints")).toHaveCount(0);
   await button("Delete Studio").press("Enter");
   await expect(page.getByRole("dialog")).toContainText("export history");
   await page.keyboard.press("Escape");
@@ -313,6 +312,56 @@ test("assignment writes only on Save and keeps the staged checkbox after a faile
   expect(writes).toEqual([assignment, assignment]);
 });
 
+test("BurgerPrints removal and restore preserve its identity, template and shop assignment", async ({ page }) => {
+  await installProbe(page);
+  const { button, select } = controls(page);
+  await publishBpMapping(page);
+  await button("Back to suppliers").click();
+  const writes: { path: string; body: unknown }[] = [];
+  page.on("request", request => {
+    if (request.method() === "PUT") writes.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+  });
+  await button("Delete BurgerPrints").press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("Remove BurgerPrints");
+  await button("Cancel").click();
+  await expect(button("BurgerPrints")).toBeVisible();
+  expect(writes).toEqual([]);
+  await button("Delete BurgerPrints").click();
+  await button("Remove supplier").click();
+  await expect(button("BurgerPrints")).toHaveCount(0);
+  await page.reload();
+  await button("Add supplier").click();
+  await page.getByLabel("Supplier name").fill("Other shop");
+  await page.getByLabel("Supplier code").fill("bp");
+  await button("Create supplier").click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("reserved");
+  await button("Back to suppliers").click();
+  await button("Inactive").click();
+  await button("Restore BurgerPrints").press("Enter");
+  await expect(button("Restore BurgerPrints")).toHaveCount(0);
+  const identity = { name: "BurgerPrints", code: "BP", generation: expect.any(String) };
+  expect(writes).toEqual([
+    { path: expect.stringMatching(/\/directory\/[a-f0-9-]+$/), body: { ...identity, active: false, expectedRevision: 1 } },
+    { path: writes[0].path, body: { ...identity, active: true, expectedRevision: 2 } },
+  ]);
+  await button("Active suppliers").click();
+  await button("BurgerPrints").click();
+  await expect(page.getByLabel("Supplier name")).toHaveValue("BurgerPrints");
+  await expect(page.getByLabel("Supplier code")).toHaveValue("BP");
+  for (const name of ["Supplier name", "Supplier code"]) await expect(page.getByLabel(name)).not.toBeEditable();
+  await expect(button("Save supplier")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Assigned Shops" }).click();
+  await expect(page.getByLabel("Etsy shop 71")).toBeChecked();
+  await page.reload();
+  await button("BurgerPrints").click();
+  await expect(page.getByLabel("Supplier code")).not.toBeEditable();
+  await page.getByRole("tab", { name: "Templates" }).click();
+  await button("Template 1 · CSV").click();
+  await expect(select("Mapping 2")).toHaveValue("source");
+  await expect(select("Mapping 4")).toHaveValue("empty");
+  expect(writes).toHaveLength(2);
+});
+
 test("BP keeps its identity and shop assignment without a separate settings screen", async ({ page }) => {
   await installProbe(page);
   await openSetup(page);
@@ -322,7 +371,7 @@ test("BP keeps its identity and shop assignment without a separate settings scre
   await expect(region.getByRole("row", { name: /BurgerPrints/ })).toContainText("Not set");
   await region.focus();
   await page.keyboard.press("Tab");
-  await expect(region.getByRole("button", { name: "BurgerPrints" })).toBeFocused();
+  await expect(region.getByRole("button", { name: "BurgerPrints", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   for (const name of ["Supplier name", "Supplier code"]) await expect(page.getByLabel(name)).not.toBeEditable();
   await page.getByRole("tab", { name: "Assigned Shops" }).click();
@@ -353,7 +402,7 @@ for (const path of ["/suppliers/bp", "/fulfillment/settings"]) {
     await installProbe(page);
     await page.goto(path);
     await expect(page).toHaveURL(/\/suppliers$/);
-    await expect(page.getByRole("button", { name: "BurgerPrints" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "BurgerPrints", exact: true })).toBeVisible();
   });
 }
 
@@ -877,7 +926,134 @@ for (const [code, status] of [["forbidden", 403], ["session_changed", 409]] as c
     await expect(main).not.toContainText(/Private studio|Private layout|private[.]csv|SAMPLE-ONLY|Etsy shop 71/i);
     await expect(main.getByRole("button")).toHaveText(["Check session"]);
     await main.getByRole("button", { name: "Check session" }).click();
-    await expect(page.getByRole("button", { name: "BurgerPrints" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "BurgerPrints", exact: true })).toBeVisible();
     await expect(main).toHaveCount(0);
   });
 }
+
+test("existing supplier imports and edits template JSON locally without creating another supplier", async ({ page }) => {
+  await installProbe(page);
+  const { button, csv, select } = controls(page);
+  await createSupplier(page);
+  await button("New template").click();
+  await csv("SKU");
+  await button("Use sku").click();
+  await button("Save").click();
+  await expect(button("Template 1 · CSV")).toBeVisible();
+  const writes: { url: string; body: Record<string, unknown> }[] = [];
+  page.on("request", request => {
+    if (request.method() === "PUT") writes.push({ url: request.url(), body: request.postDataJSON() });
+  });
+  const dialog = page.getByRole("dialog");
+  const text = dialog.getByLabel("Template JSON");
+  const upload = (code: string, value: string) => dialog.getByLabel("JSON file").setInputFiles({
+    name: "template.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({
+      schema: 1, supplier: { name: "Previous name", code }, template: { name: "Packing", definition: {
+        language: 1, format: "csv", headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [], omissions: [], lookups: {},
+        columns: [{ position: 1, label: "Item", map: { op: "fixed", value }, editable: true }],
+      } },
+    })),
+  });
+  await button("Import JSON").click();
+  await upload("OTHER", "Rejected");
+  await expect(dialog.getByRole("alert")).toContainText("ART");
+  await expect(text).toHaveValue("");
+  await expect(button("Apply")).toBeDisabled();
+  await text.fill("{");
+  await button("Apply").click();
+  await expect(dialog.getByRole("alert")).toContainText("valid supplier preset");
+  await upload("ART", "First");
+  await expect(text).toHaveValue(/First/);
+  await button("Apply").click();
+  await expect(page.getByText("Saving makes this the only active template for Orders.")).toBeVisible();
+  const value = page.getByRole("textbox", { name: "Value", exact: true });
+  await expect(value).toHaveValue("First");
+  expect(writes).toEqual([]);
+  const response = page.waitForResponse(result => result.url().endsWith("/version") && result.request().method() === "PUT");
+  await button("Save").click();
+  const { versionId } = await (await response).json();
+  await button("Packing · CSV").click();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toMatchObject({ expectedRevision: 0, baseVersionId: null, name: "Packing" });
+  await value.fill("Unsaved");
+  await page.getByLabel("Template name").fill("Draft name");
+  await button("Edit JSON").click();
+  const draft = JSON.parse(await text.inputValue());
+  expect(draft.supplier).toEqual({ name: "Studio", code: "ART" });
+  expect(draft.template.name).toBe("Draft name");
+  expect(draft.template.definition.columns[0].map.value).toBe("Unsaved");
+  await text.fill("{}");
+  await button("Cancel").click();
+  await expect(value).toHaveValue("Unsaved");
+  await expect(page.getByLabel("Template name")).toHaveValue("Draft name");
+  await button("Edit JSON").click();
+  await upload("OTHER", "Wrong");
+  await expect(dialog.getByRole("alert")).toContainText("ART");
+  await expect(text).toHaveValue(/Unsaved/);
+  await upload("ART", "Replacement");
+  await expect(text).toHaveValue(/Replacement/);
+  const replacement = JSON.parse(await text.inputValue());
+  replacement.template.name = "Revised";
+  await text.fill(JSON.stringify(replacement));
+  await button("Apply").click();
+  await expect(value).toHaveValue("Replacement");
+  expect(writes).toHaveLength(1);
+  await button("Save").click();
+  await expect(button("Revised · CSV")).toBeVisible();
+  expect(writes).toHaveLength(2);
+  expect(writes[1].url).toBe(writes[0].url);
+  expect(writes[1].body).toMatchObject({ expectedRevision: 1, baseVersionId: versionId, name: "Revised" });
+  await page.reload();
+  await button("Studio").click();
+  await page.getByRole("tab", { name: "Templates" }).click();
+  await expect(button("Template 1 · CSV")).toBeVisible();
+  await button("Revised · CSV").click();
+  await expect(select("Mapping 1")).toHaveValue("fixed");
+  await expect(value).toHaveValue("Replacement");
+  expect(writes).toHaveLength(2);
+});
+
+test("a delayed JSON file cannot overwrite newer text or reopen a cancelled import", async ({ page }) => {
+  await installProbe(page);
+  const { button } = controls(page);
+  await createSupplier(page);
+  await page.evaluate(() => {
+    const original = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      const bytes = await original.call(this);
+      if (this.name === "delayed.json") {
+        const gate = Promise.withResolvers<void>();
+        window.addEventListener("release-preset", () => gate.resolve(), { once: true });
+        console.info("preset waiting");
+        await gate.promise;
+        console.info("preset released");
+      }
+      return bytes;
+    };
+  });
+  const text = page.getByLabel("Template JSON");
+  for (const cancel of [false, true]) {
+    await button("Import JSON").click();
+    const reading = page.waitForEvent("console", message => message.text() === "preset waiting");
+    await page.getByLabel("JSON file").setInputFiles({
+      name: "delayed.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({
+        schema: 1, supplier: { name: "Studio", code: "ART" }, template: { name: "Late", definition: {
+          language: 1, format: "csv", headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [], omissions: [], lookups: {},
+          columns: [{ position: 1, label: "Note", map: { op: "empty" }, editable: false }],
+        } },
+      })),
+    });
+    await reading;
+    if (cancel) await button("Cancel").click();
+    else await text.fill("Newer edit");
+    const released = page.waitForEvent("console", message => message.text() === "preset released");
+    await page.evaluate(() => window.dispatchEvent(new Event("release-preset")));
+    await released;
+    if (!cancel) {
+      await expect(text).toHaveValue("Newer edit");
+      await button("Cancel").click();
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText(/No templates yet/)).toBeVisible();
+  }
+});

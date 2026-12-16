@@ -125,7 +125,10 @@ test("malformed routes, nested keys, overlapping groups and session failures nev
 
 test("setup writes strip generation and require resource-bound receipts", async () => {
   const supplier = { name: "Studio", code: "ART", active: true };
+  const bp = { name: "BurgerPrints", code: "BP" };
   for (const [path, method, body, result] of [
+    [`directory/${id}`, "PUT", { ...bp, active: false, expectedRevision: 1 }, { ...bp, id, active: false, revision: 2 }],
+    [`directory/${id}`, "PUT", { ...bp, active: true, expectedRevision: 2 }, { ...bp, id, active: true, revision: 3 }],
     [`directory/${id}`, "PUT", { ...supplier, expectedRevision: 0 }, { ...supplier, id, revision: 1 }],
     [`directory/${id}/shops/71`, "PUT", { enabled: true, expectedRevision: 0 }, { supplierId: id, shopId, enabled: true, revision: 1 }],
     [`directory/${id}/templates/${other}`, "PUT", { name: "Sheet", active: true, expectedRevision: 0 }, { supplierId: id, id: other, name: "Sheet", active: true, revision: 1, currentVersionId: null }],

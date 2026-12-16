@@ -73,14 +73,15 @@ function Workspace({ generation, deny, refresh }: { generation: string; deny: (v
     }} />;
   const visible = directory.filter(row => row.active !== inactive);
   async function changeStatus(row: Supplier, client: SetupPort) {
-    if (row.builtinBp || busy) return;
+    if (busy) return;
     remove(undefined);
     setBusy(true);
     setError("");
     notify("");
     try {
       const saved = await client.supplier(row.id, { name: row.name, code: row.code, active: !row.active, expectedRevision: row.revision });
-      setDirectory(directory.map(item => item.id === row.id ? { ...item, ...saved } : item));
+      if (saved.name !== row.name || saved.code !== row.code) throw new Error("Supplier identity changed");
+      setDirectory(directory.map(item => item.id === row.id ? { ...item, active: saved.active, revision: saved.revision } : item));
       notify(saved.active ? `${saved.name} restored.` : `${saved.name} removed. Restore it from Inactive.`);
     } catch (error) {
       const failure = setupFailure(error);
@@ -112,9 +113,9 @@ function Workspace({ generation, deny, refresh }: { generation: string; deny: (v
         </th>
         <td>{row.active ? "Active" : "Inactive"}</td>
         <td>{templateStatus(row)}</td>
-        <td>{!row.builtinBp && (row.active
+        <td>{row.active
           ? <Button type="button" disabled={busy} aria-haspopup="dialog" aria-label={`Delete ${row.name}`} onClick={() => remove(row)}><Icon name="trash" size={16} /></Button>
-          : <Button type="button" disabled={busy} aria-label={`Restore ${row.name}`} onClick={() => void changeStatus(row, port)}>Restore</Button>)}</td>
+          : <Button type="button" disabled={busy} aria-label={`Restore ${row.name}`} onClick={() => void changeStatus(row, port)}>Restore</Button>}</td>
       </tr>)}
       {!visible.length && <tr><td colSpan={4}>{inactive ? "No inactive suppliers." : "No suppliers yet. Add a supplier to upload a template."}</td></tr>}
       </tbody>

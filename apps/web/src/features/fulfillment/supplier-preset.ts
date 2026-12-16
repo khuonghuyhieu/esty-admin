@@ -40,9 +40,12 @@ function safeDefinition(definition: Definition) {
   return true;
 }
 
-export async function readSupplierPreset(file: File, directory: Supplier[]) {
+async function presetText(file: File) {
   if (!file.size || file.size > limit) throw new Error("Invalid preset size");
-  const raw = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  return new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+}
+
+function parsePreset(raw: string) {
   const unsafe = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffe\uffff]/u;
   const data: unknown = JSON.parse(raw, (key, value: unknown) => {
     if (["__proto__", "prototype", "constructor"].includes(key) || !key.isWellFormed() || unsafe.test(key) ||
@@ -51,8 +54,28 @@ export async function readSupplierPreset(file: File, directory: Supplier[]) {
   });
   if (!preset(data) || !data.template.name.trim() || !safeDefinition(data.template.definition)) throw new Error("Invalid preset");
   const supplier = { name: data.supplier.name.trim(), code: data.supplier.code.toUpperCase() };
-  const issue = supplierIssue(directory, "", supplier.name, supplier.code);
-  return { supplier, template: { name: data.template.name.trim(), definition: data.template.definition }, issue };
+  return { supplier, template: { name: data.template.name.trim(), definition: data.template.definition } };
+}
+
+export async function readSupplierPreset(file: File, directory: Supplier[]) {
+  const parsed = parsePreset(await presetText(file));
+  const { name, code } = parsed.supplier;
+  return { ...parsed, issue: supplierIssue(directory, "", name, code) };
+}
+
+export function templateJson({ name, code }: Pick<Supplier, "name" | "code">, template: PendingPreset["template"]) {
+  const value = { schema: 1, supplier: { name, code }, template };
+  const pretty = JSON.stringify(value, null, 2);
+  return new TextEncoder().encode(pretty).length <= limit ? pretty : JSON.stringify(value);
+}
+
+export async function readTemplatePreset(input: File | string, code: string) {
+  if (typeof input === "string" && (input.length > limit || new TextEncoder().encode(input).length > limit)) {
+    throw new Error("Invalid preset size");
+  }
+  const parsed = parsePreset(typeof input === "string" ? input : await presetText(input));
+  if (!parsed.supplier.name) throw new Error("Invalid supplier name");
+  return parsed.supplier.code === code ? parsed.template : null;
 }
 
 export type PendingPreset = {

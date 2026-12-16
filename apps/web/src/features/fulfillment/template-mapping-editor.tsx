@@ -18,7 +18,7 @@ export function PublishedMappingEditor({ definition, ...actions }: TemplateActio
       omitted: [], omissions }} />;
 }
 
-export function MappingEditor({ save, port, run, selection, review, initial, toolbar }: TemplateActions & { selection: TemplateSelection; review: Review; initial?: Definition }) {
+export function MappingEditor({ save, editJson, port, run, selection, review, initial, toolbar }: TemplateActions & { selection: TemplateSelection; review: Review; initial?: Definition }) {
   const [rules, setRules] = useState<Record<number, Partial<Column>>>(() => initial ? Object.fromEntries(initial.columns.map(c => [c.position, c])) : {});
   const [lookups, setLookups] = useState<Definition["lookups"]>(initial?.lookups ?? {});
   const groups = lookupGroups(Object.values(rules), lookups);
@@ -28,13 +28,13 @@ export function MappingEditor({ save, port, run, selection, review, initial, too
   function patch(position: number, value: Partial<Column>) {
     setRules({ ...rules, [position]: { ...rules[position], ...value } });
   }
-  function prepare(data: FormData, example: boolean) {
+  function prepare(data: FormData, action: "example" | "save" | "json") {
     const columns: Column[] = [];
     for (const { position, label, choices } of review.columns) {
       const rule = rules[position] ?? {};
       const map = rule.map ?? { op: "empty" };
-      if (map.op === "empty" && (rule.required || rule.requiredWhen)) return fail(`Column ${position}: remove the requirement or supply a value.`);
-      if (rule.requiredWhen && !purchasedSource({ op: "source", field: rule.requiredWhen.field }) && !Object.values(rules).some(other => other.map?.op === "source" && other.map.field === rule.requiredWhen?.field && other.editable === false)) {
+      if (action !== "json" && map.op === "empty" && (rule.required || rule.requiredWhen)) return fail(`Column ${position}: remove the requirement or supply a value.`);
+      if (action !== "json" && rule.requiredWhen && !purchasedSource({ op: "source", field: rule.requiredWhen.field }) && !Object.values(rules).some(other => other.map?.op === "source" && other.map.field === rule.requiredWhen?.field && other.editable === false)) {
         return fail(`Column ${position}: map ${lookupLabel(rule.requiredWhen.field)} directly without edits before using it in a requirement.`);
       }
       const allowed = choices ?? lines(String(data.get(`choices${position}`) ?? ""));
@@ -44,11 +44,12 @@ export function MappingEditor({ save, port, run, selection, review, initial, too
         ...(requiredWhen && { requiredWhen }), ...(maxLength !== undefined && { maxLength }) });
     }
     const { sheet, first, last, header, excluded } = selection;
+    const definition: Definition = { language: 1, ...(sheet === null ? { format: "csv" as const } : { format: "xlsx" as const, sheet }), headerRow: header, dataStart: first, dataEnd: last, excludeRows: excluded, omissions: review.omissions, columns, lookups };
+    if (action === "json") return editJson(definition);
     const problem = lookupError(columns, lookups);
     if (problem) return fail(problem);
-    const definition: Definition = { language: 1, ...(sheet === null ? { format: "csv" as const } : { format: "xlsx" as const, sheet }), headerRow: header, dataStart: first, dataEnd: last, excludeRows: excluded, omissions: review.omissions, columns, lookups };
     void run(async () => {
-      if (!example) return save(definition);
+      if (action === "save") return save(definition);
       const file = await port.downloadExample(definition);
       const link = document.createElement("a");
       link.href = URL.createObjectURL(file);
@@ -59,7 +60,7 @@ export function MappingEditor({ save, port, run, selection, review, initial, too
   }
   return <form className={styles.stack} onChange={() => fail("")} onSubmit={event => {
     event.preventDefault();
-    prepare(new FormData(event.currentTarget), (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "example");
+    prepare(new FormData(event.currentTarget), (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "example" ? "example" : "save");
   }}>
       {review.omitted.length > 0 && <details>
         <summary>Excluded workbook content ({review.omitted.length})</summary>
@@ -75,6 +76,7 @@ export function MappingEditor({ save, port, run, selection, review, initial, too
         <datalist id={suggestions}>{labels.map(label => <option key={label} value={label} />)}</datalist>
       </>} toolbar={<>
         {toolbar}
+        <Button type="button" onClick={event => prepare(new FormData(event.currentTarget.form!), "json")}>Edit JSON</Button>
         <Button type="submit" value="example">Download example</Button>
         <Button type="submit" className={`${styles.primary} ${mapping.save}`} value="save">Save</Button>
       </>}>

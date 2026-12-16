@@ -216,6 +216,8 @@ test("codes reserve inactive suppliers, allow self edits and reject non-ASCII fo
   assert.match(supplierIssue([inactive], "new", "Shop", " abc ")!, /already/);
   assert.equal(supplierIssue([inactive], "old", "Studio", "abc"), undefined);
   assert.match(supplierIssue([], "", "  ", "BP")!, /name/);
+  const removed = { ...inactive, builtinBp: true, name: "BurgerPrints", code: "BP" };
+  for (const id of ["", "another"]) assert.match(supplierIssue([removed], id, "Another supplier", " bp ")!, /reserved/);
   for (const code of ["", "ß", "a-b", "a b", "x".repeat(33)]) assert.match(supplierIssue([], "", "Shop", code)!, /ASCII/);
   assert.equal(supplierIssue([], "", "Shop", "a1".repeat(16)), undefined);
 });
