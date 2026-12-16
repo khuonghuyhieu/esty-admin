@@ -7,8 +7,7 @@ import type { Schema } from './configuration.js';
 import { normalizedDefinition } from './management-definition.js';
 import type { FulfillmentRepository } from './repository.js';
 import { templateDigest } from './template-versions.js';
-import { bpLayout } from './layout.js';
-import { isDeepStrictEqual } from 'node:util';
+import { isBpSeed, ordinaryVersionSql, soleActiveTemplateSql } from './order-bp.js';
 
 type Entry = Schema['FulfillmentDirectory']['suppliers'][number];
 
@@ -21,10 +20,12 @@ export class SupplierDirectory {
   constructor(private readonly repo: FulfillmentRepository) {}
 
   list(identity: VerifiedIdentity, query: unknown, signal: AbortSignal) {
-    const input = record(query,['shopId','cursor','limit','view'],['shopId']);
+    const input = record(query,['shopId','cursor','limit','view'],[]);
     if (input.view !== undefined && input.view !== 'management') throw new AppError('invalid_request');
     const management = input.view === 'management';
-    const workspace = this.repo.workspaceId, shop = etsyId(input.shopId);
+    const workspace = this.repo.workspaceId;
+    // NULL matches neither assignment join, even when a shop is connected.
+    const shop = management && input.shopId === undefined ? null : etsyId(input.shopId);
     const limit = input.limit === undefined ? 20 : Number(input.limit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 50 || (input.limit !== undefined && String(limit) !== input.limit)) {
       throw new AppError('invalid_request');
@@ -37,7 +38,7 @@ export class SupplierDirectory {
       if (cursorFor(after) !== input.cursor) throw new AppError('invalid_request');
     }
     return this.repo.transaction(identity,signal,async client => {
-      if ((await this.repo.connectedShop(client)).shop_id !== shop) throw new AppError('reconnect_required');
+      if (shop !== null && (await this.repo.connectedShop(client)).shop_id !== shop) throw new AppError('reconnect_required');
       if (after && !(await client.query('SELECT id FROM app_private.suppliers WHERE workspace_id=$1 AND id=$2',[workspace,after])).rowCount) {
         throw new AppError('invalid_request');
       }
@@ -62,7 +63,8 @@ export class SupplierDirectory {
         FROM app_private.supplier_templates t
         LEFT JOIN app_private.supplier_versions v ON (v.workspace_id,v.id)=(t.workspace_id,t.current_version_id)
         ${draftJoin}
-        WHERE t.workspace_id=$1 AND t.supplier_id=ANY($2::uuid[]) AND ($3 OR (t.active AND t.current_version_id IS NOT NULL))
+        WHERE t.workspace_id=$1 AND t.supplier_id=ANY($2::uuid[])
+          AND ($3 OR (${soleActiveTemplateSql} AND t.current_version_id IS NOT NULL AND ${ordinaryVersionSql}))
         ORDER BY t.id LIMIT 20000`,[workspace,[...entries.keys()],management]);
       for (const {supplier_id,item} of templates.rows) entries.get(supplier_id)!.templates.push(item);
       return bounded({ suppliers,nextCursor:more ? cursorFor(suppliers.at(-1)!.id) : null });
@@ -74,19 +76,20 @@ export class SupplierDirectory {
     return this.repo.transaction(identity,signal,async client => {
       const row = (await client.query<Schema['FulfillmentVersion'] & { builtin:boolean }>(`SELECT v.id AS "versionId",
         v.template_id AS "templateId",v.supplier_id AS "supplierId",t.revision AS "templateRevision",s.revision AS "supplierRevision",
-        CASE WHEN s.builtin_bp THEN b.revision ELSE s.configuration_revision END AS "configurationRevision",
+        CASE WHEN s.builtin_bp THEN coalesce(b.revision,0) ELSE s.configuration_revision END AS "configurationRevision",
         v.digest,v.definition,s.builtin_bp AS builtin FROM app_private.supplier_versions v
         JOIN app_private.supplier_templates t ON (t.workspace_id,t.id)=(v.workspace_id,v.template_id)
         JOIN app_private.suppliers s ON (s.workspace_id,s.id)=(v.workspace_id,v.supplier_id)
         LEFT JOIN app_private.bp_assignments b ON s.builtin_bp AND b.workspace_id=s.workspace_id
-        WHERE v.workspace_id=$1 AND v.id=$2 AND (NOT s.builtin_bp OR b.revision IS NOT NULL)`,[this.repo.workspaceId,id])).rows[0];
+        WHERE v.workspace_id=$1 AND v.id=$2`,[this.repo.workspaceId,id])).rows[0];
       if (!row) throw new AppError('not_found');
       const {builtin,...version} = row;
-      if (builtin) {
-        if (!isDeepStrictEqual(version.definition,{ language:1,format:'csv',renderer:'bp-v1',
-          headers:bpLayout.headers,positions:Object.values(bpLayout.positions) })) throw new AppError('dependency_unavailable');
-      } else if (templateDigest(normalizedDefinition(version.definition,id).definition) !== version.digest) {
-        throw new AppError('dependency_unavailable');
+      if (!isBpSeed(version.definition,builtin)) {
+        const stored = version.definition;
+        if (!('columns' in stored)) throw new AppError('dependency_unavailable');
+        const historical = builtin && stored.columns.some(column => column.map.op === 'bpDefault');
+        const definition = historical ? stored : normalizedDefinition(stored,id).definition;
+        if (templateDigest(definition) !== version.digest) throw new AppError('dependency_unavailable');
       }
       return bounded(version);
     });

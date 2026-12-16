@@ -3,7 +3,19 @@ export const sourceFields = Object.freeze([
   'recipient', 'address1', 'address2', 'city', 'region', 'postalCode', 'country', 'shipping',
   'designFront', 'mockupFront',
 ] as const);
-export type SourceField = typeof sourceFields[number];
+export type VariationField = `variation:${string}`;
+export type SourceField = typeof sourceFields[number] | VariationField;
+
+export function isVariationField(field: unknown): field is VariationField {
+  if (typeof field !== 'string' || !field.startsWith('variation:')) return false;
+  const label = field.slice('variation:'.length);
+  return label.length > 0 && label.length <= 200 && label.isWellFormed() && !/\p{Cc}/u.test(label)
+    && label === label.trim().normalize('NFC') && [...label].length <= 100;
+}
+
+export function isSourceField(field: SourceField) {
+  return isVariationField(field) || sourceFields.includes(field);
+}
 export type PurchasedField = 'transactionId' | 'receiptId' | 'quantity';
 type Input = Exclude<SourceField, PurchasedField>;
 export type Facts = Readonly<Record<PurchasedField, string> & Partial<Record<Input, string>>>;
@@ -25,6 +37,7 @@ type Leaf = Readonly<
   | { op: 'manual' | 'empty' }
 >;
 export type Mapping = Leaf | Readonly<{ op: 'source'; field: PurchasedField }>
+  | Readonly<{ op: 'bpDefault' }>
   | Readonly<{ op: 'if'; when: Predicate; then: Leaf; else: Leaf }>;
 export type Column = Readonly<{
   position: number;

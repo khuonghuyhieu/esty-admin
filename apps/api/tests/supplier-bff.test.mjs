@@ -19,7 +19,6 @@ import { AppErrorFilter } from '../build/src/app-foundation/transport/error-filt
 import { EtsyService } from '../build/src/etsy/service.js';
 import { FulfillmentModule } from '../build/src/fulfillment/fulfillment.module.js';
 import { fulfillmentIngress } from '../build/src/fulfillment/ingress.js';
-import { bpLayout } from '../build/src/fulfillment/layout.js';
 import { gridDigest } from '../build/src/fulfillment/runs.js';
 import { previewAccess } from '../build/src/platform/preview-access.js';
 import { readOwnedEtsyFixture, strictDatabaseFixture } from '../build/tests/etsy-fixture.js';
@@ -63,42 +62,36 @@ async function startNext(t, technicalKey, accessToken, userId, workspace) {
   return { client: dynamicClient(context.generation, t.signal), cookie };
 }
 
-async function publish(client, supplierId) {
+async function publish(client, supplierId, name, code) {
   const templateId = randomUUID();
-  await client.putSupplier(supplierId, { expectedRevision: 0, name: 'Studio', code: 'ART', active: true });
+  await client.putSupplier(supplierId, { expectedRevision: 0, name, code, active: true });
   await client.putAssignment(supplierId, '8', { expectedRevision: 0, enabled: true });
-  await client.putTemplate(supplierId, templateId, { expectedRevision: 0, name: 'Units', active: true });
   const definition = { language: 1, format: 'csv', headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [],
     omissions: [], lookups: {}, columns: [{ position: 1, label: 'Units', map: { op: 'source', field: 'quantity' } }] };
-  const draft = await client.saveDraft(templateId, { expectedRevision: 0, baseVersionId: null, definition, mappingsConfirmed: true });
-  const sample = await client.testDraft(draft.draftId, { expectedRevision: draft.revision, sample: 'synthetic-order' });
+  const sample = await client.downloadExample({ definition });
   assert.equal(await sample.blob.text(), 'Units\r\n2\r\n');
-  const published = await client.publishDraft(draft.draftId, { expectedRevision: draft.revision, expectedCurrentVersionId: null,
-    testReceipt: sample.receipt, acknowledgeDownload: true, acceptDiff: true });
+  const published = await client.saveVersion(supplierId, templateId, { expectedRevision: 0, baseVersionId: null, name: 'Units', definition });
+  assert.equal(published.revision, 1);
   const version = await client.version(published.versionId);
   assert.deepEqual(version.definition, definition);
-  assert.equal(version.digest, draft.digest);
+  assert.equal(version.digest, published.digest);
   return version;
 }
 
-async function mixedExport(client, custom) {
+async function mixedExport(client, custom, background) {
   const { suppliers } = await client.directory('8');
-  const bp = suppliers.find(s => s.builtinBp), studio = suppliers.find(s => s.id === custom.supplierId);
+  const studio = suppliers.find(s => s.id === custom.supplierId);
+  const bg = suppliers.find(s => s.id === background.supplierId);
   assert.equal(studio.templates[0].currentVersionId, custom.versionId);
-  const builtin = await client.version(bp.templates[0].currentVersionId);
-  assert.equal(builtin.definition.renderer, 'bp-v1');
-  const cells = Array(63).fill('');
-  const values = { A: '19', C: '5', D: 'Café, "print"', E: 'A3', F: 'ART-10-BP', G: 'Synthetic', H: 'Test St',
-    J: 'City', K: '00123', L: 'CA', M: 'US', O: 'https://example.invalid/design', Q: 'https://example.invalid/mockup',
-    AO: 'standard', AS: '201' };
-  for (const [field, value] of Object.entries(values)) cells[bpLayout.positions[field] - 1] = value;
+  assert.equal(bg.templates[0].currentVersionId, background.versionId);
+  assert.deepEqual(suppliers.find(s => s.builtinBp).templates, []);
   function group(groupId, supplier, version, headers, transactionId, quantity, row) {
     return { groupId, supplierId: supplier.id, versionId: version.versionId, supplierRevision: version.supplierRevision,
       configurationRevision: version.configurationRevision, assignmentRevision: supplier.assignment.revision,
       gridDigest: gridDigest(headers, [row]), rows: [{ receiptId: '19', transactionId, quantity, cells: row }] };
   }
   const body = { source: 'csv', shopId: '8', connectionRevision: 1, groups: [
-    group('bp', bp, builtin, builtin.definition.headers, '201', 5, cells),
+    group('bg', bg, background, ['Units'], '201', 5, ['5']),
     group('art', studio, custom, ['Units'], '202', 3, ['3']),
   ] };
   client.preflight(body);
@@ -115,9 +108,8 @@ async function mixedExport(client, custom) {
     const detail = await client.output(id);
     assert.deepEqual(detail.rows, body.groups[index].rows);
     const file = await client.file(id, history.items.find(o => o.id === id).sha256);
-    assert.equal(file.filename, `${index ? 'ART' : 'BP'}-${id}.csv`);
-    if (index) assert.equal(await file.blob.text(), 'Units\r\n3\r\n');
-    else assert.match(await file.blob.text(), /19,,5,"Café, ""print"""/);
+    assert.equal(file.filename, `${index ? 'ART' : 'BG'}-${id}.csv`);
+    assert.equal(await file.blob.text(), `Units\r\n${index ? 3 : 5}\r\n`);
   }
 }
 
@@ -142,7 +134,8 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
       VALUES(gen_random_uuid(),'${workspace}','synthetic_bp',8,7,8,'active',1,2,1);
     INSERT INTO bp_assignments VALUES ('${workspace}',8,true,1);
     COMMIT`);
-  const pool = new Pool({ ...database, user: 'app_runtime', password, max: 3 });
+  // Match the Vercel pool ceiling while loading more published versions than connections.
+  const pool = new Pool({ ...database, user: 'app_runtime', password, max: 2 });
   try {
     assert.equal((await pool.query('SELECT current_user')).rows[0].current_user, 'app_runtime');
     class Foundation {}
@@ -161,13 +154,34 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
     try {
       await app.listen(4319, '127.0.0.1');
       const { client, cookie } = await startNext(t, key, owner.sessionId, owner.userId, workspace);
-      const version = await publish(client, randomUUID());
-      await mixedExport(client, version);
+      const version = await publish(client, randomUUID(), 'Studio', 'ART');
+      const background = await publish(client, randomUUID(), 'Background Studio', 'BG');
+      await mixedExport(client, version, background);
       if (process.env.SUPPLIER_BROWSER_E2E === '1') {
-        const { withSupplierBrowser } = await import('../../web/tests/supplier-preview/live.mjs');
+        const { withSupplierBrowser, publishBpMapping } = await import('../../web/tests/supplier-preview/live.mjs');
+        await t.test('browser replaces the seeded BP layout on its existing template', () =>
+          withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, publishBpMapping));
         const { exportSupplierFiles } = await import('../../web/tests/order-routing/live.mjs');
-        await t.test('browser saves edited BP and Ink files and downloads both originals', () =>
-          withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, exportSupplierFiles));
+        await t.test('four assigned suppliers: browser exports BP and Ink originals without fulfillment 503s', async () => {
+          const { suppliers } = await client.directory('8');
+          const ready = suppliers.filter(s => s.active && s.assignment.enabled
+            && s.templates.some(template => template.active && template.currentVersionId));
+          assert.deepEqual(ready.map(s => s.code).sort(), ['ART', 'BG', 'BP', 'INK']);
+          await withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, async page => {
+            const unavailable = [];
+            page.on('response', response => {
+              const { pathname } = new URL(response.url());
+              if (pathname.startsWith('/api/app/fulfillment/') && response.status() === 503) {
+                unavailable.push(`${response.request().method()} ${pathname}`);
+              }
+            });
+            try {
+              await exportSupplierFiles(page);
+            } finally {
+              assert.deepEqual(unavailable, [], 'Fulfillment returned 503 during the four-supplier export');
+            }
+          });
+        });
       }
     } finally { await app.close(); }
   } finally { await pool.end(); }

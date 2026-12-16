@@ -2,16 +2,17 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { VerifiedIdentity } from '../app-foundation/adapters/auth-verifier.js';
 import { AppError } from '../app-foundation/application/errors.js';
-import { uuid, revision as positiveRevision } from '../app-foundation/application/validation.js';
+import { displayName, uuid, revision as positiveRevision } from '../app-foundation/application/validation.js';
 import { revision } from './configuration.js';
 import type { Definition } from './definitions.js';
-import { normalizedDefinition, renderSample, type XlsxRenderer } from './management-definition.js';
+import { isBpSeed, ordinaryVersionSql } from './order-bp.js';
+import { normalizedDefinition, renderExample, renderSample, type XlsxRenderer } from './management-definition.js';
 import type { FulfillmentRepository } from './repository.js';
 import { advanceRouting, managementInput } from './supplier-management.js';
 import { canPublishTemplate, diffTemplateDraft, templateDigest } from './template-versions.js';
 
 interface DraftRow {
-  template_id: string; supplier_id: string; builtin_bp: boolean; current_version_id: string | null;
+  template_id: string; supplier_id: string; current_version_id: string | null;
   base_version_id: string | null; revision: number; digest: string;
   definition: { mappingsConfirmed: true; definition: Definition };
 }
@@ -19,12 +20,10 @@ interface DraftRow {
 // The workspace lock is held throughout. Never interpret a bare pre-existing definition as confirmed.
 async function currentDraft(client: PoolClient, workspaceId: string, draftId: string, expected: number) {
   const row = (await client.query<DraftRow>(`SELECT d.template_id,d.base_version_id,d.definition,d.digest,d.revision,
-      t.current_version_id,t.supplier_id,s.builtin_bp FROM app_private.supplier_template_drafts d
+      t.current_version_id,t.supplier_id FROM app_private.supplier_template_drafts d
     JOIN app_private.supplier_templates t ON (t.workspace_id,t.id)=(d.workspace_id,d.template_id)
-    JOIN app_private.suppliers s ON (s.workspace_id,s.id)=(t.workspace_id,t.supplier_id)
     WHERE d.workspace_id=$1 AND d.id=$2 FOR UPDATE OF d,t`,[workspaceId,draftId])).rows[0];
   if (!row) throw new AppError('not_found');
-  if (row.builtin_bp) throw new AppError('forbidden');
   if (row.revision !== expected || row.base_version_id !== row.current_version_id
     || row.definition.mappingsConfirmed !== true) throw new AppError('revision_conflict');
   const compiled = normalizedDefinition(row.definition.definition,draftId);
@@ -36,6 +35,50 @@ async function currentDraft(client: PoolClient, workspaceId: string, draftId: st
 
 export class TemplateManagement {
   constructor(private readonly repo: FulfillmentRepository, private readonly xlsx?: XlsxRenderer) {}
+
+  downloadExample(identity: VerifiedIdentity, body: unknown, signal: AbortSignal) {
+    const input = managementInput(body,['definition']);
+    return this.repo.transaction(identity,signal,async () => renderExample(input.definition,this.xlsx));
+  }
+
+  saveVersion(identity: VerifiedIdentity, supplierId: string, templateId: string, body: unknown, signal: AbortSignal) {
+    const workspace = this.repo.workspaceId, owner = uuid(supplierId), id = uuid(templateId);
+    const keys = ['expectedRevision','baseVersionId','definition'];
+    const input = managementInput(body,[...keys,'name'],keys);
+    const expected = revision(input.expectedRevision);
+    const base = input.baseVersionId === null ? null : uuid(input.baseVersionId);
+    const name = input.name === undefined ? null : displayName(input.name);
+    return this.repo.transaction(identity,signal,async client => {
+      // The repository lock serializes default naming and the first BP save across distinct IDs.
+      const supplier = (await client.query<{ builtin_bp:boolean }>(`SELECT builtin_bp FROM app_private.suppliers
+        WHERE workspace_id=$1 AND id=$2`,[workspace,owner])).rows[0];
+      if (!supplier) throw new AppError('not_found');
+      const { definition } = normalizedDefinition(input.definition,id);
+      const versionId = randomUUID(), digest = templateDigest(definition);
+      if (expected === 0) {
+        if (base !== null) throw new AppError('revision_conflict');
+        const created = await client.query(`INSERT INTO app_private.supplier_templates(workspace_id,supplier_id,id,name,active)
+          SELECT $1,$2,$3,coalesce($4::text,'Template ' || (count(*)+1)),true
+          FROM app_private.supplier_templates t
+          LEFT JOIN app_private.supplier_versions v ON (v.workspace_id,v.id)=(t.workspace_id,t.current_version_id)
+          WHERE t.workspace_id=$1 AND t.supplier_id=$2
+          HAVING NOT $5::boolean OR NOT coalesce(bool_or(NOT (${ordinaryVersionSql})),false)
+          ON CONFLICT DO NOTHING`,[workspace,owner,id,name,supplier.builtin_bp]);
+        if (!created.rowCount) throw new AppError('revision_conflict');
+      } else {
+        const current = await client.query(`SELECT id FROM app_private.supplier_templates
+          WHERE workspace_id=$1 AND supplier_id=$2 AND id=$3 AND revision=$4
+          AND current_version_id IS NOT DISTINCT FROM $5::uuid FOR UPDATE`,[workspace,owner,id,expected,base]);
+        if (!current.rowCount) throw new AppError('revision_conflict');
+      }
+      await client.query(`INSERT INTO app_private.supplier_versions(workspace_id,id,supplier_id,template_id,definition,digest)
+        VALUES($1,$2,$3,$4,$5,$6)`,[workspace,versionId,owner,id,definition,digest]);
+      await client.query(`UPDATE app_private.supplier_templates SET current_version_id=$3,revision=$4,
+        name=coalesce($5,name),active=true WHERE workspace_id=$1 AND id=$2`,[workspace,id,versionId,expected+1,name]);
+      await advanceRouting(client,workspace,owner,id);
+      return { versionId,digest,revision:expected+1 };
+    });
+  }
 
   saveDraft(identity: VerifiedIdentity, templateId: string, body: unknown, signal: AbortSignal) {
     const workspace = this.repo.workspaceId, id = uuid(templateId);
@@ -49,7 +92,6 @@ export class TemplateManagement {
         LEFT JOIN app_private.supplier_versions v ON (v.workspace_id,v.id)=(t.workspace_id,t.current_version_id)
         WHERE t.workspace_id=$1 AND t.id=$2 FOR UPDATE OF t`,[workspace,id])).rows[0];
       if (!template) throw new AppError('not_found');
-      if (template.builtin_bp) throw new AppError('forbidden');
       if (template.current_version_id !== base) throw new AppError('revision_conflict');
       // Schema seven retains prior drafts for receipt FKs. Each new current pointer starts a fresh draft.
       const drafts = await client.query<{ id: string; revision: number }>(`SELECT id,revision FROM app_private.supplier_template_drafts
@@ -58,7 +100,10 @@ export class TemplateManagement {
       if (drafts.rows.length > 1 || (prior?.revision ?? 0) !== expected) throw new AppError('revision_conflict');
       const draftId = prior?.id ?? randomUUID();
       const { definition } = normalizedDefinition(input.definition,draftId);
-      const digest = templateDigest(definition), diff = diffTemplateDraft(template.definition,definition);
+      const unconfigured = isBpSeed(template.definition,template.builtin_bp)
+        || template.definition?.columns.some(column => column.map.op === 'bpDefault');
+      const priorDefinition = unconfigured ? null : template.definition;
+      const digest = templateDigest(definition), diff = diffTemplateDraft(priorDefinition,definition);
       const document = { mappingsConfirmed:true,definition };
       if (prior) {
         await client.query(`UPDATE app_private.supplier_template_drafts SET definition=$3,digest=$4,revision=revision+1
@@ -102,9 +147,9 @@ export class TemplateManagement {
       const versionId = randomUUID();
       await client.query(`INSERT INTO app_private.supplier_versions(workspace_id,id,supplier_id,template_id,definition,digest,test_receipt_id)
         VALUES($1,$2,$3,$4,$5,$6,$7)`,[workspace,versionId,draft.supplierId,draft.templateId,draft.definition,draft.digest,request.testReceipt]);
-      const saved = await client.query<{ revision:number }>(`UPDATE app_private.supplier_templates SET current_version_id=$3,revision=revision+1
+      const saved = await client.query<{ revision:number }>(`UPDATE app_private.supplier_templates SET current_version_id=$3,active=true,revision=revision+1
         WHERE workspace_id=$1 AND id=$2 RETURNING revision`,[workspace,draft.templateId,versionId]);
-      await advanceRouting(client,workspace,draft.supplierId);
+      await advanceRouting(client,workspace,draft.supplierId,draft.templateId);
       return { versionId,digest:draft.digest,revision:saved.rows[0]!.revision };
     });
   }

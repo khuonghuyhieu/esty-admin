@@ -64,14 +64,19 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
       'UPDATE app_private.bp_export_memberships SET quantity=2']) {
       await assert.rejects(pool.query(sql), { code: '42501' }, sql);
     }
-    const item = { transaction_id: '301', quantity: '3' };
+    const item = { transaction_id: '301', quantity: '3', variations: [
+      { formatted_name: ' Pack ', formatted_value: ' No Box - Pack 1 ' },
+      { formatted_name: 'Style', formatted_value: 'Heart shape &amp; Blue' },
+      { formatted_name: 'Enter Your Name', formatted_value: ' Owen ' },
+      { formatted_name: 'Cafe\u0301', formatted_value: 'A&amp;amp;B' },
+    ] };
     const selection = [{ receiptId: '9301', transactionId: item.transaction_id }];
     const source = { async fulfillmentRead() {
       return { revision: 1, items: [{ ...selection[0], item, shipping: {}, mockup: '' }],
         receipts: [['9301', { items: [item] }]], currentGrant: async () => true };
     } };
     const { app, headers, base } = await ordersApplication(workspace, new AppDatabase(pool), owner, source);
-    const supplierId = randomUUID(), supplier = `directory/${supplierId}`;
+    const supplierId = randomUUID(), notesId = randomUUID();
     const definition = { language: 1, format: 'csv', headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [],
       omissions: [], lookups: {}, columns: [{ position: 1, label: 'Units', map: { op: 'source', field: 'quantity' } }] };
     async function request(path: string, method = 'GET', body?: unknown, status = 200) {
@@ -84,24 +89,30 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
       const response = await request(...args);
       return JSON.parse(await response.text());
     }
-    async function publish(manual: boolean) {
+    async function publish(id: string, manual: boolean) {
+      const supplier = `directory/${id}`;
+      await json(supplier, 'PUT', { expectedRevision: 0, name: manual ? 'Notes' : 'Studio', code: manual ? 'NOTE' : 'ART', active: true });
+      await json(`${supplier}/shops/8`, 'PUT', { expectedRevision: 0, enabled: true });
       const templateId = randomUUID();
-      await json(`${supplier}/templates/${templateId}`, 'PUT', { expectedRevision: 0, name: manual ? 'Notes' : 'Units', active: true });
-      const layout = manual ? { ...definition, columns: [...definition.columns,
-        { position: 2, label: 'Note', map: { op: 'manual' }, required: true }] } : definition;
-      const draft = await json(`templates/${templateId}/draft`, 'PUT', { expectedRevision: 0, baseVersionId: null,
-        definition: layout, mappingsConfirmed: true });
-      const path = `template-drafts/${draft.draftId}`;
-      const sample = await request(`${path}/test`, 'POST', { expectedRevision: 1, sample: 'synthetic-order',
-        ...(manual ? { sampleValues: { manual: { 2: 'Sample' } } } : {}) });
-      assert.equal(await sample.text(), manual ? 'Units,Note\r\n2,Sample\r\n' : 'Units\r\n2\r\n');
-      const consent = { expectedRevision: 1, expectedCurrentVersionId: null, testReceipt: sample.headers.get('x-test-receipt'),
-        acknowledgeDownload: true, acceptDiff: true };
-      const { versionId } = await json(`${path}/publish`, 'POST', consent);
-      await json(`${path}/publish`, 'POST', consent, 409);
+      const layout = manual ? { ...definition, lookups: { options: [
+        { 'variation:Pack': 'No Box - Pack 1', 'variation:Style': 'Heart shape & Blue', code: 'ORN-HEART-BLUE' },
+      ] }, columns: [...definition.columns,
+        { position: 2, label: 'Note', map: { op: 'manual' }, required: true },
+        { position: 3, label: 'Variant', map: { op: 'lookup', keys: ['variation:Pack', 'variation:Style'], table: 'options', return: 'code' } },
+        { position: 4, label: 'Name', map: { op: 'source', field: 'variation:Enter Your Name' } },
+        { position: 5, label: 'Pack', map: { op: 'source', field: 'variation:Pack' } },
+        { position: 6, label: 'Text', map: { op: 'source', field: 'variation:Café' } },
+      ] } : definition;
+      const replies = await Promise.all([1, 2].map(() => fetch(`${base}${supplier}/templates/${templateId}/version`, {
+        method: 'PUT', headers, body: JSON.stringify({ expectedRevision: 0, baseVersionId: null, definition: layout }),
+      })));
+      assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 409]);
+      assert.equal(JSON.parse(await replies.find(reply => reply.status === 409)!.text()).code, 'revision_conflict');
+      const { versionId, digest, revision } = JSON.parse(await replies.find(reply => reply.status === 200)!.text());
+      assert.equal(revision, 1);
       const version = await json(`versions/${versionId}`);
       assert.deepEqual(version.definition, layout);
-      assert.equal(version.digest, draft.digest);
+      assert.equal(version.digest, digest);
       return versionId as string;
     }
     let units: string;
@@ -154,35 +165,69 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
       assert.deepEqual((await json('operations?shopId=8')).items, [{ ...keyAtLimit, state: 'issued' }]);
       await json(`operations/${keyAtLimit.operationId}/close-unseen`, 'POST', { shopId: '8' });
       assert.equal((await json('suppliers/bp/layout')).headers.length, 63);
-      const bp = (await json(directory)).suppliers[0];
+      assert.deepEqual((await json(directory)).suppliers[0].templates, []);
+      const bp = (await json(directory + '&view=management')).suppliers[0];
       assert.equal(bp.builtinBp, true);
       assert.equal((await json(`versions/${bp.templates[0].currentVersionId}`)).definition.renderer, 'bp-v1');
-      await json(supplier, 'PUT', { expectedRevision: 0, name: 'Studio', code: 'ART', active: true });
-      await json(`${supplier}/shops/8`, 'PUT', { expectedRevision: 0, enabled: true });
-      units = await publish(false);
-      const versionId = await publish(true);
+      units = await publish(supplierId, false);
+      const versionId = await publish(notesId, true);
       for (const suffix of ['', '&view=management']) {
-        const custom = (await json(directory + suffix)).suppliers.find((s: { id: string }) => s.id === supplierId);
-        assert.deepEqual(custom.templates.map((v: { currentVersionId: string }) => v.currentVersionId).sort(), [units, versionId].sort());
-        assert.equal(Object.hasOwn(custom.templates[0], 'draftRevision'), !!suffix);
+        const { suppliers } = await json(directory + suffix);
+        for (const [id, current] of [[supplierId, units], [notesId, versionId]]) {
+          const custom = suppliers.find((s: { id: string }) => s.id === id);
+          assert.deepEqual(custom.templates.map((v: { currentVersionId: string }) => v.currentVersionId), [current]);
+          assert.equal(Object.hasOwn(custom.templates[0], 'draftRevision'), !!suffix);
+        }
       }
       const { runId } = await json('runs', 'POST', { shopId: '8', expectedConnectionRevision: 1, selection });
       const path = `runs/${runId}`;
-      const patch = { expectedRevision: 1, selection, groups: [{ supplierId, versionId, groupId: 'notes', transactionIds: ['301'],
+      const patch = { expectedRevision: 1, selection, groups: [{ supplierId: notesId, versionId, groupId: 'notes', transactionIds: ['301'],
         edits: [{ versionId, transactionId: '301', position: 2, value: 'Edited' }] }] };
       await json(path, 'PATCH', patch);
       await json(path, 'PATCH', patch, 409);
-      const preview = await json(`${path}/preview`, 'POST', { expectedRevision: 2 });
-      assert.deepEqual(preview.groups[0].grid, [['3', 'Edited']]);
+      item.variations.push({ formatted_name: 'P&#97;ck', formatted_value: 'Second' });
+      const ambiguous = await json(`${path}/preview`, 'POST', { expectedRevision: 2 });
+      assert.deepEqual(ambiguous.groups[0].grid, [['3', 'Edited', '', 'Owen', '', 'A&amp;B']]);
+      assert.deepEqual(ambiguous.issues, [3, 5].map(position => ({ transactionId: '301', position, code: 'unresolved' })));
+      const blocked = await json('operation-keys', 'POST', { shopId: '8' });
+      await json('operations', 'POST', { ...blocked, shopId: '8', connectionRevision: 1, source: 'etsy', runId,
+        expectedRevision: ambiguous.revision, groups: [{ groupId: 'notes', gridDigest: ambiguous.groups[0].gridDigest }] }, 409);
+      await json(`operations/${blocked.operationId}/close-unseen`, 'POST', { shopId: '8' });
+      item.variations.pop();
+      await json(path, 'PATCH', { ...patch, expectedRevision: ambiguous.revision });
+      const preview = await json(`${path}/preview`, 'POST', { expectedRevision: ambiguous.revision + 1 });
+      const cells = ['3', 'Edited', 'ORN-HEART-BLUE', 'Owen', 'No Box - Pack 1', 'A&amp;B'];
+      assert.deepEqual(preview.groups[0].grid, [cells]);
       const key = await json('operation-keys', 'POST', { shopId: '8' });
       const save = { ...key, shopId: '8', connectionRevision: 1, source: 'etsy', runId, expectedRevision: preview.revision,
         groups: [{ groupId: 'notes', gridDigest: preview.groups[0].gridDigest }] };
+      const extra = await json(`directory/${notesId}/templates/${randomUUID()}/version`, 'PUT',
+        { expectedRevision: 0, baseVersionId: null, definition });
+      assert.notEqual(extra.versionId, versionId);
+      assert.equal((await json('operations', 'POST', save, 409)).code, 'stale_preview');
+      const old = await json(`versions/${versionId}`);
+      const activate = `directory/${notesId}/templates/${old.templateId}`;
+      const file = { ...key, shopId: '8', connectionRevision: 1, source: 'csv', groups: [{
+        supplierId: notesId, versionId, supplierRevision: 1, assignmentRevision: 1, configurationRevision: 1,
+        groupId: 'notes', gridDigest: preview.groups[0].gridDigest,
+        rows: [{ receiptId: '9301', transactionId: '301', quantity: 3, cells }],
+      }] };
+      assert.equal((await json('operations', 'POST', file, 409)).code, 'stale_preview');
+      await admin.query('UPDATE supplier_templates SET active=true WHERE supplier_id=$1', [notesId]);
+      assert.equal((await json('operations', 'POST', file, 409)).code, 'stale_preview');
+      assert.equal((await json('operations', 'POST', save, 409)).code, 'stale_preview');
+      await json(activate, 'PUT', { expectedRevision: old.templateRevision, active: true, name: 'Template 1' });
+      assert.equal((await json('operations', 'POST', save, 409)).code, 'stale_preview');
+      await json(path, 'PATCH', { ...patch, expectedRevision: preview.revision });
+      const reviewed = await json(`${path}/preview`, 'POST', { expectedRevision: preview.revision + 1 });
+      save.expectedRevision = reviewed.revision;
+      assert.deepEqual(reviewed.groups[0].grid, [cells]);
       const result = await json('operations', 'POST', save);
       assert.equal(result.groups[0].state, 'saved');
       assert.deepEqual(await json('operations', 'POST', save), result);
       const id = result.groups[0].outputId;
       const bytes = Buffer.from(await (await request(`outputs/${id}/file`)).arrayBuffer());
-      assert.equal(bytes.toString(), 'Units,Note\r\n3,Edited\r\n');
+      assert.equal(bytes.toString(), 'Units,Note,Variant,Name,Pack,Text\r\n3,Edited,ORN-HEART-BLUE,Owen,No Box - Pack 1,A&amp;B\r\n');
       originals.push({ kind: 'output', id, bytes, transactions: ['301'] });
     } finally { await app.close(); }
     // Exercise mixed outcomes, XLSX, BP and legacy originals, replay and revoked Owner access on the same runtime pool.
