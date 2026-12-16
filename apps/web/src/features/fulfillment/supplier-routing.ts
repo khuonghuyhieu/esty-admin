@@ -23,7 +23,6 @@ type Line = Readonly<Pick<Item, "receiptId" | "transactionId" | "quantity" | "sk
 type CurrentTemplate = RoutingTemplate & { currentVersionId: string };
 export interface RoutingChoice {
   supplierId?: string;
-  versionId?: string;
 }
 
 export interface RoutingGroup<T extends Line> {
@@ -33,7 +32,7 @@ export interface RoutingGroup<T extends Line> {
 }
 
 type Issue = "missing_suffix" | "unknown_supplier" | "inactive_supplier" | "unassigned_supplier"
-  | "no_template" | "choose_template" | "stale_version" | "already_exported" | "blocked_source";
+  | "no_template" | "multiple_templates" | "already_exported" | "blocked_source";
 
 function exactId(id: string) {
   return typeof id === "string" && /^[1-9]\d{0,18}$/.test(id) && (id.length < 19 || id <= "9223372036854775807");
@@ -76,31 +75,32 @@ export function routeSupplierLines<T extends Line>(
     }
   }
 
+  const unmatched = new Set<T>();
   const groups = new Map<CurrentTemplate, RoutingGroup<T>>();
   const exceptions: { line: T; issue: Issue; code: string | null; supplier?: RoutingSupplier }[] = [];
   for (const line of selected) {
     const code = suffix(line.sku);
-    const choice = choices?.get(line.transactionId);
-    const supplier = choice?.supplierId !== undefined ? byId.get(choice.supplierId) : code ? byCode.get(code) : undefined;
+    const matched = code ? byCode.get(code) : undefined;
+    const override = matched ? undefined : choices?.get(line.transactionId)?.supplierId;
+    const supplier = matched ?? (override ? byId.get(override) : undefined);
+    if (!matched) unmatched.add(line);
     const block = (issue: Issue) => exceptions.push({ line, issue, code, supplier });
     if (line.blocked) block("blocked_source");
     else if (line.priorExport !== null || knownExports?.has(line.transactionId)) block("already_exported");
-    else if (!supplier) block(!code && choice?.supplierId === undefined ? "missing_suffix" : "unknown_supplier");
+    else if (!supplier) block(!code && !override ? "missing_suffix" : "unknown_supplier");
     else if (!supplier.active) block("inactive_supplier");
     else if (!supplier.assigned) block("unassigned_supplier");
     else {
       const templates = eligible.get(supplier)!;
-      const template = choice?.versionId !== undefined
-        ? templates.find(candidate => candidate.currentVersionId === choice.versionId)
-        : templates.length === 1 ? templates[0] : undefined;
-      if (!template) {
-        block(!templates.length ? "no_template" : choice?.versionId === undefined ? "choose_template" : "stale_version");
+      if (templates.length !== 1) {
+        block(templates.length ? "multiple_templates" : "no_template");
         continue;
       }
+      const [template] = templates;
       const group = groups.get(template);
       if (group) group.lines.push(line);
       else groups.set(template, { supplier, template, lines: [line] });
     }
   }
-  return { eligible, exceptions, groups: [...groups.values()] };
+  return { eligible, unmatched, exceptions, groups: [...groups.values()] };
 }

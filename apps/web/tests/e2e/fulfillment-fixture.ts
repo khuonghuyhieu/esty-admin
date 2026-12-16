@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { components } from "../../src/lib/api/generated";
 import { fields } from "../../src/features/fulfillment/model.ts";
 import type { PickerResponse } from "../../src/features/fulfillment/picker-response.ts";
@@ -33,6 +34,19 @@ const canonical = (values: S["FulfillmentVariant"][]) => JSON.stringify(values.m
 
 // Every customer, URL, item and identifier below is invented for this test boundary.
 // Nothing in src/ imports this module or selects fixture data at runtime.
+export const orderTemplate = {
+  language: 1, format: "csv", headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [], omissions: [], lookups: {},
+  columns: [
+    { position: 1, label: "Order", map: { op: "source", field: "receiptId" }, editable: false },
+    { position: 2, label: "SKU", map: { op: "source", field: "sku" }, editable: true },
+    { position: 3, label: "Qty", map: { op: "source", field: "quantity" }, editable: false },
+    { position: 4, label: "Postal code", map: { op: "source", field: "postalCode" }, editable: true, required: true },
+    { position: 5, label: "Recipient", map: { op: "source", field: "recipient" }, editable: true },
+    { position: 6, label: "Photo", map: { op: "source", field: "mockupFront" }, editable: true },
+    { position: 7, label: "Note", map: { op: "empty" }, editable: false },
+  ],
+} satisfies S["FulfillmentDefinition"];
+
 export class FulfillmentFixture {
   assignment: S["FulfillmentAssignment"] = { supplier: "bp", shopId: "12001", enabled: true, revision: 1 };
   mappings: S["FulfillmentMappings"] = { revision: 1, rules: [{ variants, sku: "SYNTH-NATURAL-M" }] };
@@ -42,6 +56,10 @@ export class FulfillmentFixture {
     createdAt: String(1709251200 - i * 86400),
     items: Array.from({ length: i === 0 ? 2 : 1 }, (_, j) => ({ receiptId: String(BigInt("9007199254741000") + BigInt(i)), transactionId: String(BigInt("9107199254741000") + BigInt(i * 10 + j)),
       title: j === 1 ? "Synthetic sibling tote" : `Synthetic studio tee ${i + 1}`, sku: i === 2 ? "NO-SUFFIX" : "Tee-Studio_01-BP", quantity: j === 1 ? "2" : "1", variants, previousBatchId: i === 6 ? id(500) : null })) }));
+  published = true;
+  additionalTemplates: { id: string; name: string; versionId: string; revision: number; definition: S["FulfillmentDefinition"] }[] = [];
+  packingSupplier = false;
+  private runs = new Map<string, { view: S["FulfillmentRun"]; remaining: number }>();
   drafts = new Map<string, S["FulfillmentDraft"]>();
   batches = new Map<string, { detail: S["FulfillmentBatchDetail"]; csv: string }>();
   imports = new Map<string, S["FulfillmentCatalogImportRequest"]>();
@@ -108,7 +126,80 @@ export class FulfillmentFixture {
     const error = (code: string, status = 409) => ({ status, contentType: "application/json", body: JSON.stringify({ code, requestId: id(999) }) });
     if (this.deny) return error("forbidden", 403);
     const body = input ?? {};
+    if (method === "GET" && (path === "operations" || path === "outputs")) return ok({ items: [], nextCursor: null });
     if (parsed.pathname === "/api/app/integrations/etsy") return ok({ connectionId: id(1), state: "active", revision: 1, shopId: "12001", etsyUserId: "12002", verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null } satisfies S["EtsyConnection"]);
+    if (path === "directory" && method === "GET" && parsed.searchParams.get("view") === "management" && !parsed.searchParams.has("shopId")) {
+      return ok({ suppliers: [{ id: id(5), code: "BP", name: "BurgerPrints", active: true, builtinBp: true, revision: 1,
+        assignment: { enabled: false, revision: 0 }, templates: [{ id: id(6), name: "Default", active: true, revision: 1,
+          currentVersionId: id(7), format: "csv", draftRevision: 0 }] }], nextCursor: null });
+    }
+    if (path === "directory" && parsed.searchParams.get("shopId") === "12001") return ok({
+      suppliers: [{ id: id(5), code: "BP", name: "BurgerPrints", active: true, builtinBp: true, revision: 1,
+        assignment: { enabled: this.assignment.enabled, revision: this.assignment.revision },
+        templates: [
+          ...(this.published ? [{ id: id(6), name: "Default", active: true, revision: 1, currentVersionId: id(7), format: "csv" }] : []),
+          ...this.additionalTemplates.map(({ id, name, versionId, revision, definition }) => ({
+            id, name, revision, active: true, currentVersionId: versionId, format: definition.format,
+          })),
+        ] }, ...(this.packingSupplier ? [{ id: id(8), code: "PACK", name: "Packing", active: true, builtinBp: false, revision: 1,
+          assignment: { enabled: true, revision: 1 }, templates: [{ id: id(9), name: "Slip", active: true, revision: 1,
+            currentVersionId: id(10), format: "csv" }] }] : [])], nextCursor: null,
+    });
+    if (path === `versions/${id(7)}`) return ok({ versionId: id(7), templateId: id(6), supplierId: id(5), supplierRevision: 1,
+      templateRevision: 1, configurationRevision: this.assignment.revision, digest: "a".repeat(64),
+      definition: this.published ? orderTemplate : { language: 1, renderer: "bp-v1", format: "csv", headers: layout.headers, positions: Object.values(layout.positions) } });
+    if (this.packingSupplier && path === `versions/${id(10)}`) return ok({ versionId: id(10), templateId: id(9), supplierId: id(8),
+      supplierRevision: 1, templateRevision: 1, configurationRevision: 1, digest: "b".repeat(64), definition: orderTemplate });
+    const extra = this.additionalTemplates.find(template => path === `versions/${template.versionId}`);
+    if (extra) return ok({ versionId: extra.versionId, templateId: extra.id, supplierId: id(5), supplierRevision: 1,
+      templateRevision: extra.revision, configurationRevision: this.assignment.revision,
+      digest: createHash("sha256").update(JSON.stringify(extra.definition)).digest("hex"), definition: extra.definition });
+    if (path === "runs" && method === "POST") {
+      const { shopId, expectedConnectionRevision, selection } = body as S["FulfillmentRunCreate"];
+      if (shopId !== this.assignment.shopId || expectedConnectionRevision !== 1) return error("connection_changed");
+      const view: S["FulfillmentRun"] = { runId: id(2000 + this.runs.size), shopId, connectionRevision: 1,
+        revision: 1, selection, groups: [], issues: [] };
+      this.runs.set(view.runId, { view, remaining: selection.length });
+      return ok(view);
+    }
+    const runPath = /^runs\/([^/]+)(\/preview)?$/.exec(path);
+    if (runPath) {
+      const run = this.runs.get(runPath[1]);
+      if (!run) return error("not_found", 404);
+      const { view } = run;
+      if (body.expectedRevision !== view.revision) return error("revision_conflict");
+      if (!runPath[2] && method === "PATCH") {
+        const { selection, groups } = body as S["FulfillmentRunUpdate"];
+        if (groups.some(group => group.versionId !== id(7) || group.supplierId !== id(5))) return error("stale_preview");
+        run.remaining = selection.length;
+        Object.assign(view, { selection, groups, issues: [], revision: view.revision + 1 });
+        return ok(view);
+      }
+      if (runPath[2] && method === "POST" && run.remaining && view.groups.length) {
+        run.remaining = Math.max(0, run.remaining - 4);
+        if (run.remaining) return { ...ok({ remaining: run.remaining }), status: 202 };
+        const items = this.orders.flatMap(order => order.items);
+        view.groups = view.groups.map((group): S["FulfillmentRunProjectedGroup"] => {
+          const grid = group.transactionIds.map(transactionId => {
+            const item = items.find(item => item.transactionId === transactionId)!;
+            const cells = [item.receiptId, item.sku ?? "", item.quantity ?? "", item.receiptId === this.orders[0].receiptId ? "" : "00123",
+              "Synthetic Recipient", "https://assets.example.test/purchased-mockup.jpg", ""];
+            for (const edit of group.edits) {
+              if (edit.transactionId === transactionId && orderTemplate.columns[edit.position - 1].editable) cells[edit.position - 1] = edit.value;
+            }
+            if (!cells[3]) view.issues.push({ transactionId, position: 4, code: "required" });
+            return cells;
+          });
+          const headers = orderTemplate.columns.map(column => column.label);
+          return { ...group, code: "BP", templateId: id(6), templateRevision: 1, supplierRevision: 1,
+            assignmentRevision: this.assignment.revision, configurationRevision: this.assignment.revision, headers, grid,
+            gridDigest: createHash("sha256").update(JSON.stringify([headers, grid])).digest("hex") };
+        });
+        view.revision++;
+        return ok(view);
+      }
+      return error("revision_conflict");
+    }
     if (path === "suppliers/bp/layout" && method === "GET" && !parsed.search) return ok(layout);
     if (path === "suppliers/bp/assignment") {
       if (method === "PUT") { if (body.expectedRevision !== this.assignment.revision) return error("revision_conflict"); this.assignment = { ...this.assignment, shopId: body.shopId as string, enabled: body.enabled as boolean }; this.bumpRevision(); }

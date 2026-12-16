@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
-import { ConfigurationScreen } from "@/features/fulfillment/configuration-screen";
+import { redirect } from "next/navigation";
 import { guardApplication } from "@/features/app-session/server";
 import { ProtectedRoute } from "@/features/app-session/protected-route";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-export const metadata: Metadata = { title: { absolute: "SketchPad — BurgerPrints settings" }, robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: { absolute: "SketchPad — Suppliers" }, robots: { index: false, follow: false } };
 
 export default async function FulfillmentPage() {
   const initial = await guardApplication("/fulfillment/settings");
-  return <ProtectedRoute admission={initial}>{initial.phase === "ready" ? <ConfigurationScreen /> : null}</ProtectedRoute>;
+  if (initial.phase === "ready") redirect("/suppliers");
+  return <ProtectedRoute admission={initial}>{null}</ProtectedRoute>;
 }

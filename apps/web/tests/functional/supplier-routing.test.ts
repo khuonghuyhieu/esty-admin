@@ -10,20 +10,18 @@ const art = { ...bp, id: "2", name: "Art", code: "ART", templates: [posters, { .
 const line = (transactionId: string, sku = "TEE-BLUE- bP ") => ({ receiptId: "8042", transactionId, sku, quantity: 5, priorExport: null });
 
 test("one API receipt splits by supplier and version, preserving whole lines and order for this run only", () => {
-  const selected = [line("101"), line("102"), line("103", "MUG-UNKNOWN"), line("104", "X-ART"), line("105")];
-  const choices = new Map([
-    ["102", { supplierId: art.id, versionId: "posters2" }],
-    ["103", { supplierId: bp.id }], ["104", { versionId: "cards1" }],
-  ]);
-  const result = routeSupplierLines([bp, art], selected, choices);
+  const selected = [line("101"), line("102", "MUG"), line("103", "MUG-UNKNOWN"), line("104", "X-ART"), line("105")];
+  const directory = [bp, { ...art, templates: [posters] }];
+  const choices = new Map([["101", { supplierId: art.id }], ["102", { supplierId: art.id }], ["103", { supplierId: bp.id }]]);
+  const result = routeSupplierLines(directory, selected, choices);
   assert.deepEqual(result.exceptions, []);
   assert.deepEqual(result.groups.map(g => [g.supplier.code, g.template.currentVersionId, g.lines.map(l => l.transactionId)]), [
-    ["BP", "shirts1", ["101", "103", "105"]], ["ART", "posters2", ["102"]], ["ART", "cards1", ["104"]],
+    ["BP", "shirts1", ["101", "103", "105"]], ["ART", "posters2", ["102", "104"]],
   ]);
-  assert.deepEqual(result.groups[1].lines, [line("102")]);
-  const fresh = routeSupplierLines([bp, art], selected);
-  assert.deepEqual(fresh.groups[0].lines.map(l => l.transactionId), ["101", "102", "105"]);
-  assert.deepEqual(fresh.exceptions.map(e => e.issue), ["unknown_supplier", "choose_template"]);
+  assert.deepEqual(result.groups[1].lines, [line("102", "MUG"), line("104", "X-ART")]);
+  const fresh = routeSupplierLines(directory, selected);
+  assert.deepEqual(fresh.groups[0].lines.map(l => l.transactionId), ["101", "105"]);
+  assert.deepEqual(fresh.exceptions.map(e => e.issue), ["missing_suffix", "unknown_supplier"]);
 });
 
 test("only the final token matches; inactive and unassigned suppliers cannot be forced", () => {
@@ -32,17 +30,18 @@ test("only the final token matches; inactive and unassigned suppliers cannot be 
   const result = routeSupplierLines(directory, lines, new Map([["7", { supplierId: "1" }], ["8", { supplierId: "2" }], ["9", { supplierId: "gone" }]]));
   assert.equal(result.eligible.size, 0);
   assert.deepEqual(result.groups, []);
-  assert.deepEqual(result.exceptions.map(e => e.issue), ["missing_suffix", "missing_suffix", "unknown_supplier", "inactive_supplier", "unassigned_supplier", "unknown_supplier", "inactive_supplier", "unassigned_supplier", "unknown_supplier"]);
+  assert.deepEqual(result.exceptions.map(e => e.issue), ["missing_suffix", "missing_suffix", "unknown_supplier", "inactive_supplier", "unassigned_supplier", "unknown_supplier", "inactive_supplier", "unassigned_supplier", "inactive_supplier"]);
   assert.equal(result.exceptions[2].code, "OTHER");
 });
 
-test("inactive and unpublished templates never apply; stale and foreign choices do not fall back", () => {
+test("only one active current template may route either a matched or an unmatched line", () => {
   const unavailable = [{ ...csv, active: false }, { ...posters, currentVersionId: null }];
   assert.equal(routeSupplierLines([{ ...bp, templates: unavailable }], [line("1")]).exceptions[0].issue, "no_template");
   const result = routeSupplierLines([{ ...bp, templates: [...unavailable, { ...csv, id: "new", currentVersionId: "new1" }] }, art],
-    [line("1"), line("2"), line("3")], new Map([["2", { versionId: "shirts1" }], ["3", { versionId: "posters2" }]]));
+    [line("1"), line("2", "PRINT-ART"), line("3", "MISSING")],
+    new Map([["2", { supplierId: bp.id }], ["3", { supplierId: art.id }]]));
   assert.deepEqual(result.groups[0].lines, [line("1")]);
-  assert.deepEqual(result.exceptions.map(e => e.issue), ["stale_version", "stale_version"]);
+  assert.deepEqual(result.exceptions.map(e => e.issue), ["multiple_templates", "multiple_templates"]);
 });
 
 for (const format of ["csv", "xlsx"] as const) test(`${format}: exact text IDs, local history and format-independent routing`, () => {

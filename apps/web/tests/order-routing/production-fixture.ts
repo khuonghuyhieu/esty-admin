@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { FulfillmentFixture, layout } from "../e2e/fulfillment-fixture.ts";
+import { FulfillmentFixture } from "../e2e/fulfillment-fixture.ts";
 import type { Assignment, Manifest, Output, Receipt, Run } from "../../src/features/fulfillment/order-operations.ts";
 
 const userId = randomUUID();
@@ -13,12 +13,28 @@ const art = { language: 1, format: "csv", headerRow: 1, dataStart: 2, dataEnd: 1
   { position: 1, label: "", map: { op: "empty" } }, { position: 2, label: "Item", map: { op: "source", field: "transactionId" } },
   { position: 3, label: "SKU", map: { op: "source", field: "sku" }, required: true }, { position: 4, label: "Units", map: { op: "source", field: "quantity" } },
 ] };
-const bp = { language: 1, format: "csv", renderer: "bp-v1", positions: Object.values(layout.positions), headers: layout.headers };
+const bp = { ...art, columns: [
+  { position: 1, label: "Order", map: { op: "source", field: "receiptId" }, editable: false },
+  { position: 2, label: "Product", map: { op: "source", field: "sku" }, editable: true },
+  { position: 3, label: "Qty", map: { op: "source", field: "quantity" }, editable: false },
+  ...Array.from({ length: 20 }, (_, index) => ({ position: index + 4, label: `Note ${index + 1}`, map: { op: "empty" }, editable: false })),
+] };
+const personalized = {
+  ...bp,
+  lookups: { products: [{ "variation:Pack": "No Box - Pack 1", "variation:Style": "Heart shape & Blue", result: "ORN-HEART-BLUE" }] },
+  columns: bp.columns.map(column => {
+    if (column.position === 2) return { ...column, required: true,
+      map: { op: "lookup", table: "products", keys: ["variation:Pack", "variation:Style"], return: "result" } };
+    if (column.position === 4 || column.position === 5) return { ...column, editable: true,
+      map: { op: "source", field: column.position === 4 ? "variation:Enter Your Name" : "variation:Engraving script" } };
+    return column;
+  }),
+};
 const suppliers = ["BP", "ART"].map(code => ({ id: randomUUID(), name: code === "BP" ? "BurgerPrints" : "Studio", code, active: true, revision: 1,
   builtinBp: code === "BP", assignment: { enabled: true, revision: 1 }, templates: [{ id: randomUUID(), name: code === "BP" ? "Classic" : "Print", active: true, revision: 1, currentVersionId: randomUUID(), format: "csv" }] }));
 const versions = suppliers.map(({ id, templates, builtinBp }) => ({ versionId: templates[0].currentVersionId, templateId: templates[0].id,
   supplierId: id, templateRevision: 1, supplierRevision: 1, configurationRevision: builtinBp ? 1 : 7, digest: hash(JSON.stringify(builtinBp ? bp : art)), definition: builtinBp ? bp : art }));
-const headers = (id: string) => id === versions[0].versionId ? layout.headers : art.columns.map(column => column.label);
+const headers = (id: string) => (id === versions[0].versionId ? bp : art).columns.map(column => column.label);
 type Row = { receiptId: string; transactionId: string; quantity: number; cells: string[] };
 
 export class OrdersFixture {
@@ -31,6 +47,21 @@ export class OrdersFixture {
   run?: Run;
   lose = false;
   staleQuantity = false;
+  personalized = false;
+  failReceipts = false;
+  seedExport(names: string[], exportedAt: string) {
+    const operationId = randomUUID();
+    const groups = names.map((supplier, index) => {
+      const id = randomUUID();
+      const transactionId = String(9000 + this.outputs.size);
+      const bytes = `Item,Supplier\r\n${transactionId},${supplier}\r\n`;
+      const rows = [{ receiptId: "8042", transactionId, quantity: 1, cells: [transactionId, supplier] }];
+      this.outputs.set(id, { rows, bytes, output: { id, kind: "output", supplier, exportedAt, versionId: randomUUID(), lineCount: 1, sha256: hash(bytes) } });
+      return { groupId: `group-${index + 1}`, state: "saved" as const, outputId: id };
+    });
+    this.receipts.set(operationId, { operationId, groups });
+    return operationId;
+  }
   constructor() {
     this.legacy.orders[0].items[1].sku = "Tote-ART";
     this.legacy.orders[0].items[1].quantity = "5";
@@ -49,7 +80,11 @@ export class OrdersFixture {
     if (path === "/v1/app/me") return json(owner);
     if (path === "/v1/app/integrations/etsy") return json({ connectionId: userId, state: "active", revision: 1, shopId: this.shopId, etsyUserId: "12002", verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null });
     if (path === "directory") return json({ suppliers, nextCursor: null });
-    if (path.startsWith("versions/")) return json(versions.find(v => path.endsWith(v.versionId)));
+    if (path.startsWith("versions/")) {
+      const version = versions.find(v => path.endsWith(v.versionId));
+      return json(this.personalized && version === versions[0]
+        ? { ...version, definition: personalized, digest: hash(JSON.stringify(personalized)) } : version);
+    }
     if (path === "runs") {
       this.run = { runId: randomUUID(), shopId: this.shopId, connectionRevision: 1, revision: 1, selection: body.selection, groups: [], issues: [] };
       return json(this.run);
@@ -66,7 +101,15 @@ export class OrdersFixture {
         const grid = group.transactionIds.map(id => {
           const line = this.legacy.orders.flatMap(order => order.items).find(item => item.transactionId === id)!;
           const row = labels.map(() => "");
-          if (version === versions[0]) { row[0] = line.receiptId; row[2] = line.quantity!; row[3] = line.title!; row[44] = id; }
+          if (version === versions[0]) {
+            row[0] = line.receiptId; row[1] = line.sku!; row[2] = line.quantity!;
+            if (this.personalized) {
+              const field = (name: string) => line.variants.find(pair => pair.name === name)?.value ?? "";
+              row[1] = field("Pack") === "No Box - Pack 1" && field("Style") === "Heart shape & Blue" ? "ORN-HEART-BLUE" : "";
+              row[3] = field("Enter Your Name");
+              row[4] = field("Engraving script");
+            }
+          }
           else { row[1] = id; row[2] = line.sku!; row[3] = this.staleQuantity ? "1" : line.quantity!; }
           for (const edit of group.edits) if (edit.transactionId === id) row[edit.position - 1] = edit.value;
           return row;
@@ -105,7 +148,16 @@ export class OrdersFixture {
       this.receipts.set(body.operationId, receipt);
       return json(receipt);
     }
-    if (path === "operations") return json({ items: url.searchParams.get("shopId") === "12001" ? [...this.receipts.values()] : [], nextCursor: null });
+    const page = <T,>(all: T[], key: (value: T) => string, size: number) => {
+      const cursor = url.searchParams.get("cursor");
+      const start = cursor ? all.findIndex(value => key(value) === cursor) + 1 : 0;
+      const items = all.slice(start, start + size);
+      return json({ items, nextCursor: start + items.length < all.length ? key(items.at(-1)!) : null });
+    };
+    if (path === "operations") {
+      if (this.failReceipts) return json({ code: "unavailable" }, 503);
+      return page(url.searchParams.get("shopId") === "12001" ? [...this.receipts.values()] : [], receipt => receipt.operationId, 1);
+    }
     const [, id, action] = path.split("/");
     if (path.startsWith("operations/")) {
       if (action === "close-unseen" && body.shopId === "12001") this.receipts.set(id, { operationId: id, state: "closed" });
@@ -115,11 +167,11 @@ export class OrdersFixture {
       const items = [...this.outputs.values()].map(file => file.output);
       for (const [id, file] of this.legacy.batches) items.push({ kind: "legacy", id, exportedAt: file.detail.batch.exportedAt,
         versionId: null, lineCount: file.detail.batch.itemCount, supplier: "BP", sha256: hash(file.csv) });
-      return json({ items, nextCursor: null });
+      return page(items.sort((a, b) => b.exportedAt.localeCompare(a.exportedAt)), output => output.id, 2);
     }
     if (path.startsWith("outputs/")) {
       const { output, rows, bytes } = this.outputs.get(id)!;
-      if (action === "file") return res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${output.supplier}-${id}.csv"`,
+      if (action === "file") return res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${output.supplier.toUpperCase()}-${id}.csv"`,
         "content-length": Buffer.byteLength(bytes), "x-content-sha256": output.sha256 }).end(bytes);
       return json({ output, rows, membership: rows.map(({ receiptId, transactionId, quantity }) => ({ receiptId, transactionId, quantity })) });
     }

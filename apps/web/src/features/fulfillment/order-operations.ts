@@ -26,10 +26,10 @@ export interface OrderTransport {
   issueKey(shopId: string): Promise<{ operationId: string }>;
   submit(body: Manifest & { operationId: string }): Promise<Receipt>;
   operation(id: string): Promise<Receipt>;
-  operations(shopId: string, cursor?: string): Promise<Page<Receipt>>;
+  operations(shopId: string, cursor?: string, limit?: number): Promise<Page<Receipt>>;
   closeUnseen(id: string, shopId: string): Promise<Receipt>;
   closeGroup(id: string, groupId: string): Promise<Receipt>;
-  outputs(shopId: string, cursor?: string): Promise<Page<Output>>;
+  outputs(shopId: string, cursor?: string, limit?: number): Promise<Page<Output>>;
   output(id: string): Promise<{ output: Output }>;
   file(id: string, expectedSha256?: string): Promise<{ blob: Blob; filename: string; sha256: string }>;
 }

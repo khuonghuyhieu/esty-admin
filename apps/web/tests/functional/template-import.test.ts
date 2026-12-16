@@ -3,7 +3,7 @@ import test from "node:test";
 import { strToU8, zipSync } from "fflate";
 import { importTemplate, type TemplateSelection } from "../../src/features/fulfillment/template-import.ts";
 
-const selection: TemplateSelection = { sheet: null, header: 1, first: 2, last: 3, excluded: [], width: 5, approveOmissions: false };
+const selection: TemplateSelection = { sheet: null, header: 1, first: 2, last: 3, excluded: [], width: 5 };
 const xlsx = { ...selection, sheet: "Supplier" };
 const csv = (text: string) => new File([text], "supplier.CSV");
 const header = '<row r="1"><c r="B1" t="s"><v>0</v></c><c r="D1" t="inlineStr"><is><t> A &amp; B </t></is></c><c r="E1"/></row>';
@@ -41,8 +41,7 @@ test("selects a sheet by relationship, not order; translates dropdown and disclo
   const { review } = await importTemplate(file, xlsx);
   assert.deepEqual(review?.columns.map(c => c.label), ["", "SKU", "", " A & B ", ""]);
   assert.deepEqual(review?.columns[2].choices, ["Blue", "Red & gold"]);
-  assert.equal(review?.needsApproval, true);
-  assert.equal((await importTemplate(file, { ...xlsx, approveOmissions: true })).review?.needsApproval, false);
+  assert.match(review!.omissions.join(" "), /dropdown choices/);
   await assert.rejects(importTemplate(file, selection), /worksheet/);
   for (const change of [{ first: 1 }, { excluded: [1] }, { excluded: [2, 3] }, { last: 5001 }]) await assert.rejects(importTemplate(file, { ...xlsx, ...change }));
 });
@@ -50,11 +49,11 @@ test("selects a sheet by relationship, not order; translates dropdown and disclo
 test("cached values never leave the parser, excluded formulas require review, retained errors block", async () => {
   const file = workbook(parts(header + '<row r="2"><c r="B2"><x:f xmlns:x="urn:x">secret()</x:f><v>cached</v></c></row><row r="3"><c r="C3" t="e"><v>#REF!</v></c></row>', ""));
   assert.doesNotMatch(JSON.stringify(await importTemplate(file)), /cached|secret|#REF/);
-  await assert.rejects(importTemplate(file, { ...xlsx, approveOmissions: true }), /formula at row 2, column 2/);
+  await assert.rejects(importTemplate(file, xlsx), /formula at row 2, column 2/);
   await assert.rejects(importTemplate(file, { ...xlsx, excluded: [2] }), /error at row 3, column 3/);
   const { review } = await importTemplate(file, { ...xlsx, last: 4, excluded: [2, 3] });
   assert.deepEqual(review?.omitted.map(issue => issue.kind), ["formula", "error"]);
-  assert.equal(review?.needsApproval, true);
+  assert.match(review!.omissions.join(" "), /Excluded formulas/);
   for (const rule of [list.replace(/&quot;.*&quot;/, "Table!$A$1"), list.replace("C2:C3", "C2"), list + list]) {
     await assert.rejects(importTemplate(workbook(parts(header, rule)), xlsx), /at row 2, column 3/);
   }

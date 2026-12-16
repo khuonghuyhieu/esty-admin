@@ -63,19 +63,22 @@ export async function sha256(data: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function attachment(response: Response, signal: AbortSignal, outputId?: string, hop: "upstream" | "browser" = "upstream") {
+export async function attachment(response: Response, signal: AbortSignal, kind: "original" | "sample" | "example", id: string | undefined, body: unknown, hop: "upstream" | "browser" = "upstream") {
   const h = response.headers;
   // Next can strip Content-Length when streaming the verified BFF response.
   const declared = h.get("content-length"), verified = h.get("x-fulfillment-length");
   const length = declared ?? (hop === "browser" ? verified : null);
   const hash = h.get("x-content-sha256"), receipt = h.get("x-test-receipt");
   const type = h.get("content-type");
-  const ext = type === csv || (outputId && type === "text/csv") ? "csv" : type === xlsx ? "xlsx" : null;
+  const ext = type === csv || (kind === "original" && type === "text/csv") ? "csv" : type === xlsx ? "xlsx" : null;
   const filename = /^attachment; filename="([^"]+)"$/.exec(h.get("content-disposition") ?? "")?.[1];
   if (!ext || !filename || !digest(hash) || length === null || (verified !== null && verified !== length) || h.has("content-encoding")
-    || (outputId ? receipt !== null || !(filename === `burgerprints-${outputId}.csv`
-      || (/^[A-Z0-9]{1,32}-/.test(filename) && filename.slice(filename.indexOf("-") + 1) === `${outputId}.${ext}`))
-      : !uuid(receipt) || filename !== `sample.${ext}`)) {
+    || (kind === "sample" ? !uuid(receipt) : receipt !== null)
+    || (kind === "example" && !(body && typeof body === "object" && "definition" in body && body.definition
+      && typeof body.definition === "object" && "format" in body.definition && body.definition.format === ext))
+    || (kind === "original" ? !uuid(id) || !(filename === `burgerprints-${id}.csv`
+      || (/^[A-Z0-9]{1,32}-/.test(filename) && filename.slice(filename.indexOf("-") + 1) === `${id}.${ext}`))
+      : filename !== `sample.${ext}`)) {
     void response.body?.cancel().catch(() => {});
     throw new DynamicFailure();
   }

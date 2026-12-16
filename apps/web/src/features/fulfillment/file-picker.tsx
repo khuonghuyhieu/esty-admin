@@ -2,6 +2,7 @@
 
 import { Button, Input } from "@/components/ui";
 import { ItemPickerPanel } from "./item-picker-panel";
+import layout from "./order-routing.module.css";
 import { Icon } from "../application-preview/icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fileLimits, type EtsyFile, type FileItem } from "./etsy-file";
@@ -50,15 +51,12 @@ export function FilePicker({ children, data, selected, disabled, rules, onLoaded
     {loading && <p role="status">Reading locally… <Button onClick={() => load()}>Cancel file read</Button></p>}
     {error && <p className={styles.warning} role="alert">{error}</p>}
     {data && <ItemPickerPanel source="file" items={data.items} review={children}>
-      {item => <label key={item.transactionId} className={styles.item}>
+      {item => <label className={layout.pick}>
         <Input type="checkbox" aria-label={`Select ${item.title} (${item.transactionId})`} checked={!!selected[item.transactionId]}
           disabled={disabled || item.blocked || (!selected[item.transactionId] && atLimit)} onChange={event => onToggle(item, event.target.checked)} />
         <span className={styles.itemContent}><strong>{item.title}</strong>
-          <span className={styles.itemMeta}>Order {item.receiptId} / Item {item.transactionId} / Qty {item.quantity || "unknown"}</span>
-          <span className={styles.itemMeta}>SKU {item.sku || "missing"} · Sale date {item.saleDate || "unavailable"}</span>
           {item.variants.map(pair => <span className={styles.itemMeta} key={pair.option}>{pair.option}: {pair.value}</span>)}
           {item.variantsUnavailable && <span className={styles.itemMeta}>Original variations: {item.rawVariations}</span>}
-          <span className={styles.itemMeta}>{item.deliveryLocality ? `Delivery: ${item.deliveryLocality}` : "Delivery locality unavailable"}</span>
           {item.warnings.map(warning => <span className={styles.warning} key={warning}>{warning}</span>)}
         </span>
       </label>}

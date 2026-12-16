@@ -1,0 +1,80 @@
+.columns tbody td > :is(div, label, details) + * { margin-top: var(--ui-space); }
+.columns tbody td > div { align-items: start; }
+.source { display: grid; gap: var(--ui-tight); flex: 1 1 160px; }
+.source :is(input, select) { min-width: 0; width: 100%; }
+.entries th { overflow-wrap: anywhere; }
+.source span { max-width: 30ch; line-height: 1.35; color: var(--muted); }
+.rule, .branch > div, .keys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--ui-space);
+  min-width: 0;
+}
+.rule :is(input, select, textarea) { min-width: 0; width: 100%; }
+.rule > div:not(.source), .keys > * { grid-column: 1 / -1; }
+.columns tbody td:has(> .rule) { min-width: 540px; }
+.branch {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ui-space);
+  padding-block-start: var(--ui-space);
+  border-top: 1px solid var(--line);
+}
+.branch h3 { margin: 0; font-size: var(--ui-body); font-weight: 600; color: var(--ink); }
+.rule .source {
+  grid-column: span 2;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--ui-space);
+}
+.rule:not(.simple) .source span, .simple .source span:not(.notice) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.rule .keys > .source { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.simple > .source:not(:has(input)) {
+  grid-column: span 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.simple .source .notice { grid-column: 1 / -1; max-width: none; }
+.simple + label { width: calc((100% - 2 * var(--ui-space)) / 3); }
+.list { min-width: 0; overflow-wrap: anywhere; align-self: end; }
+.list p { color: var(--muted); }
+.actions { display: flex; gap: var(--ui-tight); flex-wrap: wrap; }
+@media (max-width: 1000px) {
+  .columns tbody td:has(> .rule) { min-width: 300px; }
+  .branch { grid-template-columns: minmax(0, 1fr); gap: var(--ui-tight); }
+  .rule, .branch > div, .rule .keys > .source { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .list { grid-column: 1 / -1; }
+  .simple + label { width: calc((100% - var(--ui-space)) / 2); }
+}
+@media (max-width: 600px) {
+  .columns tbody td:has(> .rule) {
+    --mapping-width: min(300px, calc(100vw - 76px));
+    width: var(--mapping-width);
+    min-width: var(--mapping-width);
+    max-width: var(--mapping-width);
+    overflow-wrap: anywhere;
+  }
+  .columns td > .rule { width: calc(var(--mapping-width) - 20px); }
+  .simple, .simple .keys > .source, .simple > .source { grid-template-columns: minmax(0, 1fr); }
+  .simple > .source { grid-column: 1 / -1; }
+  .simple + label { width: 100%; }
+  .actions button { padding-inline: var(--ui-tight); }
+}
+.group { min-width: 0; scroll-margin-block: var(--ui-page); }
+.group:focus-visible .heading { background: var(--ui-focus); text-decoration: underline; }
+.heading { margin-inline-end: auto; overflow-wrap: anywhere; }
+.group .entries tr > :is(td, th) { min-width: 155px; vertical-align: middle; }
+.group .entries tr > :last-child { min-width: 0; width: 1%; white-space: nowrap; }
+.entries input { width: 100%; }
+@media (max-width: 600px) {
+  .source { flex-basis: 100%; }
+  .save { margin-inline-start: auto; }
+}

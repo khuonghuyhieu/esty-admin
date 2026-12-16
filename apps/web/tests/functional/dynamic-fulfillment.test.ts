@@ -52,6 +52,13 @@ test("directory separates management data, checks scope and never forwards brows
   const management = { suppliers: [{ ...supplier, active: false, templates: [{ ...template, draftRevision: 0 }] }], nextCursor: null };
   assert.equal((await forward(request(path), management)).status, 503);
   assert.equal((await forward(request(path + "&view=management"), management)).status, 200);
+  const workspace = "directory?view=management&limit=20";
+  const response = await handleFulfillmentRequest(request(workspace), env, async url => {
+    assert.equal(url, `${config.apiOrigin}/v1/app/fulfillment/${workspace}`);
+    return Response.json(management);
+  });
+  assert.deepEqual(await response.json(), management);
+  assert.equal((await forward(request(workspace), directory)).status, 503);
   const version = { versionId: id, supplierId: other, templateId: id, supplierRevision: 1, templateRevision: 1, digest: gridDigest, definition };
   assert.equal((await forward(request(`versions/${id}`), version)).status, 503);
   assert.equal((await forward(request(`versions/${id}`), { ...version, configurationRevision: 3 })).status, 200);
@@ -100,6 +107,8 @@ test("Nest failures preserve only valid status, request ID and bounded retry met
 test("malformed routes, nested keys, overlapping groups and session failures never reach Nest", async () => {
   let calls = 0;
   const bad = [request("directory"), request("directory?shopId=71&shopId=71"), request("outputs?shopId=71&limit=101"), request("operations?shopId=71&cursor=oops"),
+    request("directory?view=management&shopId="), request("directory?view=management&shopId=0"), request("directory?view=orders"),
+    request("directory?view=management&view=management"), request("outputs?view=management"), request("operations?view=management"),
     request(`outputs/${id}?kind=legacy`), request(`operations/${id}/groups/Bad/close`, "POST", { expectedState: "pending" }),
     request(`templates/${id}/draft`, "PUT", { ...draft, mappingsConfirmed: false }), request(`templates/${id}/draft`, "PUT", { ...draft, definition: { ...definition, lookups: { a: [{ b: 3 }] } } }),
     ...["01", "0", "101"].map(key => request(`template-drafts/${id}/test`, "POST", { ...testBody, sampleValues: { manual: { [key]: "private" } } })),
@@ -164,6 +173,92 @@ test("run preview verifies ordered grid hash and status; pending close cannot cl
 function file(data: Buffer<ArrayBuffer>, filename: string, type: string, extra = {}) {
   return new Response(data, { headers: { "content-disposition": `attachment; filename="${filename}"`, "content-type": type, "content-length": String(data.length), "x-content-sha256": hash(data), ...extra } });
 }
+test("atomic saves bind the template revision and never synthesize a name or approval", async () => {
+  const path = `directory/${id}/templates/${other}/version`;
+  const create = { expectedRevision: 0, baseVersionId: null, definition };
+  const update = { ...create, expectedRevision: 4, baseVersionId: other, name: "Units" };
+  for (const body of [create, update]) {
+    const result = { versionId: id, revision: body.expectedRevision + 1, digest: hash("layout") };
+    const response = await handleFulfillmentRequest(request(path, "PUT", body), env, async (url, init) => {
+      assert.equal(new URL(String(url)).pathname, `/v1/app/fulfillment/${path}`);
+      assert.equal(init?.method, "PUT");
+      assert.deepEqual(JSON.parse(String(init?.body)), body);
+      return Response.json(result);
+    });
+    assert.deepEqual(await response.json(), result);
+    assert.equal((await forward(request(path, "PUT", body), { ...result, revision: result.revision + 1 })).status, 503);
+    assert.equal((await forward(request(path, "PUT", body), result, 202)).status, 503);
+  }
+  assert.equal((await forward(request(path, "POST", create), {})).status, 405);
+  for (const body of [draft, { ...create, name: " " }, { ...create, baseVersionId: id }, { ...create, testReceipt: id }]) {
+    assert.equal((await forward(request(path, "PUT", body), {})).status, 400);
+  }
+});
+
+test("variation sources, exact lookup keys and predicates survive save, reopen and unsaved examples", async () => {
+  const path = `directory/${id}/templates/${other}/version`;
+  const keys = ["variation:Pack", "variation:Style"];
+  const lookup = { op: "lookup", table: "items", keys, return: "variantId" };
+  const row = { "variation:Pack": "No Box - Pack 1", "variation:Style": "Heart shape & Blue", variantId: "ORN-HEART-BLUE" };
+  const source = { op: "source", field: "variation:Enter Your Name" };
+  const mapping = { ...definition, lookups: { items: [row], archived: [{ "variation: old ": "unused" }] }, columns: [
+    { position: 1, label: "Product", map: lookup },
+    { position: 2, label: "Personalization", map: source },
+    { position: 3, label: "Match", map: { op: "if", when: { op: "present", field: keys[0] }, then: lookup, else: { op: "empty" } } },
+  ] };
+  const update = { expectedRevision: 0, baseVersionId: null, definition: mapping };
+  const published = { versionId: id, revision: 1, digest: gridDigest };
+  const saved = await handleFulfillmentRequest(request(path, "PUT", update), env, async (_, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), update);
+    return Response.json(published);
+  });
+  assert.deepEqual(await saved.json(), published);
+  const version = { versionId: id, templateId: other, supplierId: id, supplierRevision: 1, templateRevision: 1,
+    configurationRevision: 1, digest: gridDigest, definition: mapping };
+  assert.deepEqual(await (await forward(request(`versions/${id}`), version)).json(), version);
+  const example = await forward(request("templates/example", "POST", { definition: mapping }), file(Buffer.from("Product\r\n"), "sample.csv", csv));
+  assert.equal(example.status, 200);
+  assert.equal(example.headers.has("x-test-receipt"), false);
+  const wrongCase = { ...mapping, lookups: { items: [{ "variation:pack": "No Box - Pack 1", "variation:Style": "Heart shape & Blue" }] } };
+  assert.equal((await forward(request(path, "PUT", { ...update, definition: wrongCase }), published)).status, 400);
+  assert.equal((await forward(request(`versions/${id}`), { ...version, definition: wrongCase })).status, 503);
+  assert.equal((await forward(request(`template-drafts/${id}/test`, "POST", {
+    ...testBody, sampleValues: { fields: { [source.field]: "private" } },
+  }), {})).status, 400);
+});
+
+test("variation field boundaries use canonical NFC and Unicode code points", async () => {
+  const path = `directory/${id}/templates/${other}/version`;
+  const save = (field: string) => forward(request(path, "PUT", {
+    expectedRevision: 0, baseVersionId: null, definition: { ...definition,
+      columns: [{ position: 1, label: "Value", map: { op: "source", field } }] },
+  }), { versionId: id, revision: 1, digest: gridDigest });
+  for (const label of ["A", "Café", "𐐀".repeat(100), "Pack &amp; Style"]) {
+    assert.equal((await save(`variation:${label}`)).status, 200);
+  }
+  for (const field of ["variation:", "variation: Pack", "variation:Pack ", "variation:Cafe\u0301", "Variation:Pack",
+    "variation:A\u0085B", "variation:Pack\n", "variation:\ud800", `variation:${"𐐀".repeat(101)}`]) {
+    assert.equal((await save(field)).status, 400, JSON.stringify(field));
+  }
+});
+
+test("unsaved examples bind format and bytes without issuing a test receipt", async () => {
+  const path = "templates/example", data = Buffer.from("SKU\r\n");
+  const example = () => request(path, "POST", { definition });
+  const response = await forward(example(), file(data, "sample.csv", csv));
+  assert.equal(response.headers.has("x-test-receipt"), false);
+  assert.equal(await response.text(), data.toString());
+  const sheet = { ...definition, format: "xlsx", sheet: "Items" };
+  const zip = Buffer.from([80, 75, 3, 4]);
+  assert.equal((await forward(request(path, "POST", { definition: sheet }), file(zip, "sample.xlsx", xlsx))).status, 200);
+  for (const invalid of [file(data, "sample.csv", csv, { "x-test-receipt": id }), file(zip, "sample.xlsx", xlsx),
+    file(data, "sample.csv", csv, { "x-content-sha256": hash("different") }), file(data, "other.csv", csv)]) {
+    assert.equal((await forward(example(), invalid)).status, 503);
+  }
+  assert.equal((await forward(request(path, "POST", { definition, sample: "synthetic-order" }), {})).status, 400);
+  assert.equal((await forward(request(`${path}?shopId=71`, "POST", { definition }), {})).status, 400);
+});
+
 test("only the browser may use the verified byte length on chunked downloads", async t => {
   const data = Buffer.from("SKU,été"), filename = `burgerprints-${id}.csv`, path = `outputs/${id}/file`;
   const length = String(data.length), header = "x-fulfillment-length";

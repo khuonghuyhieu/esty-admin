@@ -5,6 +5,34 @@
   min-width: 0;
 }
 .setup { overflow-wrap: anywhere; font-size: var(--ui-body); }
+.actions, .panelHeading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space); width: 100%; }
+.actions { justify-content: flex-end; }
+.actions > button:first-child { margin-inline-end: auto; }
+.panelHeading { justify-content: space-between; padding-block-end: var(--ui-space); border-bottom: 1px solid var(--line); }
+.inputs { display: grid; gap: var(--ui-gap); width: min(100%, 460px); }
+.inputs input { width: 100%; min-width: 0; }
+.back { display: inline-grid; place-content: center; min-width: var(--ui-control); padding: 0; }
+.back svg { transform: rotate(90deg); }
+.templateName { margin-inline-end: auto; max-width: 100%; }
+.templateName input { width: min(100%, 300px); min-width: 0; }
+.directory :is(th, td):last-child:not([colspan]) { width: 1%; text-align: right; }
+.directory td:last-child button { display: inline-grid; place-content: center; min-width: var(--ui-control); }
+.tabs { display: flex; gap: var(--ui-tight); flex-wrap: wrap; }
+.tabs button { padding-inline: var(--ui-space); }
+.tabs [aria-selected=true], .primary { background: var(--accent); box-shadow: var(--ui-shadow); }
+.directory th[scope=row], .directory td { white-space: normal; overflow-wrap: anywhere; }
+.directory thead th, .directory td:nth-child(2), .setup .templates thead th,
+.setup .templates td:not([colspan]), .directoryToolbar button { white-space: nowrap; }
+.directory th[scope=row], .setup .templates th[scope=row] { min-width: 12ch; }
+.directory .link, .templates .link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.directory td:nth-child(3) { min-width: 11ch; }
+.code { display: block; color: var(--muted); font-weight: normal; }
+@media (min-width: 600px) {
+  .code { display: inline; margin-left: var(--ui-space); }
+}
+.link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+button.link { padding: 0; border: none; background: none; text-align: left; }
+.link:is(:hover, :focus-visible) { background: var(--accent); }
 .setup fieldset { border: 0; padding: 0; margin: 0; }
 .setup h2 { font-size: var(--ui-heading); }
 .setup :is(ol, ul) { margin: 0; padding-left: 22px; }
@@ -19,9 +47,22 @@
 .setup :is(td, th) { white-space: normal; vertical-align: top; min-width: 150px; max-width: 460px; }
 .setup td:nth-child(2) { min-width: 285px; }
 .setup td:last-child { min-width: 190px; }
+.setup .templates :is(td, th) { min-width: 0; vertical-align: middle; }
+.setup .templates tbody tr:has(button) { cursor: pointer; }
+.setup .templates tbody tr:has(button):is(:hover, :focus-within) { background: var(--accent); }
 .setup [role=region] { max-height: 60vh; }
 .setup [role=alert] { border-left: 4px solid #a5301e; padding: var(--ui-space); background: var(--accent); }
 .label { white-space: pre-wrap; }
 @media (max-width: 600px) {
   .row > label { width: 100%; }
+  .directoryToolbar, .directoryToolbar > div { gap: var(--ui-tight); }
+  .directoryToolbar > div { justify-content: flex-end; }
+  .directoryToolbar button { padding-inline: var(--ui-tight); }
+  .directoryToolbar button svg { display: none; }
+  .directory :is(th, td), .setup .templates :is(th, td) { padding-inline: 4px; }
+  .directory th[scope=row], .setup .templates th[scope=row] { min-width: 98px; }
+  .directory td:nth-child(3) { min-width: 78px; }
+  .setup .templates :is(th, td):nth-child(2) { width: 1%; text-align: center; }
+  .setup .templates :is(th, td):last-child:not([colspan]) { width: 1%; text-align: right; }
+  .setup .templates td button { white-space: nowrap; }
 }

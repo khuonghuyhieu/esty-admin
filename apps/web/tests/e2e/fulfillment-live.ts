@@ -7,7 +7,7 @@ import { readSessionConfig } from "../../src/features/app-session/config.ts";
 import { newContext, sealCookie } from "../../src/features/app-session/cookies.ts";
 import { fields } from "../../src/features/fulfillment/model.ts";
 import { finalCsvGrid } from "./final-csv";
-import { csvHeader } from "./fulfillment-fixture.ts";
+import { csvHeader, orderTemplate } from "./fulfillment-fixture.ts";
 import { syntheticCsv, syntheticWorkbook } from "./etsy-file-fixture.ts";
 
 function fixture() {
@@ -53,15 +53,24 @@ async function preview(page: Page) {
   }
   await expect(page.getByRole("button", { name: "Refresh preview", exact: true })).toBeEnabled();
 }
-async function pick(page: Page, indices: number[], sibling = false) {
+// Seed only a previously persisted draft through the authorized BFF. New Orders never creates one.
+async function recover(page: Page, selection: { receiptId: string; transactionId: string }[]) {
+  const counts = await control("counts");
+  const saved = await browserCall(page, "drafts", "POST", { shopId: "8", expectedConnectionRevision: counts.connectionRevision, selection });
+  expect(saved.status).toBe(200);
+  await page.evaluate(async id => {
+    const { generation } = await (await fetch("/api/auth/context", { cache: "no-store" })).json();
+    sessionStorage.setItem(`bp-draft:${generation}`, id);
+  }, saved.body.id);
   await page.goto("/fulfillment/new");
-  await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
-  for (const index of indices) {
-    if (index === 5) { await page.getByRole("button", { name: "Next page of items" }).click(); await idle(page); }
-    await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(index)})`, exact: true }).check();
-    if (index === 0 && sibling) await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true }).check();
-  }
-  await page.getByRole("button", { name: "Review selected items" }).click(); await preview(page);
+  await page.getByRole("button", { name: "Resume saved Etsy draft" }).click();
+  await page.getByRole("button", { name: "Continue preview", exact: true }).click();
+  await preview(page);
+}
+async function pick(page: Page, indices: number[], sibling = false) {
+  await page.goto("/fulfillment");
+  await recover(page, indices.flatMap(index => (index === 0 && sibling ? [0, 1] : [0])
+    .map(offset => ({ receiptId: receipt(index), transactionId: item(index, offset) }))));
 }
 async function browserCall(page: Page, path: string, method = "GET", body?: Record<string, unknown>, csrf = true) {
   return page.evaluate(async ({ path, method, body, csrf }) => {
@@ -71,6 +80,32 @@ async function browserCall(page: Page, path: string, method = "GET", body?: Reco
       ...(body ? { body: JSON.stringify({ ...body, generation: context.generation }) } : {}) });
     return { status: response.status, cache: response.headers.get("cache-control"), body: await response.json() };
   }, { path, method, body, csrf });
+}
+// Supplier templates survive the per-test reset of legacy BP data.
+async function saveOrderTemplate(page: Page) {
+  await page.goto("/suppliers");
+  const directory = await browserCall(page, "directory?view=management");
+  expect(directory.status).toBe(200);
+  const [supplier] = directory.body.suppliers;
+  expect(supplier.builtinBp).toBe(true);
+  const [template] = supplier.templates;
+  const current = await browserCall(page, `versions/${template.currentVersionId}`);
+  expect(current.status).toBe(200);
+  if (!current.body.definition.renderer) {
+    expect(current.body.definition.columns).toEqual(orderTemplate.columns);
+    return;
+  }
+  const saved = await browserCall(page, `directory/${supplier.id}/templates/${template.id}/version`, "PUT", {
+    expectedRevision: template.revision, baseVersionId: template.currentVersionId, definition: orderTemplate,
+  });
+  expect(saved.status).toBe(200);
+  expect(saved.body.revision).toBe(template.revision + 1);
+  expect(saved.body.versionId).not.toBe(template.currentVersionId);
+  const orders = await browserCall(page, "directory?shopId=8");
+  expect(orders.status).toBe(200);
+  expect(orders.body.suppliers).toContainEqual(expect.objectContaining({
+    id: supplier.id, templates: [expect.objectContaining({ id: template.id, revision: saved.body.revision, currentVersionId: saved.body.versionId })],
+  }));
 }
 async function screenshot(page: Page, info: TestInfo, name: string) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -102,9 +137,10 @@ export function fulfillmentLiveTests() {
       }));
     });
 
-    for (const extension of ["csv", "xlsx"]) test(`Etsy ${extension} stays in browser memory through review and exports with Etsy offline`, async ({ page }, info) => {
+    for (const extension of ["csv", "xlsx"]) test(`Etsy ${extension} stays in browser memory through unified BP review with Etsy offline`, async ({ page }, info) => {
       test.setTimeout(45000);
       await control("reset", { configured: true }); await control("source", { mode: "offline" });
+      await saveOrderTemplate(page);
       const rows: (string | number)[][] = [
         ["08/01/26", 'Synthetic, "Blue" Shirt', "1.0", "Shirt-Collection_01-BP", item(0), receipt(0), "Color:Blue,Size:M", "Synthetic Recipient", "123 Fixture Street", "Unit 02", "File City", "MA", extension === "xlsx" ? 1234 : "01234", "United States"],
         ["2026-08-01", "Synthetic sibling", 1, "Shirt-Collection_01-BP", item(0, 1), receipt(0), "Color:Blue,Size:M", "Synthetic Recipient", "123 Fixture Street", "Unit 02", "File City", "MA", extension === "xlsx" ? 1234 : "01234", "United States"],
@@ -128,119 +164,58 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("img", { name: /Purchased item/ })).toHaveCount(0);
       await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
       const first = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true });
-      await expect(first.locator("..")).toContainText("Qty 1"); await first.check();
+      await expect(page.getByRole("table")).toHaveCount(1);
+      await expect(page.getByRole("columnheader")).toHaveText(["Item", "SKU", "Qty", "Order", "Delivery"]);
+      await expect(page.getByRole("row").filter({ has: first }).getByRole("cell").nth(1)).toHaveText("1");
+      await first.check();
       await page.getByLabel("Find order, SKU or title").fill("Unselected-SKU");
       await expect(page.getByRole("checkbox")).toHaveCount(1);
-      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: /Assign suppliers/ })).toBeEnabled();
       await page.getByLabel("Sale date from").fill("2026-08-03");
       await expect(page.getByRole("checkbox")).toHaveCount(0);
       await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: /Assign suppliers/ })).toBeEnabled();
       await page.getByLabel("Find order, SKU or title").fill(""); await page.getByLabel("Sale date from").fill("");
       await expect(first).toBeChecked();
       await page.getByRole("checkbox", { name: `Select Synthetic sibling (${item(0, 1)})`, exact: true }).check();
       await screenshot(page, info, `file-${extension}-selected.png`);
-      await page.getByRole("button", { name: "Review selected items" }).click();
-      const cell = (name: string, id = item(0)) => page.getByRole("textbox", { name: `${name} for item ${id}`, exact: true });
-      await expect(cell("Name")).toHaveAttribute("readonly", ""); await expect(cell("Reference item id")).toHaveValue(item(0));
-      await expect(cell("Reference item id")).toHaveAttribute("readonly", "");
-      await expect(cell("Shipping Zip")).toHaveValue("01234"); await expect(cell("Shipping Address1")).toHaveValue("123 Fixture Street, Unit 02");
-      await expect(cell("Lineitem sku")).toHaveValue("SYNTHETIC-BP-M-BLUE");
-      await expect(cell("Design front url")).toHaveValue("https://assets.example.invalid/front-01.png");
-      await expect(cell("Mockup front url")).toHaveValue("https://assets.example.invalid/front-01.png");
-      await expect(page.getByLabel(`Shipping method for item ${item(0)}`, { exact: true })).toHaveValue(extension === "csv" ? "standard" : "");
-      await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeEnabled({ enabled: extension === "csv" });
-      await cell("Shipping City").fill("Manual City");
-      await expect(cell("Shipping City", item(0, 1))).toHaveValue("Manual City");
-      await page.getByRole("button", { name: `Use automatic Shipping City for item ${item(0)}`, exact: true }).click();
-      await expect(cell("Shipping City", item(0, 1))).toHaveValue("File City");
-      await cell("Shipping City").fill("Manual City");
-      await cell("Mockup front url").fill("https://assets.example.invalid/manual-mockup.png");
-      await page.getByRole("combobox", { name: `Shipping method for item ${item(0)}`, exact: true }).selectOption("standard");
-      await expect(page.getByRole("combobox", { name: `Shipping method for item ${item(0, 1)}`, exact: true })).toHaveValue("standard");
-      await page.getByRole("button", { name: `Remove item ${item(0, 1)}`, exact: true }).click();
-      await expect(cell("Mockup front url", item(0, 1))).toHaveCount(0);
-      await page.getByRole("button", { name: "Select items", exact: true }).click();
-      await page.getByLabel("Find order, SKU or title").fill("does-not-match");
-      await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
-      await page.getByRole("button", { name: "Review selected items" }).click();
-      await expect(cell("Shipping City")).toHaveValue("Manual City");
-      await expect(page.getByRole("region", { name: "Selected items for review" })).toHaveCount(0);
-      const reviewGrid = page.getByRole("table", { name: "Editable export preview" });
-      await expect(reviewGrid.getByRole("rowheader").filter({ hasText: item(0) })).toBeVisible();
-      await expect(reviewGrid.getByRole("img")).toHaveCount(0);
-      expect(requests).toEqual([]); expect(draftRequests).toEqual([]);
-      expect(await control("counts")).toMatchObject({ providerReads: 0, receiptPages: 0, receiptDetails: 0, imageBatches: 0, drafts: 0, batches: 0, memberships: 0 });
-      await screenshot(page, info, `file-${extension}-review.png`);
-      let droppedResponse: Promise<number> | null = null;
-      if (extension === "csv") await control("configuration-change");
-      else {
-        const cdp = await page.context().newCDPSession(page);
-        droppedResponse = new Promise<number>((resolve, reject) => {
-          cdp.once("Fetch.requestPaused", event => {
-            void (async () => {
-              const status = event.responseStatusCode ?? 0;
-              await cdp.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "Failed" });
-              await cdp.send("Fetch.disable"); await cdp.detach(); resolve(status);
-            })().catch(reject);
-          });
-        });
-        await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/app/fulfillment/file-exports", requestStage: "Response" }] });
-      }
-      await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-      await expect(page.getByRole("table", { name: "Final CSV rows" })).toContainText("Manual City");
-      let sheet = await finalCsvGrid(page);
-      const download = page.waitForEvent("download");
-      await page.getByRole("button", { name: "Save & download CSV" }).click();
-      if (extension === "csv") {
-        await expect(page.getByRole("status").filter({ hasText: "BP settings changed" })).toBeVisible();
-        await expect(page.getByRole("table", { name: "Final CSV rows" })).toContainText("Manual City");
-        await page.getByRole("button", { name: "Back to review" }).click();
-        await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
-        expect(await control("counts")).toMatchObject({ drafts: 0, batches: 0, providerReads: 0 });
-        await page.getByRole("button", { name: "Reload BP settings" }).click(); await idle(page);
-        await expect(cell("Shipping City")).toHaveValue("Manual City");
-        await expect(cell("Design front url")).toHaveValue("https://assets.example.invalid/updated-front.png");
-        await page.getByRole("button", { name: "Confirm CSV export", exact: true }).click();
-        sheet = await finalCsvGrid(page);
-        await page.getByRole("button", { name: "Save & download CSV" }).click();
-      } else {
-        expect(await droppedResponse).toBe(200);
-        await expect(page.getByRole("button", { name: "Continue export confirmation" })).toBeEnabled();
-        await expect(page.getByRole("button", { name: "Back to review" })).toBeDisabled(); await expect(page.getByRole("button", { name: "Select items", exact: true })).toBeDisabled();
-        await expect(page.getByRole("link", { name: "View exports in a new tab" })).toHaveAttribute("target", "_blank");
-        expect(await control("counts")).toMatchObject({ batches: 1, memberships: 1, providerReads: 0 });
-        await control("configuration-change");
-        await page.getByRole("button", { name: "Continue export confirmation" }).click();
-      }
-      await expect(page.getByRole("heading", { name: "CSV export saved" })).toBeVisible();
-      expect(requests.map(request => request.path)).toEqual(["/api/app/fulfillment/file-exports", "/api/app/fulfillment/file-exports"]);
-      if (extension === "xlsx") expect(requests[1].body).toEqual(requests[0].body);
-      else { expect(requests[1].body.idempotencyKey).not.toBe(requests[0].body.idempotencyKey); expect(requests[1].body.expectedConfigurationRevision).toBe(Number(requests[0].body.expectedConfigurationRevision) + 1); }
+      await page.getByRole("button", { name: /Assign suppliers/ }).click();
+      const cell = (position: number, id = item(0)) => page.getByRole("textbox", { name: new RegExp(` column ${position} for ${id}$`) });
+      await expect(cell(1)).toHaveCount(0);
+      await expect(cell(3)).toHaveCount(0);
+      await expect(cell(7)).toHaveCount(0);
+      await expect(cell(4)).toHaveValue("01234");
+      await expect(cell(2)).toHaveValue("Shirt-Collection_01-BP");
+      await expect(cell(6)).toHaveValue("");
+      await cell(5).fill("Manual Recipient");
+      await expect(cell(5, item(0, 1))).toHaveValue("Synthetic Recipient");
+      await cell(6).fill("https://assets.example.invalid/manual-mockup.png");
+      const sibling = page.getByRole("row").filter({ has: cell(5, item(0, 1)) });
+      await sibling.getByRole("button", { name: `Remove ${item(0, 1)}`, exact: true }).click();
+      await expect(sibling).toHaveCount(0);
+      await expect(cell(5)).toHaveValue("Manual Recipient");
+      await page.getByRole("button", { name: "Review groups (1)" }).click();
+      await expect(page.getByRole("button", { name: "Save files" })).toBeEnabled();
+      await expect(page.getByRole("group", { name: "Sheet actions" }).getByRole("checkbox")).toHaveCount(0);
+      const headers = page.getByRole("columnheader");
+      await expect(headers).toHaveCount(7);
+      await expect(headers.first()).toHaveAccessibleName("Etsy item");
+      await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(0);
+      await page.getByRole("button", { name: "Show all columns" }).click();
+      await expect(headers).toHaveCount(8);
+      for (const column of orderTemplate.columns) await expect(headers.nth(column.position)).toHaveAccessibleName(column.label);
+      await expect(page.getByRole("cell")).toHaveText([receipt(0), "Shirt-Collection_01-BP", "1", "01234", "Manual Recipient",
+        "https://assets.example.invalid/manual-mockup.png", ""]);
+      expect(requests).toEqual([]);
       expect(draftRequests).toEqual([]);
-      const finalRows = requests[1].body.rows as { receiptId: string; transactionId: string; values: Record<string, string> }[];
-      expect(finalRows.map(row => [row.receiptId, row.transactionId])).toEqual([[receipt(0), item(0)]]);
-      expect(JSON.stringify(requests)).not.toContain("Unselected synthetic recipient");
-      const bytes = readFileSync((await (await download).path())!), output = parseCsv(bytes.toString());
-      expect(sheet).toEqual(output);
-      expect(output[0]).toEqual(csvHeader.split(",")); expect(output).toHaveLength(2);
-      const expected = Array(63).fill("");
-      for (const [index, value] of [[0, receipt(0)], [2, "1"], [3, 'Synthetic, "Blue" Shirt'], [4, "SYNTHETIC-BP-M-BLUE"], [5, "Shirt-Collection_01-BP"], [6, "Synthetic Recipient"],
-        [7, "123 Fixture Street, Unit 02"], [9, "Manual City"], [10, "01234"], [11, "MA"], [12, "US"],
-        [14, extension === "csv" ? "https://assets.example.invalid/updated-front.png" : "https://assets.example.invalid/front-01.png"],
-        [16, "https://assets.example.invalid/manual-mockup.png"], [40, "standard"], [44, item(0)]] as const) expected[index] = value;
-      expect(output[1]).toEqual(expected);
-      expect(await control("counts")).toMatchObject({ providerReads: 0, receiptPages: 0, receiptDetails: 0, imageBatches: 0, batches: 1, memberships: 1, drafts: 1, interimDrafts: 0 });
+      expect(await control("counts")).toMatchObject({ providerReads: 0, receiptPages: 0, receiptDetails: 0, batches: 0, memberships: 0, drafts: 0 });
       const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
       for (const value of ["Synthetic Recipient", "123 Fixture Street", "Unselected synthetic recipient"]) expect(storage).not.toContain(value);
-      await page.getByRole("button", { name: "Back to exports" }).click(); await page.getByRole("button", { name: /^Open export details:/ }).click();
-      const original = page.waitForEvent("download"); await page.getByRole("button", { name: "Download original CSV" }).click();
-      expect(readFileSync((await (await original).path())!)).toEqual(bytes);
     });
 
     test("picker enrichment shows exact sibling thumbnails and limited locality without changing review sources", async ({ page }, info) => {
       await control("reset", { configured: true }); await control("picker-details");
+      await saveOrderTemplate(page);
       await page.goto("/fulfillment/new");
       const before = await control("counts");
       const legacy = await browserCall(page, `etsy/orders?shopId=8&expectedConnectionRevision=${before.connectionRevision}&limit=5`);
@@ -263,32 +238,42 @@ export function fulfillmentLiveTests() {
       expect(await control("counts")).toMatchObject({ receiptPages: 2, imageBatches: 1, receiptDetails: 0, batchListingIds: ["9007199254742001"] });
       const first = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true });
       const second = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true });
-      const firstRow = first.locator(".."), secondRow = second.locator("..");
+      const table = page.getByRole("table");
+      await expect(table).toHaveCount(1);
+      const firstRow = table.getByRole("row").filter({ has: first }), secondRow = table.getByRole("row").filter({ has: second });
       await expect(firstRow.getByRole("img")).toHaveAttribute("src", "https://i.etsystatic.com/fixture-picker/purchased-a.png");
       await expect(secondRow.getByRole("img")).toHaveAttribute("src", "https://i.etsystatic.com/fixture-picker/purchased-b.png");
       await expect(firstRow.getByRole("img")).toHaveAttribute("loading", "lazy");
       await expect(firstRow.getByRole("img")).toHaveAttribute("referrerpolicy", "no-referrer");
       await expect.poll(() => firstRow.getByRole("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(80);
-      await expect(firstRow.getByText("Delivery: Boston, MA, US", { exact: true })).toBeVisible();
+      await expect(firstRow.getByRole("cell", { name: /^Delivery: Boston, MA, US/ })).toBeVisible();
       await expect(firstRow.getByText("Shipping: standard · Upgrade: express", { exact: true })).toBeVisible();
       await expect(secondRow.getByText("Shipping method unavailable", { exact: true })).toBeVisible();
-      await expect(page.getByText("Delivery locality unavailable", { exact: true })).toHaveCount(2);
+      await expect(table.getByRole("cell", { name: /^Delivery locality unavailable/ })).toHaveCount(2);
       for (const privateValue of ["Synthetic Recipient", "123 Fixture Street", "02108"]) expect(await page.locator("body").innerText()).not.toContain(privateValue);
       await first.focus(); await first.press("Space"); await expect(first).toBeChecked(); await second.check();
       await screenshot(page, info, "picker-enriched.png");
       await page.getByRole("button", { name: "Next page of items" }).click(); await idle(page);
       await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(5)})`, exact: true }).check();
       await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
-      const created = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/app/fulfillment/drafts");
-      await page.getByRole("button", { name: "Review selected items" }).click(); await preview(page);
-      expect((await created).postDataJSON().selection).toEqual([
-        { receiptId: receipt(0), transactionId: item(0) }, { receiptId: receipt(0), transactionId: item(0, 1) },
-        { receiptId: receipt(5), transactionId: item(5) },
-      ]);
-      await expect(page.getByRole("textbox", { name: `Shipping Name for item ${item(0)}`, exact: true })).toHaveValue("Synthetic Recipient");
-      await expect(page.getByRole("textbox", { name: `Mockup front url for item ${item(0)}`, exact: true })).toHaveValue("https://assets.example.invalid/purchased.png");
-      await expect(page.getByRole("textbox", { name: `Mockup front url for item ${item(0, 1)}`, exact: true })).toHaveValue("https://assets.example.invalid/purchased-b.png");
-      await expect(page.getByRole("textbox", { name: `Design front url for item ${item(0)}`, exact: true })).toHaveValue("https://assets.example.invalid/front-01.png");
+      await page.getByRole("button", { name: /Assign suppliers/ }).click();
+      await expect(page.getByRole("table").getByRole("button", { name: /^Remove \d+$/ })).toHaveCount(3);
+      await expect(page.getByRole("table").getByRole("combobox")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Save files" })).toHaveCount(0);
+      const field = (position: number, id: string) => page.getByRole("textbox", { name: new RegExp(` column ${position} for ${id}$`) });
+      await expect(field(5, item(0))).toHaveValue("Synthetic Recipient");
+      await expect(field(6, item(0))).toHaveValue("https://assets.example.invalid/purchased.png");
+      await expect(field(6, item(0, 1))).toHaveValue("https://assets.example.invalid/purchased-b.png");
+      await expect(field(2, item(0))).toHaveValue("Shirt-Collection_01-BP");
+      await expect(field(4, item(0, 1))).toHaveAttribute("aria-invalid", "true");
+      const reads = (await control("counts")).receiptDetails;
+      await field(4, item(0, 1)).pressSequentially("01234");
+      await expect(field(4, item(0))).toHaveValue("");
+      expect(await control("counts")).toMatchObject({ receiptDetails: reads, batches: 0, memberships: 0 });
+      await page.getByRole("button", { name: "Review groups (1)" }).click();
+      await expect(field(4, item(0))).toHaveAttribute("aria-invalid", "true");
+      await expect(field(4, item(0, 1))).toHaveValue("01234");
+      await expect(field(4, item(0, 1))).toHaveAttribute("aria-invalid", "false");
       await screenshot(page, info, "picker-enriched-review.png");
     });
 
@@ -317,7 +302,7 @@ export function fulfillmentLiveTests() {
       const selected = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(8)})`, exact: true });
       await selected.check(); await screenshot(page, info, "newest-first-tied-orders.png");
       const panel = page.getByRole("region", { name: "Etsy items", exact: true });
-      const from = panel.getByLabel("Sale date from (UTC)");
+      const from = page.getByRole("region", { name: "Order routing" }).getByLabel("Sale date from (UTC)");
       await from.fill(new Date(Number(source.todayCreatedAt) * 1000).toISOString().slice(0, 10));
       await expect(panel.getByRole("checkbox")).toHaveCount(4);
       await from.clear();
@@ -359,8 +344,8 @@ export function fulfillmentLiveTests() {
       await page.goto("/fulfillment/new"); await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       const first = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true });
       const second = page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true });
-      await expect(first.locator("..").getByRole("img")).toHaveCount(0);
-      await expect(second.locator("..").getByRole("img")).toHaveCount(0);
+      await expect(page.getByRole("row").filter({ has: first }).getByRole("img")).toHaveCount(0);
+      await expect(page.getByRole("row").filter({ has: second }).getByRole("img")).toHaveCount(0);
       await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
       await first.check(); await second.check();
       await control("picker-images", { mode: "failed" });
@@ -371,7 +356,7 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("region", { name: "Etsy items", exact: true }).getByRole("img")).toHaveCount(0);
       await expect(page.getByText("Image unavailable", { exact: true })).toHaveCount(0);
       await expect(first).toBeChecked(); await expect(second).toBeChecked();
-      await expect(page.getByRole("button", { name: "Review selected items" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: /Assign suppliers/ })).toBeEnabled();
       expect(await control("counts")).toMatchObject({ receiptPages: 2, imageBatches: 2, receiptDetails: 0, batches: 0, memberships: 0 });
       await screenshot(page, info, "picker-images-unavailable.png");
     });
@@ -404,7 +389,7 @@ export function fulfillmentLiveTests() {
       expect((await continuation).status()).toBe(409);
       await expect(page.getByRole("status").first()).toHaveText("The Etsy connection changed. Check the connected shop and load items again.");
       await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Review selected items" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Assign suppliers/ })).toBeDisabled();
       await expect(page.getByRole("button", { name: "Next page of items" })).toHaveCount(0);
       expect(requests).toHaveLength(3); expect(requests[2].searchParams.get("offset")).toBe("5");
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
@@ -424,16 +409,17 @@ export function fulfillmentLiveTests() {
       await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0)})`, exact: true }).check();
       await control("expire-credential");
       // Negative dependency failure only. The picker/refresh still goes through actual Nest.
-      const assignment = "**/api/app/fulfillment/suppliers/bp/assignment";
+      const assignment = "**/api/app/fulfillment/directory?*";
       await page.route(assignment, route => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "upstream_unavailable" }) }));
       await page.getByRole("button", { name: "Next page of items" }).click();
-      await expect(page.getByRole("button", { name: "Check availability" })).toBeEnabled();
+      await expect(page.getByText(/Could not load supplier settings/)).toBeVisible();
       await expect(page.getByRole("button", { name: "Load items", exact: true })).toHaveCount(0);
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(0);
       await page.unroute(assignment);
-      await page.getByRole("button", { name: "Check availability" }).click(); await idle(page);
+      await page.getByRole("button", { name: "Refresh supplier settings" }).click(); await idle(page);
+      await expect(page.getByRole("button", { name: "Load items", exact: true })).toBeEnabled();
       await expect(page.getByRole("region", { name: "Selected items", exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Review selected items" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Assign suppliers/ })).toBeDisabled();
       await page.getByRole("button", { name: "Load items", exact: true }).click(); await idle(page);
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
       expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
@@ -441,6 +427,7 @@ export function fulfillmentLiveTests() {
 
     test("Load items retains anomalous Etsy variations as selectable identities without changing mapping", async ({ page }, info) => {
       await control("reset", { configured: true }); await control("picker-variants");
+      await saveOrderTemplate(page);
       await page.goto("/fulfillment/new");
       const loaded = page.waitForResponse(response => response.url().includes("/api/app/fulfillment/etsy/orders?"));
       await page.getByRole("button", { name: "Load items", exact: true }).click();
@@ -451,25 +438,24 @@ export function fulfillmentLiveTests() {
       expect(body.unavailableVariantItems).toEqual([item(0), item(0, 1), item(1), item(1, 1), item(2), item(2, 1)]);
       await expect(page.getByRole("checkbox", { name: /^Select Synthetic/ })).toHaveCount(10);
       await expect(page.getByText("Variation details unavailable here. Review this item before export.", { exact: true })).toHaveCount(6);
-      await expect(page.getByText("Color: Blue / Size: M · SKU Shirt-Collection_01-BP", { exact: true })).toHaveCount(4);
+      const variants = page.getByRole("row").filter({ has: page.getByText("Color: Blue / Size: M", { exact: true }) });
+      await expect(variants).toHaveCount(4);
+      await expect(variants.getByRole("cell", { name: "Shirt-Collection_01-BP", exact: true })).toHaveCount(4);
       await screenshot(page, info, "load-items-variation-warning.png");
       await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(0, 1)})`, exact: true }).check();
       await page.getByRole("button", { name: "Next page of items" }).click(); await idle(page);
       await expect(page.getByText("Variation details unavailable here. Review this item before export.", { exact: true })).toHaveCount(0);
       await page.getByRole("checkbox", { name: `Select Synthetic, "Blue" Shirt (${item(5)})`, exact: true }).check();
-      const created = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/app/fulfillment/drafts");
-      await page.getByRole("button", { name: "Review selected items" }).click();
-      expect((await created).postDataJSON().selection).toEqual([
-        { receiptId: receipt(0), transactionId: item(0, 1) }, { receiptId: receipt(5), transactionId: item(5) },
-      ]);
-      await preview(page);
-      await expect(page.getByRole("textbox", { name: `Lineitem sku for item ${item(0, 1)}`, exact: true })).toHaveValue("SYNTHETIC-BP-M-BLUE");
-      await expect(page.getByRole("textbox", { name: `Lineitem sku for item ${item(5)}`, exact: true })).toHaveValue("SYNTHETIC-BP-M-BLUE");
+      await page.getByRole("button", { name: /Assign suppliers/ }).click();
+      await expect(page.getByRole("table").getByRole("button", { name: /^Remove \d+$/ })).toHaveCount(2);
+      await expect(page.getByRole("table").getByRole("combobox")).toHaveCount(0);
+      await page.getByRole("button", { name: "Review groups (1)" }).click();
+      for (const id of [item(0, 1), item(5)]) await expect(page.getByRole("textbox", { name: `SKU column 2 for ${id}` })).toHaveValue("Shirt-Collection_01-BP");
       expect(await control("counts")).toMatchObject({ batches: 0, memberships: 0 });
       await screenshot(page, info, "load-items-unchanged-mapping.png");
     });
 
-    test("Owner config, seven receipts/eight items, exact CSV, idempotent export and immutable history", async ({ page }, info) => {
+    test("Recovered BP draft, seven receipts/eight items, exact CSV, idempotent export and immutable history", async ({ page }, info) => {
       const exportCalls: { path: string; expectedRevision: number; idempotencyKey: string }[] = [];
       page.on("request", request => {
         const url = new URL(request.url());
@@ -477,33 +463,7 @@ export function fulfillmentLiveTests() {
           const body = request.postDataJSON(); exportCalls.push({ path: url.pathname.replace("/api/app/fulfillment/", ""), expectedRevision: body.expectedRevision, idempotencyKey: body.idempotencyKey });
         }
       });
-      // Only synthetic image bytes are intercepted; every fulfillment response comes from Nest.
-      await page.goto("/fulfillment/settings");
-      await page.getByRole("combobox", { name: "Connected Etsy shop", exact: true }).selectOption("8");
-      await page.getByLabel("Use BurgerPrints for this shop").check();
-      await page.getByRole("button", { name: "Save assignment", exact: true }).click();
-      await expect(page.getByRole("status").first()).toContainText("Shop assignment saved");
-      await page.getByRole("button", { name: "Add variant rule", exact: true }).click();
-      await page.getByLabel("Rule 1 Option:Value 1", { exact: true }).fill("Color:Blue");
-      await page.getByRole("button", { name: "Add option to rule 1", exact: true }).click();
-      await page.getByLabel("Rule 1 Option:Value 2", { exact: true }).fill("Size:M");
-      await page.getByLabel("Rule 1 BP SKU", { exact: true }).fill("SYNTHETIC-BP-M-BLUE");
-      await page.getByRole("button", { name: "Save variant rules", exact: true }).click(); await expect(page.getByRole("status").first()).toContainText("Variant rules saved");
-      await page.getByRole("button", { name: "Add artwork", exact: true }).click();
-      await page.getByLabel("Artwork 1 code", { exact: true }).fill("01"); await page.getByLabel("Artwork 1 Design Front URL", { exact: true }).fill("https://assets.example.invalid/front-01.png");
-      await page.getByRole("button", { name: "Save artwork", exact: true }).click(); await expect(page.getByRole("status").first()).toContainText("Artwork saved");
-      await page.getByLabel("Sample option 1", { exact: true }).fill("Size"); await page.getByLabel("Sample value 1", { exact: true }).fill("M");
-      await page.getByRole("button", { name: "Add sample option" }).click(); await page.getByLabel("Sample option 2", { exact: true }).fill("Color"); await page.getByLabel("Sample value 2", { exact: true }).fill("Blue");
-      await page.getByLabel("Sample Etsy SKU", { exact: true }).fill("Shirt-Collection_01-BP"); await page.getByRole("button", { name: "Preview sample match" }).click();
-      await expect(page.getByRole("status").filter({ hasText: "BP SKU:" })).toContainText("SYNTHETIC-BP-M-BLUE");
-      const current = await browserCall(page, "suppliers/bp/mappings");
-      expect(current.status).toBe(200);
-      const duplicate = await browserCall(page, "suppliers/bp/mappings", "PUT", { expectedRevision: current.body.revision, rules: [...current.body.rules, ...current.body.rules] });
-      expect(duplicate.status).toBe(409); expect(duplicate.body.code).toBe("duplicate_mapping");
-      await page.getByLabel("Paste catalog CSV").fill("sku,product,facility,color,size\nSYNTHETIC-BP-M-BLUE,Synthetic tee,Test,Blue,M");
-      await page.getByRole("button", { name: "Preview catalog import" }).click(); await expect(page.getByText("Affected references: None")).toBeVisible();
-      await page.getByRole("button", { name: "Apply catalog import" }).click(); await expect(page.getByRole("status").first()).toContainText("Catalog applied atomically");
-      await screenshot(page, info, "live-settings.png");
+      await control("reset", { configured: true });
       await pick(page, [0,1,2,3,4,5,6], true); await expect(page.locator("tbody tr")).toHaveCount(8);
       await expect(page.getByRole("button", { name: "Confirm CSV export", exact: true })).toBeDisabled();
       await page.getByRole("textbox", { name: `Shipping Zip for item ${item(0)}`, exact: true }).fill("02108");
@@ -542,19 +502,22 @@ export function fulfillmentLiveTests() {
       await expect(page.getByRole("status").first()).toContainText("An item already belongs to another export"); expect(await control("counts")).toMatchObject({ batches: 1, memberships: 8 });
     });
 
-    test("partial selection, all fifteen editable fields, manual precedence and stale/failure recovery", async ({ page }, info) => {
+    test("partial selection, three purchased and twelve editable fields, manual precedence and stale/failure recovery", async ({ page }, info) => {
       await control("reset", { configured: true }); await pick(page, [0], true);
       await page.getByRole("button", { name: `Remove item ${item(0,1)}`, exact: true }).click(); await preview(page); await expect(page.locator("tbody tr")).toHaveCount(1);
-      const values: Record<string, string> = { A: "Manual order", C: "2", D: "Manual Unicode Tên", E: "Manual SKU", F: "Manual ref", G: "Synthetic Manual Recipient", H: "123 Fixture Street, Unit 4", J: "Toronto", K: "M5V2T6", L: "ON", M: "CA", O: "https://assets.example.invalid/manual-art.png", Q: "https://assets.example.invalid/manual-mock.png", AO: "express", AS: "123" };
+      const purchased = new Set(["A", "C", "AS"]);
+      const values: Record<string, string> = { A: receipt(0), C: "1", D: "Manual Unicode Tên", E: "Manual SKU", F: "Manual ref", G: "Synthetic Manual Recipient", H: "123 Fixture Street, Unit 4", J: "Toronto", K: "M5V2T6", L: "ON", M: "CA", O: "https://assets.example.invalid/manual-art.png", Q: "https://assets.example.invalid/manual-mock.png", AO: "express", AS: item(0) };
       for (const field of fields) {
         const name = `${field.label} for item ${item(0)}`;
-        if (field.key === "AO") await page.getByRole("combobox", { name, exact: true }).selectOption(values[field.key]);
+        if (purchased.has(field.key)) await expect(page.getByRole("textbox", { name, exact: true })).toHaveJSProperty("readOnly", true);
+        else if (field.key === "AO") await page.getByRole("combobox", { name, exact: true }).selectOption(values[field.key]);
         else await page.getByRole("textbox", { name, exact: true }).fill(values[field.key]);
       }
       await page.getByRole("button", { name: "Save corrections and refresh" }).click(); await preview(page);
       for (const field of fields) {
         const cell = page.getByRole(field.key === "AO" ? "combobox" : "textbox", { name: `${field.label} for item ${item(0)}`, exact: true });
-        await expect(cell).toHaveValue(values[field.key]); await expect(cell.locator("..")).toContainText("Manual");
+        await expect(cell).toHaveValue(values[field.key]);
+        await expect(cell.locator("..")).toContainText(purchased.has(field.key) ? "Etsy" : "Manual");
       }
       expect((await control("counts")).originalZip).toBeNull();
       const reusable = await browserCall(page, "suppliers/bp/mappings"); expect(reusable.body.rules[0].sku).toBe("SYNTHETIC-BP-M-BLUE");

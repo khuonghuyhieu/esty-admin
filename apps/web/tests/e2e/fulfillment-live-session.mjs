@@ -137,7 +137,25 @@ try {
       await readOwnedEtsyFixture();
       let result;
       if (input.operation === "reset") {
-        for (const table of ["bp_export_memberships", "bp_batches", "bp_drafts", "bp_catalog_imports", "bp_catalog", "bp_artwork", "bp_rules", "bp_assignments"]) await f.admin.query(`DELETE FROM app_private.${table} WHERE workspace_id=$1`, [f.workspace]);
+        // Published claims and batches are immutable. Reset only in the owned, single-workspace fixture.
+        const client = f.admin;
+        assert.match(f.database.database, /^etsy_[0-9a-f]{32}$/);
+        try {
+          await client.query("BEGIN");
+          await client.query("LOCK TABLE app_private.workspaces IN SHARE MODE");
+          await client.query("LOCK TABLE ONLY app_private.bp_export_memberships, ONLY app_private.bp_batches IN ACCESS EXCLUSIVE MODE");
+          const scope = await client.query("SELECT id FROM app_private.workspaces WHERE current_database() = $1", [f.database.database]);
+          assert.deepEqual(scope.rows, [{ id: f.workspace }]);
+          const foreign = await client.query(`SELECT 1 FROM app_private.bp_batches WHERE workspace_id IS DISTINCT FROM $1
+            UNION ALL SELECT 1 FROM app_private.bp_export_memberships WHERE workspace_id IS DISTINCT FROM $1 LIMIT 1`, [f.workspace]);
+          assert.equal(foreign.rowCount, 0);
+          await client.query("TRUNCATE ONLY app_private.bp_export_memberships, ONLY app_private.bp_batches RESTRICT");
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        }
+        for (const table of ["bp_drafts", "bp_catalog_imports", "bp_catalog", "bp_artwork", "bp_rules", "bp_assignments"]) await f.admin.query(`DELETE FROM app_private.${table} WHERE workspace_id=$1`, [f.workspace]);
         await f.admin.query("UPDATE app_private.memberships SET role_code='owner',revision=revision+1 WHERE workspace_id=$1 AND user_id=$2", [f.workspace, f.owner]);
         await f.admin.query("DELETE FROM app_private.etsy_cooldowns WHERE app_ref=$1", [config.clientId]);
         receipts = initialReceipts(); mode = "normal"; reads = 0;

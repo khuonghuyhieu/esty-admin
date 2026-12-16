@@ -21,7 +21,8 @@ export function validQuery(name: Name, url: URL) {
   const q = url.searchParams, limit = q.get("limit"), after = q.get("cursor");
   return url.search.length <= 1024 && [...q.keys()].every(k => (["shopId", "cursor", "limit"].includes(k)
     || (name === "directory" && k === "view" && q.get(k) === "management")) && q.getAll(k).length === 1)
-    && decimal(q.get("shopId")) && (!limit ? limit === null : /^[1-9]\d{0,2}$/.test(limit) && Number(limit) <= (name === "directory" ? 50 : 100))
+    && (q.has("shopId") ? decimal(q.get("shopId")) : name === "directory" && q.get("view") === "management")
+    && (!limit ? limit === null : /^[1-9]\d{0,2}$/.test(limit) && Number(limit) <= (name === "directory" ? 50 : 100))
     && (after === null || (name === "directory" ? cursor(after) : uuid(after)));
 }
 const localError = object({ requestId: uuid, code: text(64) });
@@ -86,8 +87,11 @@ export async function validResult(name: Name, url: URL, body: unknown, status: n
   }
   if ("output" in value) return value.output.id === id;
   if ("definition" in value) return value.versionId === id;
-  if ((setup.putSupplier.input(body) || setup.putAssignment.input(body) || setup.putTemplate.input(body) || setup.saveDraft.input(body))
-    && (!("revision" in value) || value.revision !== body.expectedRevision + 1)) return false;
+  if (name === "putSupplier" || name === "putAssignment" || name === "putTemplate" || name === "saveDraft" || name === "saveVersion") {
+    if (!body || typeof body !== "object" || !("expectedRevision" in body) || typeof body.expectedRevision !== "number"
+      || !("revision" in value) || value.revision !== body.expectedRevision + 1) return false;
+    if (name === "saveVersion" && "baseVersionId" in body && "versionId" in value && body.baseVersionId === value.versionId) return false;
+  }
   if ("supplierId" in value) return value.supplierId === id && ("shopId" in value ? value.shopId === child : value.id === child);
   if ("id" in value) return value.id === id;
   return true;
