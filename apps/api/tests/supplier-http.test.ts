@@ -15,6 +15,7 @@ import { AppErrorFilter } from '../src/app-foundation/transport/error-filter.js'
 import { EtsyService } from '../src/etsy/service.js';
 import { FulfillmentModule } from '../src/fulfillment/fulfillment.module.js';
 import { fulfillmentIngress } from '../src/fulfillment/ingress.js';
+import { loadCurrent } from '../src/fulfillment/operation-snapshots.js';
 import { previewAccess } from '../src/platform/preview-access.js';
 import { managementFixture } from './management-fixture.js';
 
@@ -276,6 +277,53 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
     await json(bpMetadata,'PUT',{...switchBp,expectedRevision:switchBp.expectedRevision+1});
     assert.equal((await bpRows(directory))[0].format,'xlsx');
     assert.equal((await bpRows(management)).find((t:{id:string})=>t.id===off.id).revision,3);
+    const bpPath = `directory/${bp.id}`;
+    const remove = {expectedRevision:bp.revision,name:bp.name,code:bp.code,active:false};
+    const currentBp = () => repo.transaction(owner,new AbortController().signal,async client =>
+      (await loadCurrent(client,{workspaceId:workspace,actorId:owner.userId,shopId:'71'},1,[bpPublished.versionId]))
+        .versions.get(bpPublished.versionId));
+    const before = await currentBp();
+    assert.ok(before);
+    await json(bpPath,'PUT',remove,403,member);
+    await json(bpPath,'PUT',{...remove,name:'Other'},409);
+    await json(bpPath,'PUT',{...remove,code:'OTHER'},409);
+    await json(bpPath,'PUT',{...remove,code:' bp '},409);
+    const legacyFile = (transactionId:string) => ({shopId:'71',expectedConfigurationRevision:9,idempotencyKey:randomUUID(),
+      rows:[{receiptId:'108',transactionId,values:{A:'108',C:'1',D:'Print',E:'A3',F:'Print-BP',G:'Test',
+        H:'Test St',J:'City',K:'00123',L:'CA',M:'US',O:'https://example.invalid/design',Q:'https://example.invalid/mockup',
+        AO:'standard',AS:transactionId}}]});
+    const original = legacyFile('201'), newFile = legacyFile('202');
+    const batch = await json('file-exports','POST',original);
+    const draft = await json('drafts','POST',{shopId:'71',expectedConnectionRevision:0,
+      selection:[{receiptId:'109',transactionId:'203'}]});
+    const removed = await json(bpPath,'PUT',remove);
+    assert.deepEqual(removed,{id:bp.id,name:bp.name,code:'BP',revision:bp.revision+1,active:false});
+    await json(bpPath,'PUT',remove,409);
+    await json(`directory/${randomUUID()}`,'PUT',{...remove,expectedRevision:0},409);
+    assert.equal((await json(directory)).suppliers.some((s:{id:string})=>s.id===bp.id),false);
+    assert.equal(await currentBp(),undefined);
+    assert.deepEqual(await json('file-exports','POST',original),batch);
+    assert.equal((await json('file-exports','POST',newFile,403)).code,'forbidden');
+    assert.equal((await json(`drafts/${draft.id}/export`,'POST',{expectedRevision:draft.revision,
+      idempotencyKey:randomUUID()},403)).code,'forbidden');
+    const download = await request(`batches/${batch.id}/file`);
+    assert.equal(download.status,200);
+    assert.equal(createHash('sha256').update(Buffer.from(await download.arrayBuffer())).digest('hex'),batch.csvSha256);
+    const inactiveBp = (await json(management)).suppliers.find((s:{id:string})=>s.id===bp.id);
+    assert.equal(inactiveBp.builtinBp,true);
+    assert.equal(inactiveBp.active,false);
+    assert.deepEqual(inactiveBp.assignment,configuredBp.assignment);
+    assert.deepEqual((await json(`versions/${bpPublished.versionId}`)).definition,bpDefinition);
+    assert.equal((await json(bpVersion)).definition.renderer,'bp-v1');
+    const restore = {...remove,active:true,expectedRevision:removed.revision};
+    await json(bpPath,'PUT',restore,403,member);
+    await json(bpPath,'PUT',restore);
+    await json(bpPath,'PUT',restore,409);
+    await json('file-exports','POST',newFile);
+    assert.deepEqual(await bpRows(management),inactiveBp.templates);
+    assert.deepEqual(await bpRows(directory),inactiveBp.templates.filter((t:{active:boolean})=>t.active)
+      .map(({draftRevision: _,...template}:{draftRevision:number})=>template));
+    assert.deepEqual(await currentBp(),{...before,supplierRevision:before.supplierRevision+2,routingRevision:before.routingRevision+2});
     await json(workspaceView+'&shopId=72','GET',undefined,409);
     await json(supplier+'/shops/72','PUT',assignment,409);
     assert.deepEqual((await findSupplier(management)).assignment,neutral);

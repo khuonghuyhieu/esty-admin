@@ -5,6 +5,7 @@ import { SupplierManagement } from '../src/fulfillment/supplier-management.js';
 import { TemplateManagement } from '../src/fulfillment/template-management.js';
 import { templateDigest } from '../src/fulfillment/template-versions.js';
 import { managementFixture } from './management-fixture.js';
+import { exportFile } from '../src/fulfillment/file-export.js';
 
 const definition = {
   language:1,format:'csv',headerRow:1,dataStart:2,dataEnd:10,excludeRows:[],omissions:[],
@@ -27,7 +28,14 @@ async function winner<T>(first: Promise<T>, second: Promise<T>) {
 }
 
 test('Owner management on disposable PostgreSQL 17 (55448)', async t => {
-  const { admin,owner,member,other,repo } = await managementFixture(t);
+  const legacy = {shopId:'71',expectedConfigurationRevision:9,idempotencyKey:randomUUID(),
+    rows:[{receiptId:'108',transactionId:'201',values:{A:'108',C:'1',D:'Print',E:'A3',F:'Print-BP',G:'Test',
+      H:'Test St',J:'City',K:'00123',L:'CA',M:'US',O:'https://example.invalid/design',Q:'https://example.invalid/mockup',
+      AO:'standard',AS:'201'}}]};
+  let originalId: string | undefined;
+  const { admin,owner,member,other,repo } = await managementFixture(t,true,async (legacyRepo,actor) => {
+    originalId = (await exportFile(legacyRepo,actor,legacy,new AbortController().signal)).id;
+  });
   const directory = new SupplierManagement(repo), versions = new TemplateManagement(repo);
   const signal = new AbortController().signal;
   const supplier = { expectedRevision:0,name:' Studio ',code:' art ',active:false };
@@ -44,6 +52,16 @@ test('Owner management on disposable PostgreSQL 17 (55448)', async t => {
   assert.deepEqual(saved,{ id,name:'Studio',code:'ART',active:false,revision:1 });
   await assert.rejects(directory.saveSupplier(owner,randomUUID(),supplier,signal),stale);
   await assert.rejects(directory.saveSupplier(owner,bp.id,{ ...supplier,expectedRevision:1,code:'NEW' },signal),stale);
+  const remove = { expectedRevision:1,name:'BurgerPrints',code:'BP',active:false };
+  await assert.rejects(directory.saveSupplier(owner,id,remove,signal),stale);
+  await assert.rejects(directory.saveSupplier(owner,bp.id,{ ...remove,name:'Another' },signal),stale);
+  const removed = await winner(directory.saveSupplier(owner,bp.id,remove,signal),directory.saveSupplier(other,bp.id,remove,signal));
+  assert.deepEqual(removed,{id:bp.id,name:'BurgerPrints',code:'BP',active:false,revision:2});
+  assert.equal((await exportFile(repo,owner,legacy,signal)).id,originalId);
+  await assert.rejects(directory.saveSupplier(owner,id,remove,signal),stale);
+  await directory.saveSupplier(owner,bp.id,{ ...remove,expectedRevision:2,active:true },signal);
+  assert.deepEqual((await admin.query(`SELECT id,name,code,active,revision,routing_revision FROM suppliers WHERE builtin_bp`)).rows,
+    [{id:bp.id,name:'BurgerPrints',code:'BP',active:true,revision:3,routing_revision:3}]);
   await directory.saveSupplier(owner,id,{ ...supplier,active:true,expectedRevision:1 },signal);
   await assert.rejects(directory.saveSupplier(owner,id,{ ...supplier,expectedRevision:1 },signal),stale);
   await assert.rejects(directory.saveAssignment(owner,id,'72',assignment,signal),{ code:'reconnect_required' });
@@ -115,7 +133,9 @@ test('Owner management on disposable PostgreSQL 17 (55448)', async t => {
   await assert.rejects(versions.testDraft(owner,xlsx.draftId,sample,signal),stale);
   await admin.query('DELETE FROM auth.sessions WHERE id=$1',[owner.sessionId]);
   await assert.rejects(versions.publish(owner,first.draftId,request,signal),{ code:'unauthenticated' });
-  for (const table of ['bp_export_memberships','supplier_operations','supplier_outputs','supplier_runs']) {
+  assert.deepEqual((await admin.query('SELECT batch_id,transaction_id FROM bp_export_memberships')).rows,
+    [{batch_id:originalId,transaction_id:'201'}]);
+  for (const table of ['supplier_operations','supplier_outputs','supplier_runs']) {
     assert.equal((await admin.query(`SELECT FROM ${table}`)).rowCount,0);
   }
   assert.equal((await admin.query('SELECT FROM supplier_test_receipts')).rowCount,3);
