@@ -88,7 +88,7 @@ test("Orders opens the wizard in place and keeps supplier navigation separate", 
   for (const legacy of ["/fulfillment/settings", "/suppliers/bp"]) {
     await page.goto(legacy);
     await expect(page).toHaveURL("/suppliers");
-    await expect(page.getByRole("button", { name: "BurgerPrints" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "BurgerPrints", exact: true })).toBeVisible();
   }
   await openSidebar();
   await expect(active).toHaveText(["Suppliers"]);
@@ -146,7 +146,7 @@ test("Orders opens the wizard in place and keeps supplier navigation separate", 
   await expect(table.getByRole("row").nth(1)).toContainText("Saved");
   await expect(page.getByRole("button", { name: "Add supplier" })).toBeVisible();
   await screenshot(page, info.outputPath("suppliers.png"));
-  const bp = table.getByRole("button", { name: "BurgerPrints" });
+  const bp = table.getByRole("button", { name: "BurgerPrints", exact: true });
   await region.focus();
   await page.keyboard.press("Tab");
   await expect(bp).toBeFocused();

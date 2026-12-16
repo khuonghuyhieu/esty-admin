@@ -7,7 +7,13 @@ import fulfillment from "./fulfillment.module.css";
 import { MappingEditor, PublishedMappingEditor } from "./template-mapping-editor";
 import styles from "./supplier-setup.module.css";
 
-export type TemplateActions = { save: (definition: Definition) => Promise<void>; port: SetupPort; run: (action: () => Promise<void>) => Promise<void>; toolbar?: ReactNode };
+export type TemplateActions = {
+  save: (definition: Definition) => Promise<void>;
+  editJson: (definition: Definition) => void;
+  port: SetupPort;
+  run: (action: () => Promise<void>) => Promise<void>;
+  toolbar?: ReactNode;
+};
 type Source = { file: File; sheets: Scan[]; index: number };
 type Preview = Source & { selection: TemplateSelection; review: Review };
 

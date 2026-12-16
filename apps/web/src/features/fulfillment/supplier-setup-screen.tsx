@@ -9,7 +9,8 @@ import { scheduledRequest } from "./request-budget";
 import { useAppSession } from "../app-session/session-provider";
 import { Button, Input, Panel, Table, TableActions } from "@/components/ui";
 import { ambiguousTemplates, supplierIssue, type Definition, type SetupPort, type Supplier, type Template } from "./supplier-setup";
-import { readSupplierPreset, savePresetTemplate, type PendingPreset } from "./supplier-preset";
+import { readSupplierPreset, savePresetTemplate, templateJson, type PendingPreset } from "./supplier-preset";
+import { TemplateJsonDialog } from "./template-json-dialog";
 import { TemplateImport } from "./template-import-panel";
 import { Icon } from "../application-preview/icon";
 import { templateLabels } from "./order-routing";
@@ -172,11 +173,12 @@ export function SupplierSetup({ generation, directory, port, supplier, update, d
   </section>;
 }
 
-type Editing = { id: string; template?: Template; definition?: Definition };
+type Editing = { id: string; template?: Template; definition?: Definition; importedName?: string; generation?: number };
 function Templates({ supplier, port, run, update, notify, busy }: Pick<SetupProps, "port" | "update"> & {
   supplier: Supplier; run: (action: () => Promise<void>) => Promise<void>; notify: (message: string) => void; busy: boolean;
 }) {
   const [editing, edit] = useState<Editing>();
+  const [json, setJson] = useState<string>();
   const [saved, setSaved] = useState("");
   const [refreshNeeded, setRefreshNeeded] = useState<string>();
   const name = useRef<HTMLInputElement>(null);
@@ -217,10 +219,23 @@ function Templates({ supplier, port, run, update, notify, busy }: Pick<SetupProp
     <p role="status">The change was saved. Refresh the template list before editing.</p>
     <Button type="button" onClick={() => void run(() => refreshTemplates(refreshNeeded))}>Refresh templates</Button>
   </div>;
+  const dialog = json !== undefined && <TemplateJsonDialog supplier={supplier} initial={json} close={() => setJson(undefined)}
+    apply={next => {
+      setJson(undefined);
+      setSaved("");
+      notify("");
+      edit({ id: editing?.id ?? crypto.randomUUID(), template: editing?.template, definition: next.definition,
+        importedName: next.name, generation: (editing?.generation ?? 0) + 1 });
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) name.current?.focus();
+      });
+    }} />;
   if (!editing) return <>
     {saved && <p role="status">{saved}</p>}
     {ambiguous && <p role="alert">Multiple templates are active. Choose Make active on one template to use it in Orders.</p>}
+    {dialog}
     <Table ref={list} regionLabel="Supplier templates" className={styles.templates} toolbar={<div className={styles.actions}><TableActions>
+      <Button type="button" onClick={() => setJson("")}>Import JSON</Button>
       <Button type="button" className={styles.primary} onClick={() => open(supplier.templates.find(item => item.needsUpload))}><Icon name="plus" size={16} />New template</Button>
     </TableActions></div>}>
       <thead><tr><th scope="col">Template</th><th scope="col">Revision</th><th scope="col">Status</th></tr></thead>
@@ -252,11 +267,16 @@ function Templates({ supplier, port, run, update, notify, busy }: Pick<SetupProp
   return <>
     <div className={styles.row}>
       <Button type="button" className={styles.back} aria-label="Back to templates" onClick={() => back(id)}><Icon name="chevron" /></Button>
-      <h2>{definition ? "Edit template" : "New template"}</h2>
+      <h2>{template && !template.needsUpload ? "Edit template" : "New template"}</h2>
       {supplier.templates.some(item => item.active && item.id !== id) && <span>Saving makes this the only active template for Orders.</span>}
     </div>
-    <TemplateImport {...{ save, run, port, definition }} nameRef={name}
-      initialName={template?.needsUpload ? `Template ${visible.length + 1}` : template?.name ?? ""} />
+    {dialog}
+    <TemplateImport key={editing.generation ?? 0} {...{ save, run, port, definition }} nameRef={name}
+      editJson={layout => setJson(templateJson(supplier, {
+        name: name.current?.value.trim() || (template && !template.needsUpload ? template.name : `Template ${visible.length + 1}`),
+        definition: layout,
+      }))}
+      initialName={editing.importedName ?? (template?.needsUpload ? `Template ${visible.length + 1}` : template?.name ?? "")} />
   </>;
 }
 

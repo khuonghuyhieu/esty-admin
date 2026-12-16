@@ -64,7 +64,7 @@ export async function installProbe(page: Page, member = false) {
       assert.equal(input.expectedRevision, old?.revision ?? 0, "Stale supplier");
       const { expectedRevision, ...fields } = input;
       const saved = { id, ...fields, revision: expectedRevision + 1 };
-      suppliers.set(id, { ...saved, templates: old?.templates ?? [], assignments: old?.assignments ?? {} });
+      suppliers.set(id, { ...saved, builtinBp: old?.builtinBp ?? false, templates: old?.templates ?? [], assignments: old?.assignments ?? {} });
       return saved;
     },
     async assign(id, shop, input) {
