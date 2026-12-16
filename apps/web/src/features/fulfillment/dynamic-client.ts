@@ -60,7 +60,7 @@ export function dynamicClient(generation: string, lifetime: AbortSignal): Dynami
       const response = await fetch(url.pathname + url.search, { ...options, method: route.method, headers, body: wire });
       if (response.redirected) throw new DynamicFailure();
       if (response.status === 200 && typeof route.output === "string") {
-        const file = await attachment(response, signal, name === "file" ? ids[0] : undefined);
+        const file = await attachment(response, signal, name === "file" ? ids[0] : undefined, "browser");
         if (expectedHash !== undefined && expectedHash !== file.sha256) throw new DynamicFailure();
         return { blob: new Blob([file.data], { type: file.type }), filename: file.filename, sha256: file.sha256,
           ...(file.receipt ? { receipt: file.receipt } : {}) } as DynamicResult<K>;

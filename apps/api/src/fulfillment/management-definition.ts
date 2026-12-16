@@ -70,8 +70,7 @@ export function normalizedDefinition(value: unknown, draftId: string) {
     if (column.requiredWhen !== undefined) predicate(column.requiredWhen);
   }
   const definition = input as Definition;
-  const project = compileProjection(draftId,definition);
-  return { definition,project };
+  return { definition,project:compileProjection(draftId,definition) };
 }
 
 const synthetic: Facts = {
@@ -96,9 +95,21 @@ export function renderSample(draftId: string, compiled: CompiledDefinition, valu
     check(/^[1-9]\d{0,2}$/.test(key) && Number(key) <= compiled.definition.columns.length);
     return { versionId:draftId,transactionId:synthetic.transactionId,position:Number(key),value:text(value,2048,true) };
   });
-  const { grid,issues } = compiled.project([{ ...synthetic,...fields }],edits);
+  const facts = { ...synthetic,...fields };
+  const { grid,issues } = compiled.project([facts],edits);
   if (issues.length) throw new AppError('invalid_export');
-  const { columns,format,sheet } = compiled.definition;
+  return renderAttachment(compiled.definition,grid,xlsx);
+}
+
+export function renderExample(value: unknown, xlsx?: XlsxRenderer) {
+  const { definition,project } = normalizedDefinition(value,'example');
+  const { grid,issues } = project([synthetic]);
+  // An example is not evidence of a successful order. Never emit invalid cells.
+  for (const { position } of issues) grid[0]![position-1] = '';
+  return renderAttachment(definition,grid,xlsx);
+}
+
+function renderAttachment({ columns,format,sheet }: Definition, grid: string[][], xlsx?: XlsxRenderer) {
   const headers = columns.map(column => column.label);
   const bytes = format === 'csv' ? renderCsv(headers,grid) : xlsx?.(headers,grid,sheet!);
   if (!bytes) throw new AppError('dependency_unavailable');

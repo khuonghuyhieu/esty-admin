@@ -4,6 +4,8 @@
 
 ## Summary
 
+**Current BP decision.** Treat the seed and legacy native mappings as historical layouts, not setup defaults. Reuse the existing supplier, assignment, template and revision checks. Publish an ordinary uploaded CSV or XLSX before allowing new BP previews or reservations. Keep old originals and bound pending operations recoverable without a migration or data reset.
+
 Proposed design only. The Owner retains existing access, chooses among multiple templates and assigns whole purchased lines. Other technical choices below are proposals. First preserve BP, then support mixed groups with preconfigured definitions, then expose self-service setup. No provider submission, production state, tracking, cloud work or new infrastructure.
 
 ## Technical Context
@@ -30,7 +32,7 @@ Before design: I–II use the committed stack and [observed evidence](research.m
 
 1. **Compatibility first.** Characterize existing outputs and conflicts. Add new storage without rewriting BP files. Route all writers through the same exclusion rule and authorization lock. Deliver a compatibility release able to read both history kinds before enabling new writes. Keep BP v1 available from saved settings without a setup wizard. Preserve old draft IDs and endpoints; never silently convert an in-flight confirmation.
 2. **Three steps only.** Select shop/source and whole lines; review exceptions by supplier/version; inspect read-only output then confirm once. Preserve filters, back navigation, keyboard access, focus on errors and horizontal sheet navigation at narrow widths. Only selected ready groups are confirmed. Revalidate before commit, freeze successes and reconcile uncertain results. One output auto-downloads; Download all retrieves originals, not regenerated rows.
-3. **Self-service.** Inspect a local template, choose sheet/header/data range, confirm suggested mappings, test on synthetic values, compare changes and explicitly publish. Keep complex controls out of Orders. Use one versioned expression vocabulary and shared conformance fixtures, not a user-script engine. No stored source workbook or real test membership.
+3. **Self-service.** Keep multiple templates per supplier, including BP. Save or activate one in Suppliers. Under the workspace lock switch the active row, revision every changed sibling and advance routing. Block ambiguous historical rows in Orders until explicitly resolved. Keep optional unsaved examples and compatibility endpoints.
 4. **Rollout and rollback.** Rehearse on synthetic pre-change state. Compare BP counts, assignment revisions, draft edits, membership keys and byte hashes before enabling writes. Stop on mismatch. Disable new setup and new confirmations first; reconcile existing operation keys and retain history reads. Roll back to the compatibility release, not an old binary that assumes every membership has a BP batch. Never drop new references or rerun old migrations. Restore a layout by publishing a tested successor, not mutating a snapshot. Resume only after the same conflict and byte checks pass.
 
 ## Access rollout

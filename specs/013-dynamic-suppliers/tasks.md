@@ -16,7 +16,7 @@ Logical review units, not GitHub numbers. PR0 is documentation only. Start PR1�
 | PR6 | PR5 | T018/T020 evaluator and renderer; T015/T016 conformance, parsed bytes and bounds. Complete T002, including artifact verification, before XLSX packaging. |
 | PR7 | PR6 | T019/T021, T022 directory/version reads, runs, preview, operations, keys, close, history and outputs through API/BFF/client. T015 races/recovery, T016 BFF limits and T026 read cases. |
 | PR8 | PR7 | T023–T025 Orders and history UI with seeded definitions; remaining T016 browser cases, T017 E2E and SC-02. |
-| PR9 | PR7, PR6 renderer | T029/T030 setup API/BFF/client: supplier, assignment, template, draft, diff, test and publish; remaining T026 and T027 BFF cases. |
+| PR9 | PR7, PR6 renderer | T029/T030 setup API/BFF/client: suppliers, assignments, multiple templates, direct saves and optional example downloads; retain legacy endpoint coverage. |
 | PR10 | PR9 and PR8 | T031–T032 setup UI, remaining T027 import/validation, T028 E2E and SC-03. |
 | PR11 | PR8 and PR10 | T033–T034 integrated persistence, rollback, all journeys and SC-04. |
 
@@ -99,10 +99,10 @@ Goal: onboard an unfamiliar supplier independently. Independent test: configure,
 
 ### Implementation
 
-- [ ] T029 [US3] Implement management writes in `apps/api/src/fulfillment/definitions.ts` and `apps/api/src/fulfillment/repository.ts`. “Code: trim, uppercase ASCII, 1–32 letters or digits, unique per workspace including inactive codes.” Enforce assignment scope, version-owned lookup snapshots and “One current version per template; draft → tested → published → superseded.”
-- [ ] T030 [US3] Add definition validation, normalized diffs, synthetic test generation and revision-bound publication to `apps/api/src/fulfillment/controller.ts` and `apps/api/src/fulfillment/definitions.ts`. Wire setup operations through `apps/web/src/features/fulfillment/handlers.ts` and `apps/web/src/features/fulfillment/client.ts`.
+- [ ] T029 [US3] Enforce assignment scope, workspace-unique normalized supplier codes, multiple template IDs and one current version per template. Reuse the existing BP row for initial setup.
+- [ ] T030 [US3] Validate definitions and save atomically with revision and base-version checks. Expose optional examples without creating receipts. Verify concurrent saves, stale previews, reopening by ID and compatibility with existing drafts and downloads.
 - [ ] T031 [US3] Add `apps/web/src/features/fulfillment/template.worker.ts` using bounded archive checks from `apps/web/src/features/fulfillment/etsy-workbook.ts`. Enforce 5 MiB input, 20 MiB expansion, 200 entries, 5,000 rows, 100 columns and 2,048 characters per cell. Detect formulas, validation and unsupported content before value extraction.
-- [ ] T032 [US3] Extend `apps/web/src/features/fulfillment/suppliers-screen.tsx` and `apps/web/src/features/fulfillment/configuration-screen.tsx` for active assignments, version selection, sheet/range controls, ordered blanks, confirmed mappings, examples, diagnostics, download acknowledgment, diff and publish. Run T026–T028 and observe SC-03.
+- [ ] T032 [US3] Provide a Templates table with row-based editing, sheet/range selection, ordered blanks, mapping diagnostics, optional Download example and one-step Save. Run T026–T028 and observe SC-03.
 
 ## Phase 6: Cross-cutting acceptance
 

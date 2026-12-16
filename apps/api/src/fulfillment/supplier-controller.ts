@@ -8,6 +8,15 @@ import { SupplierDirectory } from './supplier-directory.js';
 import { SupplierManagement } from './supplier-management.js';
 import { TemplateManagement } from './template-management.js';
 
+function attachment(res: ServerResponse, sample: { contentType: string; filename: string; bytes: Buffer }) {
+  res.setHeader('Content-Type',sample.contentType);
+  res.setHeader('Content-Disposition',`attachment; filename="${sample.filename}"`);
+  res.setHeader('Content-Length',sample.bytes.length);
+  res.setHeader('X-Content-SHA256',createHash('sha256').update(sample.bytes).digest('hex'));
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.end(sample.bytes);
+}
+
 @Controller('v1/app/fulfillment')
 @UseGuards(AppAuthGuard)
 export class SupplierController {
@@ -51,6 +60,18 @@ export class SupplierController {
     return this.suppliers.saveTemplate(identity,id,template,body,signal);
   }
 
+  @Put('directory/:supplierId/templates/:templateId/version')
+  saveVersion(@Req() req: AppRequest,@Param('supplierId') id: string,@Param('templateId') template: string,@Body() body: unknown) {
+    const {identity,signal} = requestContext(req);
+    return this.templates.saveVersion(identity,id,template,body,signal);
+  }
+
+  @Post('templates/example') @HttpCode(200)
+  async example(@Req() req: AppRequest,@Body() body: unknown,@Res() res: ServerResponse) {
+    const {identity,signal} = requestContext(req);
+    attachment(res,await this.templates.downloadExample(identity,body,signal));
+  }
+
   @Put('templates/:templateId/draft')
   draft(@Req() req: AppRequest,@Param('templateId') id: string,@Body() body: unknown) {
     const {identity,signal} = requestContext(req);
@@ -61,13 +82,8 @@ export class SupplierController {
   async test(@Req() req: AppRequest,@Param('id') id: string,@Body() body: unknown,@Res() res: ServerResponse) {
     const {identity,signal} = requestContext(req);
     const sample = await this.templates.testDraft(identity,id,body,signal);
-    res.setHeader('Content-Type',sample.contentType);
-    res.setHeader('Content-Disposition',`attachment; filename="${sample.filename}"`);
-    res.setHeader('Content-Length',sample.bytes.length);
-    res.setHeader('X-Content-SHA256',createHash('sha256').update(sample.bytes).digest('hex'));
-    res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Test-Receipt',sample.testReceipt);
-    res.end(sample.bytes);
+    attachment(res,sample);
   }
 
   @Post('template-drafts/:id/publish') @HttpCode(200)

@@ -28,6 +28,60 @@ test('preserves positional blanks, exact IDs, zero, empty split parts and ordere
   assert.deepEqual(project([line]).issues, [{ transactionId: line.transactionId, position: 5, code: 'unresolved' }]);
 });
 
+test('variation operands preserve exact labels across defaults, split, join and predicates', () => {
+  const pack = 'variation:Pack', style = 'variation:Style';
+  const project = compileProjection('v1', definition(
+    { map: { op: 'source', field: pack }, editable: false },
+    { map: { op: 'default', field: 'variation:pack', value: 'not Pack' } },
+    { map: { op: 'split', field: pack, separator: ' - ', index: 1 } },
+    { map: { op: 'join', fields: [pack, style], separator: '/' } },
+    { map: { op: 'if', when: { field: style, op: 'eq', value: 'Blue' },
+      then: { op: 'source', field: 'variation:Enter Your Name' }, else: blank },
+      requiredWhen: { field: pack, op: 'present' } },
+  ));
+  const facts = { ...line, [pack]: 'Box - Pair', [style]: 'Blue' };
+  assert.deepEqual(project([{ ...facts, 'variation:Enter Your Name': 'Owen' }]), {
+    grid: [['Box - Pair', 'not Pack', 'Pair', 'Box - Pair/Blue', 'Owen']], issues: [],
+  });
+  assert.deepEqual(project([facts]).issues, [{ transactionId: line.transactionId, position: 5, code: 'required' }]);
+  const direct = compileProjection('v1', definition({ map: { op: 'source', field: pack } }));
+  assert.deepEqual(direct([line]), { grid: [['']], issues: [] });
+  assert.equal(direct([{ ...line, [pack]: '=unsafe' }]).issues[0]?.code, 'unsafe_text');
+});
+
+test('duplicate options block fallback, partial joins and ambiguous conditions only on evaluated paths', () => {
+  const field = 'variation:Pack';
+  const fallback = { op: 'default', field, value: 'Single' } as const;
+  const fixed = { op: 'fixed', value: 'Standard' } as const;
+  const project = compileProjection('v1', definition(
+    { map: fallback },
+    { map: { op: 'join', fields: ['sku', field], separator: '/' } },
+    { map: { op: 'if', when: { op: 'present', field }, then: fallback, else: fixed } },
+    { map: { op: 'if', when: { op: 'present', field: 'sku' }, then: fixed, else: fallback } },
+    { map: { op: 'if', when: { op: 'eq', field: 'sku', value: 'BG' }, then: fallback, else: fixed } },
+  ));
+  const missing = { ...line, sku: 'BG' };
+  assert.deepEqual(project([missing]), { grid: [['Single', 'BG', 'Standard', 'Standard', 'Single']], issues: [] });
+  assert.deepEqual(project([{ ...missing, [field]: undefined }]), {
+    grid: [['', '', '', 'Standard', '']],
+    issues: [1, 2, 3, 5].map(position => ({ transactionId: line.transactionId, position, code: 'unresolved' })),
+  });
+});
+
+test('variation labels are canonical Unicode, bounded by code points, never arbitrary property names', () => {
+  const label = '𐐀'.repeat(100);
+  const field = `variation:${label}` as const;
+  const direct = compileProjection('v1', definition({ map: { op: 'source', field } }));
+  assert.deepEqual(direct([{ ...line, [field]: '100' }]).grid, [['100']]);
+  for (const invalid of ['', ' Pack', 'Pack ', 'a\u0085b', 'a\tb', 'E\u0301', '\ud800', label + 'x']) {
+    const field = `variation:${invalid}` as const;
+    for (const map of [{ op: 'source', field }, { op: 'default', field, value: 'x' },
+      { op: 'if', when: { op: 'present', field }, then: blank, else: blank }] as const) {
+      assert.throws(() => compileProjection('v1', definition({ map })), { code: 'invalid_request' });
+    }
+  }
+});
+
 test('lookup is version-owned, trimmed and case sensitive, with collision-free tuples and no duplicate winners', () => {
   const sizes = [{ sku: ' A|B ', size: 'C', variant: ' 001 ' }, { sku: 'A', size: 'B|C', variant: '002' }];
   const version = { ...definition({ map: lookup }), lookups: { sizes } };

@@ -196,7 +196,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Owner only. Default: active suppliers with active published templates only. view=management includes inactive entries, unpublished templates and draftRevision. Cursors are workspace, shop and view scoped. */
+        /** @description Workspace Owner only. Orders requires shopId and lists active suppliers with active published templates. view=management includes inactive entries, unpublished templates and draftRevision. Without shopId, management needs no connection and returns neutral assignments (enabled false, revision zero). Cursors bind workspace, shop or no shop, and view. */
         get: operations["getFulfillmentDirectory"];
         put?: never;
         post?: never;
@@ -251,6 +251,40 @@ export interface paths {
         /** @description Owner-only supplier setup. Maximum 512 KiB JSON request and 2 MiB response. */
         put: operations["putFulfillmentShopAssignment"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/directory/{supplierId}/templates/{templateId}/version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Owner-only atomic template save. Revision zero creates a template; updates require its current revision and base version. No test receipt required. */
+        put: operations["putFulfillmentTemplateVersion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/templates/example": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Owner-only, non-persistent example from the submitted layout. Unresolved values are blank. */
+        post: operations["postFulfillmentTemplateExample"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1116,29 +1150,28 @@ export interface components {
             }[];
             nextCursor: string | null;
         };
+        /** @description variation: followed by an exact, already decoded NFC option label. Trim outer whitespace, preserve case and reject control characters. Length counts Unicode code points. */
+        FulfillmentVariationField: string;
+        FulfillmentInputField: ("sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront") | components["schemas"]["FulfillmentVariationField"];
         FulfillmentPredicate: {
             /** @constant */
             op: "present";
-            /** @enum {string} */
-            field: "receiptId" | "transactionId" | "quantity" | "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront";
+            field: ("receiptId" | "transactionId" | "quantity") | components["schemas"]["FulfillmentInputField"];
         } | {
             /** @constant */
             op: "eq";
-            /** @enum {string} */
-            field: "receiptId" | "transactionId" | "quantity" | "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront";
+            field: ("receiptId" | "transactionId" | "quantity") | components["schemas"]["FulfillmentInputField"];
             value: string;
         } | {
             /** @constant */
             op: "in";
-            /** @enum {string} */
-            field: "receiptId" | "transactionId" | "quantity" | "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront";
+            field: ("receiptId" | "transactionId" | "quantity") | components["schemas"]["FulfillmentInputField"];
             values: string[];
         };
         FulfillmentLeaf: {
             /** @constant */
             op: "source";
-            /** @enum {string} */
-            field: "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront";
+            field: components["schemas"]["FulfillmentInputField"];
         } | {
             /** @constant */
             op: "fixed";
@@ -1146,26 +1179,24 @@ export interface components {
         } | {
             /** @constant */
             op: "default";
-            /** @enum {string} */
-            field: "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront";
+            field: components["schemas"]["FulfillmentInputField"];
             value: string;
         } | {
             /** @constant */
             op: "lookup";
             table: string;
-            keys: ("sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront")[];
+            keys: components["schemas"]["FulfillmentInputField"][];
             return: string;
         } | {
             /** @constant */
             op: "split";
-            /** @enum {string} */
-            field: "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront";
+            field: components["schemas"]["FulfillmentInputField"];
             separator: string;
             index: number;
         } | {
             /** @constant */
             op: "join";
-            fields: ("sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront")[];
+            fields: components["schemas"]["FulfillmentInputField"][];
             separator: string;
         } | {
             /** @constant */
@@ -1185,6 +1216,9 @@ export interface components {
             when: components["schemas"]["FulfillmentPredicate"];
             then: components["schemas"]["FulfillmentLeaf"];
             else: components["schemas"]["FulfillmentLeaf"];
+        } | {
+            /** @constant */
+            op: "bpDefault";
         };
         FulfillmentColumn: {
             position: number;
@@ -1252,7 +1286,17 @@ export interface components {
                 positions: number[];
                 headers: string[];
             };
+            /** @description Zero only for BP without an assignment. Orders require a positive revision. */
             configurationRevision: number;
+        };
+        FulfillmentTemplateVersionUpdate: {
+            expectedRevision: number;
+            baseVersionId: string | null;
+            definition: components["schemas"]["FulfillmentDefinition"];
+            name?: string;
+        };
+        FulfillmentTemplateExample: {
+            definition: components["schemas"]["FulfillmentDefinition"];
         };
         FulfillmentTemplateDraftUpdate: {
             expectedRevision: number;
@@ -3148,8 +3192,9 @@ export interface operations {
     };
     getFulfillmentDirectory: {
         parameters: {
-            query: {
-                shopId: components["schemas"]["EtsyPositiveInt64"];
+            query?: {
+                /** @description Required unless view=management. When supplied, must identify the active connected shop. */
+                shopId?: components["schemas"]["EtsyPositiveInt64"];
                 limit?: number;
                 cursor?: string;
                 view?: "management";
@@ -3252,6 +3297,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FulfillmentShopAssignment"];
+                };
+            };
+            413: components["responses"]["AppBadRequest"];
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    putFulfillmentTemplateVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supplierId: string;
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentTemplateVersionUpdate"];
+            };
+        };
+        responses: {
+            /** @description PublishedVersion */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentPublishedVersion"];
+                };
+            };
+            413: components["responses"]["AppBadRequest"];
+            default: components["responses"]["AppBadRequest"];
+        };
+    };
+    postFulfillmentTemplateExample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentTemplateExample"];
+            };
+        };
+        responses: {
+            /** @description Example only; no receipt or publication */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    "X-Content-SHA256": string;
+                    "Content-Length": number;
+                    "Content-Disposition": "attachment; filename=\"sample.csv\"" | "attachment; filename=\"sample.xlsx\"";
+                    "X-Content-Type-Options": "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
                 };
             };
             413: components["responses"]["AppBadRequest"];

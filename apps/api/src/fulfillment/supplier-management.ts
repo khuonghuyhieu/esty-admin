@@ -4,6 +4,7 @@ import { AppError } from '../app-foundation/application/errors.js';
 import { displayName, record, uuid } from '../app-foundation/application/validation.js';
 import { etsyId } from '../etsy/provider.js';
 import { revision } from './configuration.js';
+import { ordinaryVersionSql } from './order-bp.js';
 import type { FulfillmentRepository } from './repository.js';
 import { normalizeSupplierCode } from './template-versions.js';
 
@@ -26,7 +27,12 @@ async function supplier(client: PoolClient, workspace: string, id: string) {
   return row;
 }
 
-export async function advanceRouting(client: PoolClient, workspace: string, supplierId: string) {
+// Call after the target revision check, inside the same workspace-locked transaction.
+export async function advanceRouting(client: PoolClient, workspace: string, supplierId: string, activeTemplate: string | null) {
+  if (activeTemplate) {
+    await client.query(`UPDATE app_private.supplier_templates SET active=false,revision=revision+1
+      WHERE workspace_id=$1 AND supplier_id=$2 AND active AND id<>$3`,[workspace,supplierId,activeTemplate]);
+  }
   await client.query('UPDATE app_private.suppliers SET routing_revision=routing_revision+1 WHERE workspace_id=$1 AND id=$2',
     [workspace,supplierId]);
 }
@@ -94,16 +100,24 @@ export class SupplierManagement {
     const expected = revision(input.expectedRevision), name = displayName(input.name), active = input.active;
     if (typeof active !== 'boolean') throw new AppError('invalid_request');
     return this.repo.transaction(identity,signal,async client => {
-      if ((await supplier(client,workspace,owner)).builtin_bp) throw new AppError('forbidden');
+      if ((await supplier(client,workspace,owner)).builtin_bp) {
+        if (!active || !expected) throw new AppError('forbidden');
+        const ordinary = await client.query(`SELECT t.id FROM app_private.supplier_templates t
+          JOIN app_private.supplier_versions v ON (v.workspace_id,v.id)=(t.workspace_id,t.current_version_id)
+          WHERE t.workspace_id=$1 AND t.supplier_id=$2 AND t.id=$3 AND t.name=$4 AND ${ordinaryVersionSql}`,
+        [workspace,owner,id,name]);
+        if (!ordinary.rowCount) throw new AppError('forbidden');
+      }
       const args = [workspace,owner,id,name,active];
       const saved = expected === 0
         ? await client.query<{ current_version_id: string | null }>(`INSERT INTO app_private.supplier_templates
-            (workspace_id,supplier_id,id,name,active) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING current_version_id`,args)
+            (workspace_id,supplier_id,id,name,active)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING current_version_id`,args)
         : await client.query<{ current_version_id: string | null }>(`UPDATE app_private.supplier_templates
             SET name=$4,active=$5,revision=revision+1 WHERE workspace_id=$1 AND supplier_id=$2 AND id=$3 AND revision=$6
             RETURNING current_version_id`,[...args,expected]);
       if (!saved.rows[0]) throw new AppError('revision_conflict');
-      await advanceRouting(client,workspace,owner);
+      await advanceRouting(client,workspace,owner,active ? id : null);
       return { id,supplierId:owner,name,active,revision:expected+1,currentVersionId:saved.rows[0].current_version_id };
     });
   }

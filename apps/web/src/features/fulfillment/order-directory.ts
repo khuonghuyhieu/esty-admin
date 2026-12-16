@@ -1,5 +1,6 @@
 import type { DynamicClient, DynamicResult } from "./dynamic-client.ts";
 import type { OrderVersion } from "./order-projection.ts";
+import { checkLegacyVersion } from "./legacy-definition.ts";
 import type { RoutingSupplier } from "./supplier-routing.ts";
 
 export type OrderDirectory = { directory: RoutingSupplier[]; versions: Map<string, OrderVersion>; needsBp: boolean };
@@ -26,6 +27,7 @@ export async function loadOrderDirectory(client: Pick<DynamicClient, "directory"
           if (version.versionId !== versionId || version.supplierId !== supplier.id || version.templateId !== template.id
             || version.supplierRevision !== supplier.revision || version.templateRevision !== template.revision
             || version.definition.format !== template.format || versions.has(versionId)) throw new Error("Published version changed");
+          checkLegacyVersion(version);
           if ("renderer" in version.definition) {
             if (!supplier.builtinBp) throw new Error("Invalid built-in supplier");
             needsBp = true;
