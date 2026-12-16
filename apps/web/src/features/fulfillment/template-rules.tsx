@@ -1,12 +1,15 @@
+import { createContext, useContext, useId } from "react";
+import { fieldNames, fieldOrigin, isVariation, resultNames, validField, variationField, variationName } from "./template-lookups";
+import mapping from "./template-mapping.module.css";
 import { Button, Input, Select, Textarea } from "@/components/ui";
 import { fields, sampleFields, type Field, type Mapping, type Predicate, type SampleField } from "./supplier-setup";
 import styles from "./supplier-setup.module.css";
 
 function isInput(field: Field): field is SampleField {
-  return sampleFields.some(input => input === field);
+  return isVariation(field) || sampleFields.some(input => input === field);
 }
 const operations = {
-  source: "Source", fixed: "Fixed text", default: "Source with fallback", lookup: "Lookup", split: "Split", join: "Join", manual: "Manual entry", empty: "Intentional blank", if: "Conditional",
+  empty: "Leave blank", source: "Source", fixed: "Fixed text", default: "Source with fallback", lookup: "Lookup", split: "Split", join: "Join", manual: "Manual entry", if: "Conditional",
 };
 export const condition: Predicate = { field: "quantity", op: "present" };
 function initial(op: Mapping["op"]): Mapping {
@@ -21,8 +24,27 @@ function initial(op: Mapping["op"]): Mapping {
     default: return { op };
   }
 }
+export const VariationSuggestions = createContext<string | undefined>(undefined);
+
 function Source({ value, change, all }: { value: Field; change: (field: Field) => void; all?: boolean }) {
-  return <label>Field<Select value={value} onChange={e => change(e.target.value as Field)}>{(all ? fields : sampleFields).map(field => <option key={field}>{field}</option>)}</Select></label>;
+  const description = useId();
+  const list = useContext(VariationSuggestions);
+  const variation = isVariation(value);
+  const hint = variation && list ? "Choose a sample name or type the exact Etsy option name." : fieldOrigin(value);
+  return <div className={mapping.source}>
+    <label>Field<Select aria-describedby={description} title={hint} value={variation ? "variation" : value}
+      onChange={event => change(event.target.value === "variation" ? variationField("") : event.target.value as Field)}>
+      {(all ? fields : sampleFields).map(field => <option key={field} value={field}>{fieldNames[field]}</option>)}
+      <option value="variation">Variation</option>
+    </Select></label>
+    {variation && <label>Variation name<Input required autoComplete="off" list={list} placeholder="e.g. Pack"
+      defaultValue={variationName(value)} aria-describedby={description} onChange={event => {
+        const next = variationField(event.target.value);
+        event.target.setCustomValidity(validField(next) ? "" : "Enter 1–100 characters without control characters.");
+        change(next);
+      }} onBlur={event => { event.target.value = variationName(value); }} /></label>}
+    <span id={description} className={variation || value === "designFront" || value === "mockupFront" || value === "shipping" ? mapping.notice : undefined}>{hint}</span>
+  </div>;
 }
 export function Condition({ rule, change }: { rule: Predicate; change: (rule: Predicate) => void }) {
   return <div className={styles.row}>
@@ -32,15 +54,18 @@ export function Condition({ rule, change }: { rule: Predicate; change: (rule: Pr
     {rule.op === "in" && <label>Values, one per line<Textarea required value={rule.values.join("\n")} onChange={e => change({ ...rule, values: e.target.value.split("\n") })} /></label>}
   </div>;
 }
-export function Rule({ map, change, label, branch = false, choices }: { map?: Mapping; change: (map: Mapping) => void; label: string; branch?: boolean; choices?: string[] }) {
+export function Rule({ map, change, label, branch = false, choices }: {
+  map?: Mapping; change: (map: Mapping) => void; label: string; branch?: boolean; choices?: string[];
+}) {
   const list = map?.op === "lookup" ? map.keys : map?.op === "join" ? map.fields : [];
   function changeList(next: SampleField[]) {
     if (map?.op === "lookup") change({ ...map, keys: next });
     if (map?.op === "join") change({ ...map, fields: next });
   }
-  return <div className={styles.row}>
-    <label>{label}<Select required value={map?.op ?? ""} onChange={e => change(initial(e.target.value as Mapping["op"]))}>
-      <option disabled value="">Choose mapping</option>{Object.entries(operations).map(([op, name]) => branch && op === "if" ? null : <option key={op} value={op}>{name}</option>)}
+  const grouped = branch || map?.op === "lookup" || map?.op === "if";
+  return <div className={grouped ? mapping.rule : `${mapping.rule} ${mapping.simple}`}>
+    <label>{branch ? <span aria-hidden="true">Mapping</span> : label}<Select aria-label={branch ? label : undefined} value={map?.op ?? "empty"} onChange={e => change(initial(e.target.value as Mapping["op"]))}>
+      {Object.entries(operations).map(([op, name]) => branch && op === "if" ? null : <option key={op} value={op}>{name}</option>)}
     </Select></label>
     {map && "field" in map && <Source all={!branch && map.op === "source"} value={map.field} change={field => {
       if (map.op === "source" && !branch) change({ op: "source", field });
@@ -49,9 +74,44 @@ export function Rule({ map, change, label, branch = false, choices }: { map?: Ma
     {map && "value" in map && <label>{map.op === "fixed" ? "Value" : "Fallback"}{choices ? <Select required value={map.value} onChange={e => change({ ...map, value: e.target.value })}><option value="">Select value</option>{choices.map(value => <option key={value}>{value}</option>)}</Select> : <Input required maxLength={2048} value={map.value} onChange={e => change({ ...map, value: e.target.value })} />}</label>}
     {map && "separator" in map && <label>Separator<Input required={map.op === "split"} value={map.separator} onChange={e => change({ ...map, separator: e.target.value })} /></label>}
     {map?.op === "split" && <label>Part (from 0)<Input required type="number" min={0} value={map.index} onChange={e => change({ ...map, index: Number(e.target.value) })} /></label>}
-    {map?.op === "lookup" && <><label>Table<Input required value={map.table} onChange={e => change({ ...map, table: e.target.value })} /></label><label>Return field<Input required value={map.return} onChange={e => change({ ...map, return: e.target.value })} /></label></>}
-    {list.map((field, index) => <Source key={index} value={field} change={next => { if (isInput(next)) changeList(list.map((old, i) => i === index ? next : old)); }} />)}
-    {list.length > 0 && <><Button type="button" onClick={() => changeList([...list, "size"])}>Add field</Button><Button type="button" disabled={list.length === 1} onClick={() => changeList(list.slice(0, -1))}>Remove last</Button></>}
-    {map?.op === "if" && <><Condition rule={map.when} change={when => change({ ...map, when })} />{(["then", "else"] as const).map(key => <Rule key={key} label={key === "then" ? "Then" : "Otherwise"} branch choices={choices} map={map[key]} change={next => { if (next.op !== "if") change({ ...map, [key]: next }); }} />)}</>}
+    {map?.op === "lookup" && <>
+      <label>Return field<Select value={Object.hasOwn(resultNames, map.return) ? map.return : ""}
+        onChange={e => change({ ...map, return: e.target.value })}>
+        {Object.entries(resultNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        <option value="">Custom result</option>
+      </Select></label>
+      {!Object.hasOwn(resultNames, map.return) && <label>Result name<Input required maxLength={2048} value={map.return}
+        onChange={e => change({ ...map, return: e.target.value })} /></label>}
+      <details className={mapping.list}><summary>Lookup list: <strong>{map.table || "Unnamed"}</strong></summary>
+        <label>Table<Input maxLength={2048} value={map.table} onChange={e => change({ ...map, table: e.target.value })} /></label>
+        <p>Share a list for the same match fields. Use a different name for independent matches.</p>
+      </details>
+    </>}
+    {list.length > 0 && <div className={!branch || map?.op === "lookup" ? mapping.keys : styles.row}>
+      {list.map((field, index) => <Source key={index} value={field} change={next => {
+        if (isInput(next)) changeList(list.map((old, i) => i === index ? next : old));
+      }} />)}
+      <div className={mapping.actions}>
+        <Button type="button" onClick={() => changeList([...list, "size"])}>Add field</Button>
+        <Button type="button" disabled={list.length === 1} onClick={() => changeList(list.slice(0, -1))}>Remove last</Button>
+        {map?.op === "lookup" && <Button type="button" disabled={!map.table.trim()}
+          onClick={() => document.getElementById(`lookup-${map.table}`)?.focus()}>Edit matches</Button>}
+      </div>
+    </div>}
+    {map?.op === "if" && <>
+      <div role="group" aria-label="If" className={mapping.branch}>
+        <h3>If</h3>
+        <Condition rule={map.when} change={when => change({ ...map, when })} />
+      </div>
+      {(["then", "else"] as const).map(key => {
+        const title = key === "then" ? "Then" : "Otherwise";
+        return <div key={key} role="group" aria-label={title} className={mapping.branch}>
+          <h3>{title}</h3>
+          <Rule label={title} branch choices={choices} map={map[key]} change={next => {
+            if (next.op !== "if") change({ ...map, [key]: next });
+          }} />
+        </div>;
+      })}
+    </>}
   </div>;
 }

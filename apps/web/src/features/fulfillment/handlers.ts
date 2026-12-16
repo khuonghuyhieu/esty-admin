@@ -155,7 +155,7 @@ export async function handleFulfillmentRequest(request: Request,
         throw new SessionFailure(503, "upstream_unavailable");
       }
       if (upstream.status === 200 && typeof dynamic.output === "string") {
-        const file = await attachment(upstream, signal, name === "file" ? parts[1] : undefined);
+        const file = await attachment(upstream, signal, dynamic.output, parts[1], body);
         headers.set("content-disposition", `attachment; filename="${file.filename}"`);
         headers.set("cache-control", "private, no-store, no-transform");
         headers.set("content-type", file.type);

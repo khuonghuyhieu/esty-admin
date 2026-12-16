@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { syntheticWorkbook } from "../e2e/etsy-file-fixture";
+import { sheetControls } from "./sheet";
 
 for (const width of [1440, 390, 360]) {
   test(`mixed API and local file orders at ${width}`, async ({ page }, info) => {
@@ -10,40 +11,81 @@ for (const width of [1440, 390, 360]) {
     const button = (name: string) => page.getByRole("button", { name });
     const select = (name: string) => page.getByRole("combobox", { name });
     const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const { routing, actions, active, switchTo, picker, assignments } = sheetControls(page);
+    const shirts = "BurgerPrints / Shirts", posters = "Art House / Posters", cards = "Card Shop / Cards";
+    const items = routing.getByRole("table", { name: "Etsy items" });
+    await expect(items).toBeVisible();
+    await expect(routing.getByRole("table")).toHaveCount(1);
+    await expect(routing.getByRole("searchbox")).toHaveCount(1);
+    await expect(routing.getByRole("button", { name: /Assign suppliers/ })).toHaveCount(1);
+    await expect(picker).toHaveCount(0);
     await expect(button("Assign suppliers")).toBeDisabled();
-    for (const name of ["Tee", "Print", "Mug"]) await page.getByRole("checkbox", { name: new RegExp(name) }).check();
+    for (const name of ["Tee", "Print", "Mug", "Cap", "Pin", "Bag", "Set"]) await page.getByRole("checkbox", { name: new RegExp(name) }).check();
     await page.getByRole("searchbox").fill("Mug");
     await button("Assign suppliers").click();
-    await expect(page.getByText(/Inactive supplier/)).toBeVisible();
+    await expect(assignments).toBeVisible();
+    await expect(assignments.getByText(/Inactive supplier/)).toBeVisible();
+    await expect(items).not.toBeVisible();
     await expect(button("Review groups")).toBeDisabled();
     await fits();
     await page.screenshot({ path: info.outputPath(`orders-${width}.png`) });
-    const template = select("Template for 102");
-    await template.focus();
-    await page.keyboard.press("p");
-    await expect(template).toHaveValue("ART-Posters-1");
-    await page.keyboard.press("Tab");
-    await expect(button("Remove 102")).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(select("Supplier for 103")).toBeFocused();
+    await expect(assignments.getByRole("combobox", { name: /Template for|Supplier for 10[123]/ })).toHaveCount(0);
+    await expect(assignments.getByText(/Missing SKU suffix/)).toBeVisible();
+    await expect(assignments.getByText(/Not assigned to this shop/)).toBeVisible();
+    await expect(assignments.getByText(/No active template/)).toBeVisible();
+    await expect(assignments.getByText(/Unknown supplier/)).toBeVisible();
+    await expect(assignments.getByRole("link", { name: "Open Suppliers" })).toHaveAttribute("href", "/suppliers");
+    await expect(assignments.getByRole("combobox")).toHaveCount(2);
+    const unknown = select("Supplier for 104");
+    await expect(unknown.getByRole("option")).toHaveText(["Choose a supplier", "BurgerPrints (BP)", "Art House (ART)", "Card Shop (CARD)"]);
+    for (const id of [103, 106, 107]) await button(`Remove ${id}`).click();
+    await unknown.selectOption("BP");
+    await expect(assignments.getByRole("combobox")).toHaveCount(1);
+    const manual = select("Supplier for 105");
+    await manual.focus();
     await page.keyboard.press("b");
-    await expect(select("Supplier for 103")).toHaveValue("BP");
+    await expect(assignments).not.toBeVisible();
+    await switchTo(shirts, "CSV");
+    await expect(picker).toHaveValue("BP-Shirts-1");
+    await expect(unknown).toHaveValue("BP");
+    await button("Remove 104").click();
+    await expect(routing.getByRole("rowheader")).toHaveCount(2);
+    await expect(unknown).toHaveCount(0);
+    await expect(picker.getByRole("option")).toHaveText(["BurgerPrints / Shirts · CSV", "Art House / Posters · XLSX"]);
+    await switchTo(posters, "XLSX");
+    await expect(page.getByRole("textbox", { name: "SKU column 3 for 102" })).toHaveValue("PRINT-ART");
+    await switchTo(shirts, "CSV");
     const correction = page.getByRole("textbox", { name: "SKU column 3 for 101" });
     await correction.focus();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("Corrected");
-    await button("Review groups").click();
-    await expect(page.getByRole("region", { name: "BurgerPrints / Shirts", exact: true })).toContainText("2 items · 6 units");
-    await expect(page.getByRole("region", { name: "Art House / Posters", exact: true })).toContainText("Print × 1");
-    await expect(page.getByText(/Item 104/)).toHaveCount(0);
+    await switchTo(posters, "XLSX");
+    await switchTo(shirts, "CSV");
+    await expect(correction).toHaveValue("Corrected");
+    await actions.getByRole("button", { name: "Review groups (2)" }).click();
+    const shirtReview = await active(shirts, true);
+    await expect(shirtReview.getByRole("cell")).toHaveText(["101", "Corrected", "5", "TEE-bp", "105", "CAP", "1", "CAP"]);
+    await expect(actions).toContainText("2 groups · 3 items");
+    await expect(shirtReview.getByRole("rowheader")).toHaveText([/Tee/, /Cap/]);
+    await expect(shirtReview.getByRole("rowheader", { name: /Item 104/ })).toHaveCount(0);
+    const posterReview = await switchTo(posters, "XLSX", true);
+    await expect(posterReview.getByRole("cell")).toHaveText(["102", "PRINT-ART", "1", "PRINT-ART"]);
     await fits();
-    await expect(page.getByRole("cell", { name: "Corrected" })).toBeVisible();
     await page.screenshot({ path: info.outputPath(`consent-${width}.png`) });
-    await button("Back to assignments").click();
-    await select("Supplier for 103").selectOption("");
+    await button("Review and correct").press("Enter");
+    await active(posters);
+    await switchTo(shirts, "CSV");
+    await expect(correction).toHaveValue("Corrected");
+    await expect(routing.getByRole("rowheader").filter({ has: manual })).toHaveCount(1);
+    await expect(manual).toHaveValue("BP");
+    await manual.selectOption("");
     await expect(button("Review groups")).toBeDisabled();
-    await button("Remove 103").click();
+    await button("Remove 105").click();
     await expect(button("Review groups")).toBeEnabled();
+    await button("Select items").press("Enter");
+    await expect(items).toBeVisible();
+    await expect(page.getByRole("searchbox")).toHaveValue("Mug");
+    await expect(items.getByRole("checkbox", { name: /Mug/ })).not.toBeChecked();
     await button("Import file").click();
     const requests: string[] = [];
     page.on("request", request => { if (request.method() !== "GET" || request.url().includes("/api/")) requests.push(request.url()); });
@@ -51,23 +93,69 @@ for (const width of [1440, 390, 360]) {
       name: "sample.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       buffer: Buffer.from(syntheticWorkbook([
         ["09/03/2026", "Local Tee", 5, "TEE-BP", "9223372036854775807", "8042"],
-        ["09/03/2026", "Local Print", 1, "PRINT-ART", "102", "8042"],
+        ["09/03/2026", "Local Print", 1, "PRINT-CARD", "102", "8042"],
       ])),
     } : { name: "sample.csv", mimeType: "text/csv", buffer: Buffer.from(
-      "Order ID,Transaction ID,Item Name,Quantity,Sale Date,SKU\n8042,9223372036854775807,Local Tee,5,09/03/2026,TEE-BP\n8042,102,Local Print,1,09/03/2026,PRINT-ART") });
+      "Order ID,Transaction ID,Item Name,Quantity,Sale Date,SKU\n8042,9223372036854775807,Local Tee,5,09/03/2026,TEE-BP\n8042,102,Local Print,1,09/03/2026,PRINT-CARD") });
     for (const name of [/Local Tee/, /Local Print/]) await page.getByRole("checkbox", { name }).check();
     await button("Assign suppliers").click();
-    await expect(template).toHaveValue("");
-    await template.selectOption("ART-Cards-1");
+    await expect(assignments).not.toBeVisible();
+    await switchTo(cards, "CSV");
+    await expect(picker).toHaveValue("CARD-Cards-1");
     const local = page.getByRole("textbox", { name: "SKU column 3 for 9223372036854775807" });
-    await local.fill("=unsafe");
+    const print = page.getByRole("textbox", { name: "SKU column 3 for 102" });
+    await expect(print).toHaveValue("PRINT-CARD");
+    await expect(routing.getByRole("textbox", { name: /Item column 2|Units column 4/ })).toHaveCount(0);
+    await print.clear();
+    await expect(routing.getByText("Required", { exact: true })).toBeVisible();
     await expect(button("Review groups")).toBeDisabled();
-    await button("First correction").click();
+    await print.fill("Outside list");
+    await expect(routing.getByText("Choose: PRINT-CARD, Print correction", { exact: true })).toBeVisible();
+    await expect(button("Review groups")).toBeDisabled();
+    await print.fill("Print correction");
+    await switchTo(shirts, "CSV");
+    await local.fill("=unsafe");
+    await expect(local).toHaveAttribute("aria-invalid", "true");
+    await switchTo(cards, "CSV");
+    await expect(print).toHaveValue("Print correction");
+    await expect(picker.getByRole("option", { name: /BurgerPrints.*Needs correction/ })).toHaveCount(1);
+    await expect(button("Review groups")).toBeDisabled();
+    await actions.getByRole("button", { name: "First correction" }).press("Enter");
     await expect(local).toBeFocused();
+    await expect(local).toHaveValue("=unsafe");
     await local.fill("Corrected");
+    await expect(picker.getByRole("option", { name: /Needs correction/ })).toHaveCount(0);
+    await expect(assignments).not.toBeVisible();
+    await expect(routing.getByRole("rowheader").getByRole("combobox")).toHaveCount(0);
+    await switchTo(cards, "CSV");
+    await expect(print).toHaveValue("Print correction");
     await button("Review groups").click();
-    await expect(page.getByRole("region", { name: "BurgerPrints / Shirts", exact: true })).toContainText("Item 9223372036854775807");
-    await expect(page.getByRole("region", { name: "Art House / Cards", exact: true })).toContainText("Local Print");
+    const cardReview = await active(cards, true);
+    await expect(cardReview.getByRole("cell")).toHaveText(["102", "Print correction", "1", "PRINT-CARD"]);
+    await expect(routing.getByText(/Only selected final rows/)).toBeVisible();
+    await expect(cardReview.getByRole("rowheader")).toContainText("Local Print");
+    await expect(cardReview.getByRole("rowheader", { name: /Local Tee/ })).toHaveCount(0);
+    await expect(actions).toContainText("2 groups · 2 items");
+    await page.keyboard.press("Escape");
+    await active(cards);
+    await expect(print).toHaveValue("Print correction");
+    await button("Review groups").click();
+    await active(cards, true);
+    await expect(actions.getByRole("checkbox")).toHaveCount(0);
+    const final = await switchTo(shirts, "CSV", true);
+    const headers = final.getByRole("columnheader");
+    await expect(headers).toHaveCount(5);
+    await expect(headers.nth(1)).toHaveAccessibleName("Item");
+    await expect(headers.nth(1)).toContainText("B");
+    await expect(headers.nth(2)).toHaveAccessibleName("SKU");
+    await expect(headers.nth(2)).toContainText("C");
+    await expect(headers.nth(3)).toHaveAccessibleName("Units");
+    await expect(headers.nth(4)).toHaveAccessibleName("SKU");
+    await expect(headers.nth(4)).toContainText("E");
+    await button("Show all columns").click();
+    await expect(headers).toHaveCount(6);
+    await expect(headers.nth(1)).toContainText("A");
+    await expect(final.getByRole("cell")).toHaveText(["", "9223372036854775807", "Corrected", "5", "TEE-BP"]);
     await fits();
     expect(requests).toEqual([]);
     if (width < 500) {
@@ -76,18 +164,18 @@ for (const width of [1440, 390, 360]) {
       await page.keyboard.press("ArrowRight");
       await expect.poll(() => sheet.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
     }
-    await expect(button("Save files")).toBeDisabled();
-    await page.getByRole("checkbox", { name: /Confirm all/ }).check();
-    await button("Save files").click();
+    await expect(button("Save files")).toBeEnabled();
+    await actions.getByRole("button", { name: "Save files" }).click();
     const downloaded = page.waitForEvent("download");
     await button("Download all").click();
     const zip = unzipSync(await readFile(await (await downloaded).path()));
     expect(Object.values(zip).map(bytes => strFromU8(bytes))).toEqual([
       ",Item,SKU,Units,SKU\r\n,9223372036854775807,Corrected,5,TEE-BP\r\n",
-      ",Item,SKU,Units,SKU\r\n,102,PRINT-ART,1,PRINT-ART\r\n",
+      ",Item,SKU,Units,SKU\r\n,102,Print correction,1,PRINT-CARD\r\n",
     ]);
-    await button("Original files").click();
-    await expect(page.getByRole("table", { name: "Original exports" }).getByRole("row")).toHaveCount(3);
+    await expect(button("Download file 1")).toBeVisible();
+    await expect(button("Download file 2")).toBeVisible();
+    await expect(page.getByText(/Operation |group-\d/)).toHaveCount(0);
     await fits();
   });
 }
@@ -105,9 +193,9 @@ test("five timed ten-line selections across two suppliers", async ({ page }) => 
     const start = Date.now();
     for (const box of await boxes.all()) await box.check();
     await page.getByRole("button", { name: "Assign suppliers" }).click();
-    for (const select of await page.getByRole("combobox", { name: /Template for 10[2468]|Template for 110/ }).all()) await select.selectOption("ART-Cards-1");
+    await expect(page.getByRole("combobox", { name: /Template for|Supplier for/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Review groups" }).click();
-    await page.getByRole("checkbox", { name: "Confirm all 2 groups · 10 items" }).check();
+    await expect(page.getByRole("group", { name: "Sheet actions" })).toContainText("2 groups · 10 items");
     await page.getByRole("button", { name: "Save files" }).click();
     await expect(page.getByRole("button", { name: "Download all (2)" })).toBeVisible();
     times.push(Date.now() - start);
@@ -129,10 +217,10 @@ for (const mode of ["partial", "lost", "pending", "corrupt", "mixed"]) {
     const mixed = mode === "partial" || mode === "mixed";
     if (mixed) await page.getByRole("checkbox", { name: /Print/ }).check();
     await button("Assign suppliers").click();
-    if (mixed) await page.getByRole("combobox", { name: "Template for 102" }).selectOption("ART-Posters-1");
+    await expect(page.getByRole("combobox", { name: /Template for|Supplier for/ })).toHaveCount(0);
     const confirm = async () => {
       await button("Review groups").click();
-      await page.getByRole("checkbox", { name: /Confirm all/ }).check();
+      await expect(page.getByRole("group", { name: "Sheet actions" }).getByRole("checkbox")).toHaveCount(0);
       await button("Save files").click();
     };
     await confirm();
@@ -150,18 +238,24 @@ for (const mode of ["partial", "lost", "pending", "corrupt", "mixed"]) {
     } else if (mode === "pending") {
       await button("Check status").click();
       await expect(button("Continue same save")).toBeVisible();
-      await button("Close pending group-1").click();
-      await expect(button("Review failed group-1")).toBeVisible();
+      await button("Close pending file 1").click();
+      await expect(page.getByRole("alert").filter({ hasText: "Could not save file 1." })).toBeVisible();
+      await expect(button("Retry file 1")).toBeVisible();
       expect(await page.evaluate(() => Object.values(sessionStorage))).toEqual([]);
       expect(submissions).toHaveLength(1);
     } else if (mode === "corrupt") {
       await expect(page.getByText(/Download incomplete/)).toBeVisible();
-      await button("Download group-1").click();
+      await button("Download file 1").click();
       await expect(page.getByText(/Download incomplete/)).toBeVisible();
       expect(submissions).toHaveLength(1);
     } else if (mode === "partial") {
       await expect(page.getByText("1 unsaved groups omitted.")).toBeVisible();
-      await button("Review failed group-2").click();
+      await expect(page.getByRole("alert").filter({ hasText: "Could not save file 2." })).toBeVisible();
+      await button("Retry file 2").click();
+      await expect(page.getByRole("table", { name: "Art House / Posters sheet" })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Remove / })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /New selection|Start another export/ })).toHaveCount(0);
+      expect(submissions).toHaveLength(1);
       const downloaded = page.waitForEvent("download");
       await confirm();
       expect((await downloaded).suggestedFilename()).toMatch(/\.xlsx$/);

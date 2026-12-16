@@ -44,7 +44,7 @@ export function boundedWorkbookParts(buffer: ArrayBuffer): Record<string, Uint8A
   return checked;
 }
 
-export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySet<string>): Promise<EtsyFile> {
+export async function readEtsyWorkbookRows(buffer: ArrayBuffer) {
   const checked = boundedWorkbookParts(buffer);
   for (const [path, content] of Object.entries(checked)) {
     if (!path.endsWith(".xml") && !path.endsWith(".rels")) continue;
@@ -64,6 +64,9 @@ export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySe
     }
   }
   const safe = zipSync(checked, { level: 0 });
-  const rows = await readSheet<{ numeric: string }>(safe.buffer.slice(safe.byteOffset, safe.byteOffset + safe.byteLength) as ArrayBuffer, { trim: false, parseNumber: numeric => ({ numeric }) });
-  return normalizeEtsyRows("xlsx", rows, labels);
+  return readSheet<{ numeric: string }>(safe.buffer.slice(safe.byteOffset, safe.byteOffset + safe.byteLength) as ArrayBuffer, { trim: false, parseNumber: numeric => ({ numeric }) });
+}
+
+export async function parseEtsyWorkbook(buffer: ArrayBuffer, labels?: ReadonlySet<string>): Promise<EtsyFile> {
+  return normalizeEtsyRows("xlsx", await readEtsyWorkbookRows(buffer), labels);
 }

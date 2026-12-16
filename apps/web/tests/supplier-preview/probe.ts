@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { installSession } from "./session";
-import { FulfillmentFixture } from "../e2e/fulfillment-fixture";
+import { layout } from "../e2e/fulfillment-fixture";
 import type { DynamicResult } from "../../src/features/fulfillment/dynamic-client";
 import { strict as assert } from "node:assert";
 import type { Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
-import type { Definition, Draft, SetupPort, Supplier, Template } from "../../src/features/fulfillment/supplier-setup";
+import type { Definition, SetupPort, Supplier, Template } from "../../src/features/fulfillment/supplier-setup";
 
 function xml(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -35,36 +35,30 @@ export function workbook(rows: string[][], input = false, name = "Supplier") {
 
 export async function installProbe(page: Page, member = false) {
   const auth = await installSession(page, member);
-  const legacy = new FulfillmentFixture();
-  legacy.assignment.shopId = "71";
+  const builtinId = randomUUID(), builtinTemplate = randomUUID(), seed = randomUUID();
   await page.route("**/api/app/integrations/etsy", route => route.fulfill({ json: {
     connectionId: randomUUID(), state: "active", revision: 1, shopId: "71", etsyUserId: "72",
     verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null,
   } }));
   // Load in Playwright's Node runtime, not the ES2017 web compilation graph.
   const api = "../../../api/src/fulfillment";
-  const { normalizedDefinition, renderSample } = await import(`${api}/management-definition.ts`);
+  const { normalizedDefinition, renderExample } = await import(`${api}/management-definition.ts`);
   const { renderXlsx } = await import(`${api}/render.ts`);
-  const { diffTemplateDraft, templateDigest } = await import(`${api}/template-versions.ts`);
+  const { templateDigest } = await import(`${api}/template-versions.ts`);
   const suppliers = new Map<string, Supplier>();
-  const templates = new Map<string, { supplierId: string; template: Template; draftId?: string }>();
+  const templates = new Map<string, { supplierId: string; template: Template }>();
   const versions = new Map<string, Definition>();
-  const drafts = new Map<string, {
-    supplierId: string; templateId: string; base: string | null;
-    draft: Draft; definition: Definition; receipts: Set<string>;
-  }>();
-  function resolveDraft(id: string, revision: number) {
-    const state = drafts.get(id);
-    assert.ok(state, "Unknown or published draft");
-    const binding = templates.get(state.templateId);
-    assert.ok(binding && binding.supplierId === state.supplierId && binding.draftId === id, "Wrong template");
-    const { template } = binding;
-    assert.equal(template.currentVersionId, state.base, "Stale version");
-    assert.equal(template.draftRevision, revision, "Stale revision");
-    assert.equal(state.draft.revision, revision, "Stale draft");
-    return { state, binding, template };
+  const classic: Template = { id: builtinTemplate, name: "Classic", active: true, revision: 1, currentVersionId: seed, format: "csv" };
+  templates.set(builtinTemplate, { supplierId: builtinId, template: classic });
+  suppliers.set(builtinId, { id: builtinId, name: "BurgerPrints", code: "BP", active: true, revision: 1,
+    builtinBp: true, assignments: { "71": { enabled: true, revision: 1 } }, templates: [classic] });
+  function deactivateOthers(supplier: Supplier, id: string) {
+    for (const item of supplier.templates) if (item.id !== id && item.active) {
+      item.active = false;
+      item.revision++;
+    }
   }
-  const probe: Omit<SetupPort, "directory" | "test" | "version"> & { version(id: string): Promise<Definition> } = {
+  const probe: Omit<SetupPort, "directory" | "downloadExample" | "version"> & { version(id: string): Promise<Definition> } = {
     async supplier(id, input) {
       const old = suppliers.get(id);
       assert.equal(input.expectedRevision, old?.revision ?? 0, "Stale supplier");
@@ -80,70 +74,45 @@ export async function installProbe(page: Page, member = false) {
       supplier.assignments[shop] = { enabled: input.enabled, revision: input.expectedRevision + 1 };
       return { supplierId: id, shopId: shop, ...supplier.assignments[shop] };
     },
-    async template(supplierId, id, input) {
+    async activate(supplierId, input) {
+      const supplier = suppliers.get(supplierId);
+      const template = supplier?.templates.find(item => item.id === input.id);
+      assert.ok(supplier && template?.currentVersionId && template.currentVersionId !== seed);
+      assert.equal(input.revision, template.revision, "Stale revision");
+      assert.equal(input.name, template.name);
+      deactivateOthers(supplier, input.id);
+      template.active = true;
+      template.revision++;
+    },
+    async saveVersion(supplierId, id, input) {
       const supplier = suppliers.get(supplierId);
       assert.ok(supplier);
       const old = templates.get(id);
       assert.ok(!old || old.supplierId === supplierId, "Wrong supplier");
-      assert.equal(input.expectedRevision, old?.template.revision ?? 0);
-      const { expectedRevision, ...fields } = input;
-      const saved = { id, ...fields, revision: expectedRevision + 1, currentVersionId: old?.template.currentVersionId ?? null };
-      const template = { ...saved, draftRevision: old?.template.draftRevision ?? 0 };
-      templates.set(id, { supplierId, template, draftId: old?.draftId });
+      assert.equal(input.expectedRevision, old?.template.revision ?? 0, "Stale revision");
+      assert.equal(input.baseVersionId, old?.template.currentVersionId ?? null, "Stale version");
+      const versionId = randomUUID();
+      const { definition } = normalizedDefinition(input.definition, versionId);
+      const template: Template = {
+        id, name: input.name ?? old?.template.name ?? `Template ${supplier.templates.length + 1}`,
+        revision: input.expectedRevision + 1, active: true, currentVersionId: versionId, format: definition.format,
+      };
+      deactivateOthers(supplier, id);
+      versions.set(versionId, definition);
+      templates.set(id, { supplierId, template });
       supplier.templates = [...supplier.templates.filter(entry => entry.id !== id), template];
-      return { supplierId, ...saved };
+      return { versionId, revision: template.revision, digest: templateDigest(definition) };
     },
     async version(id) {
       const version = versions.get(id);
       assert.ok(version);
       return version;
     },
-    async draft(templateId, input) {
-      const binding = templates.get(templateId);
-      assert.ok(binding);
-      const { template, supplierId } = binding;
-      assert.equal(input.expectedRevision, template.draftRevision, "Stale revision");
-      assert.equal(input.baseVersionId, template.currentVersionId, "Stale version");
-      assert.equal(input.mappingsConfirmed, true);
-      assert.deepEqual(Object.keys(input).sort(), ["baseVersionId", "definition", "expectedRevision", "mappingsConfirmed"]);
-      const draftId = binding.draftId ?? randomUUID();
-      const { definition } = normalizedDefinition(input.definition, draftId);
-      const previous = template.currentVersionId ? versions.get(template.currentVersionId) : null;
-      const draft: Draft = { draftId, revision: template.draftRevision + 1, digest: templateDigest(definition), diff: diffTemplateDraft(previous, definition), issues: [] };
-      template.draftRevision = draft.revision;
-      binding.draftId = draftId;
-      drafts.set(draftId, { supplierId, templateId, base: template.currentVersionId, definition, draft, receipts: new Set() });
-      return draft;
-    },
-    async publish(id, input) {
-      const { state, binding, template } = resolveDraft(id, input.expectedRevision);
-      assert.equal(input.expectedCurrentVersionId, state.base, "Stale version");
-      assert.ok(state.receipts.has(input.testReceipt), "Invalid receipt");
-      assert.ok(input.acceptDiff && input.acknowledgeDownload);
-      const versionId = randomUUID();
-      versions.set(versionId, state.definition);
-      template.currentVersionId = versionId;
-      template.digest = state.draft.digest;
-      template.draftRevision = 0;
-      template.revision++;
-      drafts.delete(id);
-      delete binding.draftId;
-      return { versionId, revision: template.revision, digest: state.draft.digest };
-    },
   };
-  async function download(id: string, input: Parameters<SetupPort["test"]>[1]) {
-    const { state } = resolveDraft(id, input.expectedRevision);
-    assert.equal(input.sample, "synthetic-order");
-    const attachment = renderSample(id, normalizedDefinition(state.definition, id), input.sampleValues, renderXlsx);
-    const receipt = randomUUID();
-    state.receipts.add(receipt);
-    return { ...attachment, receipt };
-  }
   await page.route("**/api/app/fulfillment/**", async route => {
     const request = route.request(), url = new URL(request.url());
     const [resource, id, action, target] = url.pathname.split("/").slice(4);
     const method = request.method();
-    if (resource === "suppliers") return route.fulfill(await legacy.respond(request.url(), method, request.postDataJSON()));
     assert.equal(request.headers()["x-session-generation"], auth.generation);
     const body = request.postDataJSON();
     if (method !== "GET") {
@@ -154,17 +123,20 @@ export async function installProbe(page: Page, member = false) {
     const json = (value: unknown) => route.fulfill({ status: 200, json: value });
     try {
       if (method === "GET" && resource === "directory") {
-        assert.equal(url.searchParams.get("shopId"), "71");
+        const shop = url.searchParams.get("shopId");
+        assert.ok(shop === null || shop === "71");
         assert.equal(url.searchParams.get("view"), "management");
         const rows = Array.from(suppliers.values(), ({ assignments, templates, ...row }) => ({
-          ...row, builtinBp: false, assignment: assignments["71"] ?? { enabled: false, revision: 0 },
-          templates: templates.map(({ id, name, revision, active, currentVersionId, draftRevision }) => ({
-            id, name, revision, active, currentVersionId, draftRevision, format: currentVersionId ? versions.get(currentVersionId)?.format : null,
-          })),
+          ...row, builtinBp: !!row.builtinBp, assignment: (shop ? assignments[shop] : undefined) ?? { enabled: false, revision: 0 },
+          templates: templates.map(template => ({ ...template, draftRevision: 0 })),
         }));
         return json({ suppliers: rows, nextCursor: null });
       }
       if (method === "GET" && resource === "versions") {
+        if (id === seed) return json({ versionId: seed, templateId: builtinTemplate, supplierId: builtinId,
+          templateRevision: 1, supplierRevision: 1, configurationRevision: 0, digest: "a".repeat(64),
+          definition: { language: 1, format: "csv", renderer: "bp-v1", headers: layout.headers, positions: Object.values(layout.positions) },
+        } satisfies DynamicResult<"version">);
         const definition = await probe.version(id);
         const binding = [...templates.values()].find(entry => entry.template.currentVersionId === id)!;
         return json({ versionId: id, templateId: binding.template.id, supplierId: binding.supplierId,
@@ -173,18 +145,24 @@ export async function installProbe(page: Page, member = false) {
       }
       if (method === "PUT" && resource === "directory") {
         if (action === "shops") return json(await probe.assign(id, target, body));
-        if (action === "templates") return json(await probe.template(id, target, body));
+        if (action === "templates" && url.pathname.endsWith("/version")) return json(await probe.saveVersion(id, target, body));
+        if (action === "templates") {
+          const binding = templates.get(target);
+          assert.ok(binding && binding.supplierId === id);
+          const template = binding.template;
+          assert.deepEqual(body, { name: template.name, active: true, expectedRevision: body.expectedRevision });
+          await probe.activate(id, { ...template, revision: body.expectedRevision });
+          const { name, active, revision, currentVersionId } = template;
+          return json({ supplierId: id, id: target, name, active, revision, currentVersionId });
+        }
         if (!action) return json(await probe.supplier(id, body));
       }
-      if (method === "PUT" && resource === "templates" && action === "draft") return json(await probe.draft(id, body));
-      if (method === "POST" && resource === "template-drafts") {
-        if (action === "publish") return json(await probe.publish(id, body));
-        if (action === "test") {
-          const result = await download(id, body);
-          return route.fulfill({ status: 200, body: result.bytes, contentType: result.contentType,
-            headers: { "X-Test-Receipt": result.receipt, "Content-Disposition": `attachment; filename="${result.filename}"`,
-              "Content-Length": String(result.bytes.length), "X-Content-SHA256": createHash("sha256").update(result.bytes).digest("hex") } });
-        }
+      if (method === "POST" && resource === "templates" && id === "example") {
+        assert.deepEqual(Object.keys(body), ["definition"]);
+        const result = renderExample(body.definition, renderXlsx);
+        return route.fulfill({ status: 200, body: result.bytes, contentType: result.contentType,
+          headers: { "Content-Disposition": `attachment; filename="${result.filename}"`,
+            "Content-Length": String(result.bytes.length), "X-Content-SHA256": createHash("sha256").update(result.bytes).digest("hex") } });
       }
       throw new Error("Unexpected setup request");
     } catch (error) {
@@ -197,5 +175,13 @@ export async function installProbe(page: Page, member = false) {
       throw error;
     }
   });
-  return { ...probe, download };
+  return { ...probe, seedAmbiguous(supplierId: string, placeholder: boolean) {
+    const supplier = suppliers.get(supplierId);
+    assert.ok(supplier && supplier.templates.length > 1);
+    for (const item of supplier.templates) item.active = true;
+    if (placeholder) {
+      supplier.templates[1].currentVersionId = null;
+      supplier.templates[1].format = null;
+    }
+  } };
 }

@@ -1,12 +1,11 @@
 import type { FileItem } from "./etsy-file.ts";
-import { fileReviewRows } from "./file-review.ts";
-import { fields, purchasedField, editKey, type Configuration } from "./model.ts";
+import { isVariationField, namedVariations, type VariationField } from "./etsy-variations.ts";
 import type { OrderLine } from "./order-routing.ts";
 
 type Protected = "receiptId" | "transactionId" | "quantity";
-type Field = "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront";
-type Facts = Record<Protected, string> & Partial<Record<Field, string>>;
-type Predicate = { field: keyof Facts } & ({ op: "present" } | { op: "eq"; value: string } | { op: "in"; values: readonly string[] });
+type Field = "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront" | VariationField;
+type Facts = Record<Protected, string> & Partial<Record<Field, string>> & { duplicateFields?: VariationField[] };
+type Predicate = { field: Field | Protected } & ({ op: "present" } | { op: "eq"; value: string } | { op: "in"; values: readonly string[] });
 type Leaf = { op: "source"; field: Field } | { op: "fixed"; value: string } | { op: "default"; field: Field; value: string }
   | { op: "lookup"; table: string; keys: readonly Field[]; return: string } | { op: "split"; field: Field; separator: string; index: number }
   | { op: "join"; fields: readonly Field[]; separator: string } | { op: "manual" | "empty" };
@@ -19,37 +18,36 @@ export type OrderDefinition = {
   language: 1; format: "csv" | "xlsx"; columns: readonly Column[];
   lookups: Readonly<Record<string, readonly Readonly<Record<string, string>>[]>>;
 };
-export type Cell = { value: string; editable: boolean; issue?: string; shared?: boolean };
-export type BpDefinition = { language: 1; renderer: "bp-v1"; format: "csv"; headers: readonly string[]; positions: readonly number[] };
-export type OrderVersion = { configurationRevision: number; templateRevision: number; definition: OrderDefinition | BpDefinition };
+export type Cell = { value: string; editable: boolean; issue?: string };
+export type OrderVersion = { configurationRevision: number; templateRevision: number; definition: OrderDefinition };
 
-export function projectBp(definition: BpDefinition, line: OrderLine, changes: ReadonlyMap<number, string>, config?: Configuration): Cell[] {
-  const overrides: Record<string, string> = {};
-  for (const [i, field] of fields.entries()) {
-    const value = changes.get(definition.positions[i]);
-    if (value !== undefined && !purchasedField(field.key)) overrides[editKey(line, field)] = value;
-  }
-  const local = "format" in line && config ? fileReviewRows([line as FileItem], config, overrides)[0] : undefined;
-  const initial = { A: line.receiptId, C: String(line.quantity), D: line.title, F: line.sku, AS: line.transactionId };
-  const cells: Cell[] = definition.headers.map(() => ({ value: "", editable: false }));
-  for (const [i, field] of fields.entries()) {
-    const position = definition.positions[i];
-    const cell = local?.cells[field.key];
-    const value = cell?.value ?? overrides[editKey(line, field)] ?? initial[field.key as keyof typeof initial] ?? "";
-    cells[position - 1] = { value, editable: !purchasedField(field.key), shared: field.shared, issue: cell?.issue };
-  }
-  return cells;
+function purchased(field: Field | Protected): field is Protected {
+  return field === "receiptId" || field === "transactionId" || field === "quantity";
 }
+
+// Only an explicit purchased source binds an output cell to the original line.
+export function matchesPurchase(definition: OrderVersion["definition"], line: OrderLine, values: readonly string[]) {
+  return definition.columns.every(({ position, map }) => map.op !== "source" || !purchased(map.field)
+    || values[position - 1] === String(line[map.field]));
+}
+
 export type Edit = { transactionId: string; versionId: string; position: number; value: string };
 
 export function orderFacts(line: OrderLine): Facts {
   const { receiptId, transactionId, quantity, sku, title, variants } = line;
-  const shipping = (line as Partial<FileItem>).shipping;
+  const file = line as Partial<FileItem>;
+  const shipping = file.shipping;
   const option = (pattern: RegExp) => variants.find(v => pattern.test(v.option.trim()))?.value;
-  return { receiptId, transactionId, quantity: String(quantity), sku, title, product: option(/^product$/i),
+  const facts: Facts = { receiptId, transactionId, quantity: String(quantity), sku, title, product: option(/^product$/i),
     size: option(/^sizes?$/i), color: option(/^colou?rs?$/i), shipping: line.shippingMethod ?? undefined,
     recipient: shipping?.name, address1: shipping?.firstLine, address2: shipping?.secondLine,
     city: shipping?.city, region: shipping?.state, postalCode: shipping?.postalCode, country: shipping?.countryCode };
+  const named = file.namedVariations ?? (variants.length ? namedVariations(variants) : undefined);
+  if (named) {
+    for (const pair of named.variants) facts[`variation:${pair.option}`] = pair.value;
+    if (named.duplicates.length) facts.duplicateFields = named.duplicates.map<VariationField>(label => `variation:${label}`);
+  }
+  return facts;
 }
 
 function matches(rule: Predicate, facts: Facts) {
@@ -57,14 +55,21 @@ function matches(rule: Predicate, facts: Facts) {
   return value !== undefined && (rule.op === "present" || (rule.op === "eq" ? value === rule.value : rule.values.includes(value)));
 }
 
+function duplicate(facts: Facts, field: Field | Protected) {
+  return !!facts.duplicateFields && isVariationField(field) && facts.duplicateFields.includes(field);
+}
+
 function evaluate(map: Exclude<Column["map"], { op: "if" }>, facts: Facts, definition: OrderDefinition) {
+  if ("field" in map && duplicate(facts, map.field)) return undefined;
   switch (map.op) {
     case "source": return facts[map.field] ?? "";
     case "fixed": return map.value;
     case "default": return facts[map.field] || map.value;
     case "lookup": return definition.lookups[map.table].find(row => map.keys.every(key => row[key].trim() === facts[key]?.trim()))?.[map.return];
     case "split": return facts[map.field]?.split(map.separator)[map.index];
-    case "join": return map.fields.map(key => facts[key]).filter(Boolean).join(map.separator);
+    case "join":
+      if (map.fields.some(key => duplicate(facts, key))) return undefined;
+      return map.fields.map(key => facts[key]).filter(Boolean).join(map.separator);
     case "empty": return "";
     case "manual": return undefined;
   }
@@ -89,9 +94,11 @@ function issue(value: string | undefined, column: Column, facts: Facts, format: 
 export function projectOrder(definition: OrderDefinition, facts: Facts, edits: ReadonlyMap<number, string>): Cell[] {
   return definition.columns.map(column => {
     const rule = column.map;
-    const map = rule.op === "if" ? matches(rule.when, facts) ? rule.then : rule.else : rule;
-    const editable = column.editable !== false && map.op !== "empty" && !(map.op === "source" && ["receiptId", "transactionId", "quantity"].includes(map.field));
-    const value = (editable ? edits.get(column.position) : undefined) ?? evaluate(map, facts, definition);
+    const map = rule.op !== "if" ? rule : duplicate(facts, rule.when.field) ? undefined
+      : matches(rule.when, facts) ? rule.then : rule.else;
+    const editable = column.editable !== false && map?.op !== "empty" && !(map?.op === "source" && purchased(map.field));
+    const override = editable ? edits.get(column.position) : undefined;
+    const value = override ?? (map && evaluate(map, facts, definition));
     return { value: value ?? "", editable, issue: issue(value, column, facts, definition.format) };
   });
 }

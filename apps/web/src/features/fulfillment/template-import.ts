@@ -9,7 +9,6 @@ export interface TemplateSelection {
   last: number;
   width: number;
   excluded: number[];
-  approveOmissions: boolean;
 }
 
 const sources = ["receiptId", "transactionId", "quantity", "sku", "title", "product", "size", "color", "recipient", "address1", "address2", "city", "region", "postalCode", "country", "shipping", "designFront", "mockupFront"] as const;
@@ -83,7 +82,7 @@ function review(sheet: Sheet, selection: TemplateSelection, aliases: TemplateAli
   });
   const omissions = sheet.name === null ? [] : ["Spreadsheet styling and controls are not copied. Literal dropdown choices become review and save constraints."];
   if (omitted.length) omissions.push("Excluded formulas, errors and validations are not copied.");
-  return { columns, omitted, omissions, needsApproval: omissions.length > 0 && selection.approveOmissions !== true };
+  return { columns, omitted, omissions };
 }
 
 // First pass lists sheet bounds and findings. Only a selected, safe header can

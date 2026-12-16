@@ -1,14 +1,15 @@
 import { endpoints, errorCode, matchRoute, validQuery, validResult, type Input, type Name } from "./dynamic-contract.ts";
 import { object, text, type Value } from "./dynamic-shape.ts";
 import { attachment, DynamicFailure, readJson, serialize } from "./dynamic-transport.ts";
+import { scheduledRequest } from "./request-budget.ts";
 
 export { DynamicFailure } from "./dynamic-transport.ts";
-type Args<K extends Name> = K extends "directory" ? [shopId: string, cursor?: string, limit?: number, view?: "management"]
+type Args<K extends Name> = K extends "directory" ? [shopId: string | undefined, cursor?: string, limit?: number, view?: "management"]
   : K extends "outputs" | "operations" ? [shopId: string, cursor?: string, limit?: number]
   : K extends "file" ? [id: string, expectedSha256?: string]
-  : K extends "putAssignment" | "putTemplate" ? [supplierId: string, targetId: string, body: Input<K>]
+  : K extends "putAssignment" | "putTemplate" | "saveVersion" ? [supplierId: string, targetId: string, body: Input<K>]
   : K extends "closeGroup" | "closeUnseen" ? [id: string, targetId: string]
-  : K extends "createRun" | "submit" ? [body: Input<K>]
+  : K extends "createRun" | "submit" | "downloadExample" ? [body: Input<K>]
   : K extends "issueKey" ? [shopId: string]
   : Input<K> extends never ? [id: string] : [id: string, body: Input<K>];
 export type DynamicClient = { [K in Name]: (...args: Args<K>) => Promise<DynamicResult<K>> } & {
@@ -16,14 +17,15 @@ export type DynamicClient = { [K in Name]: (...args: Args<K>) => Promise<Dynamic
 };
 export type DynamicInput<K extends Name> = Input<K>;
 type FileResult = { blob: Blob; filename: string; sha256: string };
-export type DynamicResult<K extends Name> = K extends "testDraft" ? FileResult & { receipt: string } : K extends "file" ? FileResult : Value<(typeof endpoints)[K]["output"]>;
+export type DynamicResult<K extends Name> = K extends "testDraft" ? FileResult & { receipt: string } : K extends "file" | "downloadExample" ? FileResult : Value<(typeof endpoints)[K]["output"]>;
 type WithoutKey<T> = T extends unknown ? Omit<T, "operationId"> : never;
 const token = text(43, /^[A-Za-z0-9_-]{43}$/);
 const context = object({ generation: token, csrf: token });
 const prefix = "/api/app/fulfillment/";
 
-function page(shopId: string, cursor?: string, limit?: number, view?: "management") {
-  const params = new URLSearchParams({ shopId });
+function page(shopId: string | undefined, cursor?: string, limit?: number, view?: "management") {
+  const params = new URLSearchParams();
+  if (shopId !== undefined) params.set("shopId", shopId);
   if (cursor !== undefined) params.set("cursor", cursor);
   if (limit !== undefined) params.set("limit", String(limit));
   if (view !== undefined) params.set("view", view);
@@ -60,7 +62,7 @@ export function dynamicClient(generation: string, lifetime: AbortSignal): Dynami
       const response = await fetch(url.pathname + url.search, { ...options, method: route.method, headers, body: wire });
       if (response.redirected) throw new DynamicFailure();
       if (response.status === 200 && typeof route.output === "string") {
-        const file = await attachment(response, signal, name === "file" ? ids[0] : undefined);
+        const file = await attachment(response, signal, route.output, ids[0], body);
         if (expectedHash !== undefined && expectedHash !== file.sha256) throw new DynamicFailure();
         return { blob: new Blob([file.data], { type: file.type }), filename: file.filename, sha256: file.sha256,
           ...(file.receipt ? { receipt: file.receipt } : {}) } as DynamicResult<K>;
@@ -72,20 +74,22 @@ export function dynamicClient(generation: string, lifetime: AbortSignal): Dynami
       return result as DynamicResult<K>;
     };
     try {
-      if (!wire) return await perform();
+      if (!wire) return await scheduledRequest(signal, perform);
       if (!navigator.locks) throw new DynamicFailure();
-      return await navigator.locks.request("lovora-app-session", { mode: "exclusive", signal }, perform);
+      return await navigator.locks.request("lovora-app-session", { mode: "exclusive", signal }, () => scheduledRequest(signal, perform));
     } catch (error) {
       if (error instanceof DynamicFailure) throw error;
       throw new DynamicFailure();
     }
   }
   return {
-    directory: (shopId: string, cursor?: string, limit?: number, view?: "management") => request("directory", [], undefined, page(shopId, cursor, limit, view)),
+    directory: (shopId, cursor, limit, view) => request("directory", [], undefined, page(shopId, cursor, limit, view)),
     version: (id: string) => request("version", [id]),
     putSupplier: (id: string, body: Input<"putSupplier">) => request("putSupplier", [id], body),
     putAssignment: (id: string, shopId: string, body: Input<"putAssignment">) => request("putAssignment", [id, shopId], body),
     putTemplate: (supplierId: string, id: string, body: Input<"putTemplate">) => request("putTemplate", [supplierId, id], body),
+    saveVersion: (supplierId, templateId, body) => request("saveVersion", [supplierId, templateId], body),
+    downloadExample: body => request("downloadExample", [], body),
     saveDraft: (templateId: string, body: Input<"saveDraft">) => request("saveDraft", [templateId], body),
     testDraft: (id: string, body: Input<"testDraft">) => request("testDraft", [id], body),
     publishDraft: (id: string, body: Input<"publishDraft">) => request("publishDraft", [id], body),

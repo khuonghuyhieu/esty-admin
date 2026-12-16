@@ -26,6 +26,11 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
   const cursor = Buffer.from(`${id}:${sha256}`).toString("base64url");
   const supplier = { id, code: "ART", name: "Studio", active: true, revision: 1, builtinBp: false,
     assignment: { enabled: true, revision: 1 }, templates: [] };
+  const definition = { language: 1 as const, format: "csv" as const, headerRow: 1, dataStart: 2, dataEnd: 3,
+    excludeRows: [], omissions: [], lookups: {}, columns: [{ position: 1, label: "SKU", map: { op: "source" as const, field: "sku" as const } }] };
+  const create = { expectedRevision: 0, baseVersionId: null, definition };
+  const templateId = "23232323-2323-4323-8323-232323232323";
+  const published = { versionId: id, digest: sha256, revision: 1 };
   const api = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -38,7 +43,14 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
       res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="ART-${id}.csv"`, "content-length": bytes.length, "x-content-sha256": sha256 }).end(bytes);
       return;
     }
+    if (req.method === "POST" && req.url === `${base}templates/example` && Buffer.concat(chunks).toString() === JSON.stringify({ definition })) {
+      res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="sample.csv"', "content-length": bytes.length, "x-content-sha256": sha256 }).end(bytes);
+      return;
+    }
     res.setHeader("content-type", "application/json");
+    if (req.method === "PUT" && req.url === `${base}directory/${id}/templates/${templateId}/version` && Buffer.concat(chunks).toString() === JSON.stringify(create)) {
+      res.end(JSON.stringify(published)); return;
+    }
     if (req.url === `${base}directory?shopId=71&limit=1&view=management`) {
       res.end(JSON.stringify({ suppliers: [supplier], nextCursor: cursor })); return;
     }
@@ -78,6 +90,11 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
   assert.equal(second.nextCursor, null);
   await assert.rejects(client.directory("71", cursor, 1), { code: "invalid_request" });
   await assert.rejects(client.directory("71", id, 1), { code: "invalid_request" });
+  const example = await client.downloadExample({ definition });
+  assert.equal(example.filename, "sample.csv");
+  assert.equal("receipt" in example, false);
+  assert.equal(await example.blob.text(), bytes.toString());
+  assert.deepEqual(await client.saveVersion(id, templateId, create), published);
   const { operationId } = await client.issueKey("71");
   assert.equal(operationId, id);
   assert.deepEqual(await client.operation(id), { operationId, state: "issued" });
@@ -89,5 +106,5 @@ test("client → production Next → synthetic Nest: authenticated key, reconcil
   const denied = await transport(`${origin}/api/app/fulfillment/operation-keys`, { method: "DELETE", headers });
   assert.equal(denied.status, 405);
   assert.equal(denied.headers.get("allow"), "POST");
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 10);
 });

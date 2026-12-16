@@ -1,5 +1,6 @@
 import schemas from "../../lib/api/fulfillment.generated.json" with { type: "json" };
 import type { components } from "../../lib/api/generated.ts";
+import { isVariationField } from "./etsy-variations.ts";
 
 export type FulfillmentSchema = Extract<keyof typeof schemas, keyof components["schemas"]>;
 type Definition = { $ref?: string; type?: string; required?: string[]; properties?: Partial<Record<string, Definition>>;
@@ -15,6 +16,8 @@ function matches(value: unknown, schema: Definition, depth = 0): boolean {
   if (schema.$ref) {
     const name = schema.$ref.replace("#/components/schemas/", "");
     if (!Object.hasOwn(definitions, name)) return false;
+    // The wire limit counts Unicode code points, not JavaScript UTF-16 units.
+    if (name === "FulfillmentVariationField") return typeof value === "string" && isVariationField(value);
     if ((name === "EtsyPositiveInt64" || name === "EtsyNonnegativeInt64") &&
       (typeof value !== "string" || !/^\d{1,19}$/.test(value) || (value.length === 19 && value > "9223372036854775807"))) return false;
     return matches(value, definitions[name], depth + 1);

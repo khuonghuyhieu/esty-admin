@@ -16,7 +16,8 @@ export const versions = new Map<string, OrderVersion>();
 for (const supplier of directory) for (const template of supplier.templates) {
   versions.set(template.currentVersionId!, { configurationRevision: 1, templateRevision: 1, definition: { language: 1, format: template.format, lookups: {}, columns: [
     { position: 1, label: "", map: { op: "empty" } }, { position: 2, label: "Item", map: { op: "source", field: "transactionId" } },
-    { position: 3, label: "SKU", map: { op: "source", field: "sku" }, required: true },
+    { position: 3, label: "SKU", map: { op: "source", field: "sku" }, required: true,
+      ...(supplier.code === "CARD" ? { choices: ["PRINT-CARD", "Print correction"] } : {}) },
     { position: 4, label: "Units", map: { op: "source", field: "quantity" } }, { position: 5, label: "SKU", map: { op: "source", field: "sku" } },
   ] } });
 }

@@ -1,4 +1,5 @@
 import { decodeLabel, type Item, type Variant } from "./model.ts";
+import { parseEtsyVariations } from "./etsy-variations.ts";
 
 export const fileLimits = { bytes: 5 * 1024 * 1024, expanded: 20 * 1024 * 1024, entries: 200, rows: 5000, columns: 100, cell: 2048, selected: 20 } as const;
 type Shipping = Partial<Record<"name" | "firstLine" | "secondLine" | "city" | "postalCode" | "state" | "countryCode", string>>;
@@ -6,6 +7,7 @@ export type FileCell = string | number | boolean | Date | { numeric: string } | 
 export interface FileItem extends Item {
   format: "csv" | "xlsx";
   rawVariations: string; warnings: string[]; blocked: boolean; shipping: Shipping;
+  namedVariations?: ReturnType<typeof parseEtsyVariations>;
 }
 export interface EtsyFile { items: FileItem[]; orderCount: number; duplicateCount: number; conflictOrders: number }
 export class EtsyFileError extends Error {}
@@ -128,7 +130,9 @@ export function normalizeEtsyRows(format: FileItem["format"], rows: FileCell[][]
     const original = get("variations");
     const rawVariations = typeof original === "string" ? original : text(original);
     const parsed = parseVariations(rawVariations, labels), date = saleDate(get("sale date"));
-    if (parsed.ambiguous) warnings.push("Variation text is ambiguous. Original text retained; choose the BP SKU manually in Review.");
+    // A label outside the legacy vocabulary must not invalidate other explicitly mapped fields.
+    const named = parsed.ambiguous ? parseEtsyVariations(rawVariations) : undefined;
+    if (named?.ambiguous) warnings.push("Variation text is ambiguous. Check the affected fields in Review.");
     if (!date) warnings.push("Sale date unavailable; this item is excluded when date filters are active.");
     if (shipping.secondLine) warnings.push("Additional delivery line: verify the combined Shipping Address1 in Review.");
     const quantityText = text(get("quantity")), parsedQuantity = Number(quantityText);
@@ -136,7 +140,7 @@ export function normalizeEtsyRows(format: FileItem["format"], rows: FileCell[][]
     if (!quantity) warnings.push("Quantity unavailable; verify in Review.");
     const item: FileItem = { receiptId, transactionId, title: text(get("item name")), sku: text(get("sku")), quantity, variants: parsed.variants, variantsUnavailable: parsed.ambiguous,
       thumbnail: null, deliveryLocality: [shipping.city, shipping.state, country].filter(Boolean).join(", ") || null, shippingMethod: null, shippingUpgrade: null, status: "Etsy file · local review", priorExport: null,
-      format, saleDate: date, rawVariations, warnings, blocked: false, shipping };
+      format, saleDate: date, rawVariations, warnings, blocked: false, shipping, ...(named && { namedVariations: named }) };
     const previous = items.get(transactionId);
     if (previous) {
       duplicateCount++;

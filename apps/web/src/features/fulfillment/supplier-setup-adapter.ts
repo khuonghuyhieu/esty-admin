@@ -1,14 +1,15 @@
 import type { DynamicClient } from "./dynamic-client.ts";
 import type { SetupPort, Supplier } from "./supplier-setup.ts";
+import { editableVersion, isOrdinaryVersion } from "./template-bp.ts";
 
-export type SetupClient = Pick<DynamicClient, "directory" | "version" | "putSupplier" | "putAssignment" | "putTemplate" | "saveDraft" | "testDraft" | "publishDraft">;
+export type SetupClient = Pick<DynamicClient, "directory" | "version" | "putSupplier" | "putAssignment" | "putTemplate" | "saveVersion" | "downloadExample">;
 
 const messages: Record<string, string> = {
   revision_conflict: "Settings changed or the supplier code is taken. Reload settings before editing again.",
   not_found: "This record is no longer available. Reload settings.",
-  invalid_request: "Check the input, layout, mapping rules and synthetic values before retrying.",
-  too_large: "The request is too large. Reduce the layout, lookup rows or synthetic values.",
-  invalid_export: "The sample failed validation. Check required fields, manual values and allowed choices.",
+  invalid_request: "Check the name, layout and mapping rules before retrying.",
+  too_large: "The request is too large. Reduce the layout or lookup rows.",
+  invalid_export: "The example could not satisfy the mapping rules. Check required fields and allowed choices.",
   reconnect_required: "Reconnect the Etsy shop before changing assignments.",
   connection_changed: "The Etsy connection changed. Return to the supplier list and check the connected shop again.",
   code_taken: "This supplier code is already in use. Choose another code.",
@@ -22,6 +23,11 @@ export function setupFailure(error: unknown) {
 }
 
 export function setupAdapter(client: SetupClient): SetupPort {
+  async function readVersion(id: string, supplierId: string, templateId: string) {
+    const version = await client.version(id);
+    if (version.versionId !== id || version.supplierId !== supplierId || version.templateId !== templateId) throw new Error("Invalid version");
+    return version.definition;
+  }
   return {
     async directory(shop) {
       const rows: Supplier[] = [];
@@ -30,12 +36,15 @@ export function setupAdapter(client: SetupClient): SetupPort {
       do {
         const page = await client.directory(shop, cursor, 20, "management");
         for (const { assignment, templates, ...supplier } of page.suppliers) {
-          const layouts = templates.map(template => {
-            const revision = template.draftRevision;
-            if (revision === undefined || !Number.isSafeInteger(revision) || revision < 0) throw new Error("Missing management revision");
-            return { ...template, draftRevision: revision };
-          });
-          rows.push({ ...supplier, templates: layouts, assignments: { [shop]: assignment } });
+          const layouts: Supplier["templates"] = [];
+          for (const { draftRevision, ...template } of templates) {
+            if (draftRevision === undefined) throw new Error("Expected management directory");
+            // Management keeps historical BP IDs for optimistic writes, even when Orders cannot use them.
+            const needsUpload = supplier.builtinBp && shop === undefined && !!template.currentVersionId &&
+              !isOrdinaryVersion(await readVersion(template.currentVersionId, supplier.id, template.id));
+            layouts.push({ ...template, needsUpload });
+          }
+          rows.push({ ...supplier, templates: layouts, assignments: shop === undefined ? {} : { [shop]: assignment } });
         }
         if (page.nextCursor === null) break;
         if (!/^[A-Za-z0-9_-]{135}$/.test(page.nextCursor) || seen.has(page.nextCursor)) throw new Error("Invalid directory cursor");
@@ -46,38 +55,35 @@ export function setupAdapter(client: SetupClient): SetupPort {
     },
     async supplier(id, body) {
       const saved = await client.putSupplier(id, body);
-      if (saved.id !== id || saved.revision !== body.expectedRevision + 1) throw new Error("Invalid supplier");
+      if (saved.id !== id || saved.active !== body.active || saved.revision !== body.expectedRevision + 1) throw new Error("Invalid supplier");
       return saved;
     },
     async assign(id, shop, body) {
       const saved = await client.putAssignment(id, shop, body);
-      if (saved.supplierId !== id || saved.shopId !== shop || saved.revision !== body.expectedRevision + 1) throw new Error("Invalid assignment");
+      if (saved.supplierId !== id || saved.shopId !== shop || saved.enabled !== body.enabled || saved.revision !== body.expectedRevision + 1) throw new Error("Invalid assignment");
       return saved;
     },
-    async template(supplier, id, body) {
-      const saved = await client.putTemplate(supplier, id, body);
-      if (saved.supplierId !== supplier || saved.id !== id || saved.revision !== body.expectedRevision + 1) throw new Error("Invalid template");
+    async version(id, supplierId, templateId, builtinBp) {
+      return editableVersion(await readVersion(id, supplierId, templateId), builtinBp);
+    },
+    async activate(supplierId, template) {
+      if (!template.currentVersionId || template.needsUpload) throw new Error("Missing saved template");
+      const { id, name, revision, currentVersionId } = template;
+      const saved = await client.putTemplate(supplierId, id, { name, active: true, expectedRevision: revision });
+      if (saved.supplierId !== supplierId || saved.id !== id || saved.name !== name || !saved.active ||
+        saved.currentVersionId !== currentVersionId || saved.revision !== revision + 1) throw new Error("Unconfirmed activation");
+    },
+    async saveVersion(supplier, id, body) {
+      const saved = await client.saveVersion(supplier, id, body);
+      if (saved.revision !== body.expectedRevision + 1) throw new Error("Unconfirmed save");
       return saved;
     },
-    async version(id, supplierId, templateId) {
-      const version = await client.version(id);
-      if (version.versionId !== id || version.supplierId !== supplierId || version.templateId !== templateId) throw new Error("Invalid version");
-      const definition = version.definition;
-      if ("renderer" in definition) throw new Error("Use BP settings");
-      return definition;
-    },
-    async draft(id, { expectedRevision, baseVersionId, definition, mappingsConfirmed }) {
-      const saved = await client.saveDraft(id, { expectedRevision, baseVersionId, definition, mappingsConfirmed });
-      if (saved.revision !== expectedRevision + 1) throw new Error("Invalid draft revision");
-      return saved;
-    },
-    async test(id, body, format) {
-      const { blob, filename, receipt } = await client.testDraft(id, body);
+    async downloadExample(definition) {
+      const { blob, filename } = await client.downloadExample({ definition });
+      const { format } = definition;
       const mime = format === "csv" ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-      if (!receipt || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(receipt)
-        || filename !== `sample.${format}` || blob.type.split(";")[0] !== mime || !blob.size || blob.size > 2 * 1024 * 1024) throw new Error("Invalid test attachment");
-      return { file: blob, receipt };
+      if (filename !== `sample.${format}` || blob.type.split(";")[0] !== mime || !blob.size || blob.size > 2 * 1024 * 1024) throw new Error("Invalid example");
+      return blob;
     },
-    publish: (id, body) => client.publishDraft(id, body),
   };
 }

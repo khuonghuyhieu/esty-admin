@@ -1,14 +1,16 @@
 import type { components } from "../../lib/api/generated";
 import type { Batch, CatalogPreview, Configuration, Draft, Edit, ItemPage, Selection, Variant } from "./model";
-import { batchView, draftView, mappingIssues, parseCatalog, previewRow } from "./adapter";
+import { batchView, draftView, mappingIssues, parseCatalog, previewRow } from "./adapter.ts";
+import { scheduledRequest } from "./request-budget.ts";
 import type { PickerResponse } from "./picker-response";
-import { utcSaleDate } from "./picker-filter";
-import { csvColumns } from "./csv-columns";
-export { dynamicClient, DynamicFailure, type DynamicClient, type DynamicInput, type DynamicResult } from "./dynamic-client";
+import { utcSaleDate } from "./picker-filter.ts";
+import { csvColumns } from "./csv-columns.ts";
+export { dynamicClient, DynamicFailure, type DynamicClient, type DynamicInput, type DynamicResult } from "./dynamic-client.ts";
 type Schemas = components["schemas"];
 
 export class FulfillmentFailure extends Error {
-  constructor(public readonly code: string) { super(code); }
+  readonly code: string;
+  constructor(code: string) { super(code); this.code = code; }
 }
 export function failureMessage(error: unknown): string {
   const code = error instanceof FulfillmentFailure ? error.code : "unavailable";
@@ -61,9 +63,9 @@ export function fulfillmentClient(generation: string, lifetime: AbortSignal) {
       signal.throwIfAborted();
       return result as T;
     };
-    if (method === "GET") return perform();
+    if (method === "GET") return scheduledRequest(signal, perform);
     if (!navigator.locks) throw new FulfillmentFailure("unavailable");
-    return navigator.locks.request("lovora-app-session", { mode: "exclusive", signal }, perform);
+    return navigator.locks.request("lovora-app-session", { mode: "exclusive", signal }, () => scheduledRequest(signal, perform));
   }
   const readAssignment = (supplier: Schemas["FulfillmentAssignment"]["supplier"]) =>
     request<Schemas["FulfillmentAssignment"]>(`suppliers/${supplier}/assignment`);
