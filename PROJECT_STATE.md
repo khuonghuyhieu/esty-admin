@@ -4,6 +4,8 @@
 
 ## Feature 013 — workspace-first supplier setup (local API)
 
+**BurgerPrints removal and restoration — local API.** Owners can change the built-in supplier's active status without changing its identity or releasing `BP`. Node 24 API typecheck and build passed. Management and real Nest HTTP tests passed 2/2 on disposable PG17 55448 / Nest 4318. Checks covered competing removals, stale revisions, member denial, reserved identity, Orders exclusion and restoration, revision increments and retained templates, assignments and historical versions. Schema-six file issuance still works; schema-nine runtime rights allow replay and original downloads but not new legacy confirmations while inactive. No migration, permission or deployment changes.
+
 **Supplier and Orders UI polish — local coordinator verification.** Web lint, typecheck and codegen checks passed. The production build passed on an unchanged retry after the initial Next.js advisory. Supplier tests passed 29/29 and both Orders suites passed 9/9 each. The coordinator compared before and after at 1440, 390 and 360 px and reviewed four synthetic BG items using a 63-column template without saving. No real provider checks, deployment, API changes or migrations in this pass.
 
 **Named variations — local API P2 correction.** Duplicate labels now block fallback, partial joins and ambiguous `if` conditions. Regression tests distinguish missing inputs from duplicates and cover selected and unselected branches. The Node 24 API rebuild passed. Projection, management, operations and supplier HTTP tests passed 19/19 (disposable PG17 55448 / Nest 4318); supplier-release passed 2/2 (55446 / 4316). Local synthetic API evidence only.

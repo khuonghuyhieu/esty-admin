@@ -38,6 +38,7 @@ export async function exportFile(repo: FulfillmentRepository, identity: Verified
       if (prior.request_sha256 !== requestSha256) throw new AppError('revision_conflict');
       return prior.summary;
     }
+    await repo.requireActiveBp(client);
     if (expected !== config.assignment.revision) throw new AppError('stale_preview');
     const selection = rows.map(({receiptId,transactionId}) => ({receiptId,transactionId}));
     if ((await client.query('SELECT transaction_id FROM app_private.bp_export_memberships WHERE workspace_id=$1 AND shop_id=$2 AND transaction_id=ANY($3::bigint[])',
