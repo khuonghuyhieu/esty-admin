@@ -1,5 +1,16 @@
 # Current handoff
 
+## 014 and 015 · Local integration rehearsal
+
+2026-12-18 · [Layer plan](specs/014-design-catalog/plan.md#shared-pr-plan-for-014-and-015). Eight isolated OMP branches use planning commit `6ea31dc` on `8e6534a`. Results below span local source snapshots. Recheck the assembled PR commits before release.
+
+- D1 packages nine migrations. D2 appends Product Types and Design Catalog. Verified ordered manifest digests `17d5dbc2e6b3e593cdece47f463e97f46e525847ab255ce87fed034b364a4f7d` and `b16d94a40f2a9fcdcf7eafb9af57883b3a7366cc680505afdfe12716dd0254e9`. The bridge rejects intermediate ten. Protected HTTP suite 7/7, maintenance 19/19, managed 12/12, catalog upgrade 1/1. Release 5/5 on disposable PostgreSQL 17 including failure of the second journal insert, unchanged grants and retained files, same nine-entry bridge on both endpoints and strict eleven. No hosted SQL or deployment.
+- B1 API and web code generation checks passed. B2/B3 combined catalog and policy HTTP, projection, operations and runs passed 32/32. Execution-only store 11/11 after including the two 013 fixture corrections from `69cffb1`. Carry those scoped test changes into integration. The original test changed unrelated BP routing and assumed management rights. Also include the eleven-entry supplier BFF expectation with the schema change. The catalog HTTP fixture requires a positive synthetic connection revision.
+- Locked catalog URLs in file exports must resolve together on an active design under the workspace lock. A locked source SKU, when present, must match exactly. Without that column the API can verify catalog membership only. Raw file facts stay local.
+- F1/F2/F3 were assembled with both page paths enabled in an isolated test build only. Web typecheck and build passed. Functional 156/156, routing preview 9/9 on rerun, production-build Orders 9/9, supplier setup 36/36, new page browser tests 16/16 including 360/390/1440 px and connected, CSV and XLSX simulations. Fixed dialog reuse, keyboard readiness, alert scoping and the policy-only import request assertion. One timed development preview missed the file load during concurrent work, then passed unchanged. Visual sign-off remains separate.
+- The opt-in supplier and catalog browser journey passed 5/5 through Next, Nest and disposable PG17 with synthetic authentication. It filtered out Mug, retained Handbag, verified BG and ART originals and preserved historical downloads after policy and design changes. Shared services and volumes were retained. The feature branches still require ordered integration and activation. No real Etsy, supplier or customer records were used.
+
+
 **Feature 013 · Current database state.** Schema nine was accepted in run `49450229843`. An independent read-only check verified 309 grants. This database acceptance does not establish product activation or hosted API and UI acceptance. Product testing is deferred until all changes are merged.
 
 ## Feature 013 — workspace-first supplier setup (local API)

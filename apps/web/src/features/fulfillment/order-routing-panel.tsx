@@ -4,6 +4,9 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
 import { Button, Input, Select, Table, Textarea } from "@/components/ui";
 import Image from "next/image";
 import { useOrderHistory } from "./order-history";
+import { dynamicClient } from "./dynamic-client";
+import { catalogBound, readAssets, usesCatalog, type Snapshot } from "./design-assets";
+import { setupFailure } from "./supplier-setup-adapter";
 import { gridDigest, previewOrders, type Manifest, type OrderTransport, type Retry, type Run as Preview } from "./order-operations";
 import { matchesPurchase, orderFacts, projectOrder, type OrderVersion } from "./order-projection";
 import { fileLimits, type EtsyFile, type FileItem } from "./etsy-file";
@@ -45,10 +48,12 @@ function PickerThumbnail({ thumbnail, title }: Pick<Item, "thumbnail" | "title">
 
 // A shop or source change starts a new selection; overrides never leave this run.
 export function OrderRoutingPanel(props: Props) {
-  return <Run key={`${props.generation}:${props.shopId}:${props.source}:${props.runId}:${props.connectionRevision}`} {...props} />;
+  const [denied, deny] = useState(false);
+  if (denied) return <p role="alert">Access changed. Reload Orders to check your session.</p>;
+  return <Run key={`${props.generation}:${props.shopId}:${props.source}:${props.runId}:${props.connectionRevision}`} {...props} deny={deny} />;
 }
 
-function Run(props: Props) {
+function Run(props: Props & { deny: (value: boolean) => void }) {
   const [file, setFile] = useState<EtsyFile | null>(null);
   const [parsing, setParsing] = useState(false);
   const [selected, setSelected] = useState(new Map<string, OrderLine>());
@@ -80,6 +85,34 @@ function Run(props: Props) {
   const lines = [...selected.values()];
   const invalid = lines.some(line => !Number.isSafeInteger(line.quantity) || line.quantity < 1);
   const review = reviewOrders(props.directory, invalid ? [] : lines, choices, props.knownExports);
+  const [refresh, refreshCatalog] = useState(0);
+  const [catalog, setCatalog] = useState<{ selected: typeof selected; choices: typeof choices; versions: Props["versions"]; refresh: number; snapshot?: Snapshot }>();
+  const [references, setReferences] = useState<typeof edits>();
+  const needsCatalog = step > 0 && !props.unavailable && review.groups.some(({ template }) => {
+    const version = props.versions.get(template.currentVersionId);
+    return version && usesCatalog(version.definition);
+  });
+  const loaded = needsCatalog && catalog?.selected === selected && catalog.choices === choices &&
+    catalog.versions === props.versions && catalog.refresh === refresh ? catalog : undefined;
+  const snapshot = loaded?.snapshot;
+  const waiting = needsCatalog && !snapshot;
+  const { generation, versions, deny } = props;
+  const probe = useRef<AbortController | null>(null);
+  const selectedCodes = useEffectEvent(() => new Set(lines.flatMap(line => line.sku && !(line as Partial<FileItem>).nonTextSku ? [line.sku] : [])));
+  useEffect(() => {
+    if (!needsCatalog) return;
+    const controller = new AbortController();
+    const client = dynamicClient(generation, controller.signal);
+    const scope = { selected, choices, versions, refresh };
+    readAssets(client.designAssets, selectedCodes()).then(snapshot => {
+      if (!controller.signal.aborted) setCatalog({ ...scope, snapshot });
+    }, error => {
+      if (controller.signal.aborted) return;
+      if (setupFailure(error).denied) deny(true);
+      else setCatalog(scope);
+    });
+    return () => { controller.abort(); probe.current?.abort(); };
+  }, [needsCatalog, generation, selected, choices, versions, refresh, deny]);
   const sheets = review.groups.map(({ supplier, template, lines }, index) => {
     const versionId = template.currentVersionId;
     const version = props.versions.get(versionId);
@@ -87,16 +120,17 @@ function Run(props: Props) {
     const rows = lines.map(line => {
       const key = `${line.transactionId}:${versionId}`;
       const changes = edits.get(key) ?? new Map<number, string>();
-      const cells = version ? projectOrder(version.definition, orderFacts(line), changes) : [];
+      const cells = version && !waiting ? projectOrder(version.definition, orderFacts(line), changes, snapshot?.matches) : [];
       return { line, key, changes, cells };
     });
     const headers = version?.definition.columns.map(column => column.label) ?? [];
-    return { supplier, template, versionId, version, groupId, rows, headers };
+    const catalogRevision = version && usesCatalog(version.definition) ? snapshot?.revision : undefined;
+    return { supplier, template, versionId, version, groupId, rows, headers, catalogRevision };
   });
   const stale = !!props.unavailable || sheets.some(sheet => !sheet.version || sheet.version.definition.format !== sheet.template.format);
   const changed = reviewedVersions !== props.versions;
   const current = (review.unresolved || stale || changed) && step === 2 ? 1 : step;
-  const blocked = stale || !!review.unresolved || !sheets.length || (!!retry && sheets.length !== 1)
+  const blocked = waiting || stale || !!review.unresolved || !sheets.length || (!!retry && sheets.length !== 1)
     || (props.source === "file" && sheets.some(sheet => sheet.rows.some(row => row.cells.some(cell => cell.issue))));
   const api = props.source === "api";
   const canProject = api && current === 1 && !blocked && !history.active && !history.busy && !props.refreshing;
@@ -107,7 +141,7 @@ function Run(props: Props) {
   const active = sheets[activeIndex];
   const remote = !changed && !stale && server?.groups[activeIndex]?.versionId === active?.versionId
     ? server?.groups[activeIndex] : undefined;
-  const visible = active && (!api || remote);
+  const visible = !waiting && active && (!api || remote);
   const removable = current === 1 && !retry;
   const columns = visible && current > 0 ? active.version?.definition.columns ?? [] : [];
   const mapped = mappedPositions(columns, position => active.rows.some(({ line, cells }) =>
@@ -118,7 +152,7 @@ function Run(props: Props) {
     return template.name === "Default" && supplier.templates.length === 1
       ? supplier.name : `${supplier.name} / ${template.name}`;
   }
-  const corrections = current === 1 ? sheets.map(({ rows }, index) => api
+  const corrections = current === 1 && !waiting ? sheets.map(({ rows }, index) => api
     ? !changed && server?.issues.some(issue => rows.some(({ line, changes }, row) =>
       line.transactionId === issue.transactionId && !pendingCorrection(changes, issue.position, server.groups[index].grid![row])))
     : rows.some(row => row.cells.some(cell => cell.issue))) : [];
@@ -157,8 +191,40 @@ function Run(props: Props) {
     return () => document.removeEventListener("keydown", onKey);
   }, [current]);
 
+  function invalidateCatalog() {
+    if (edits.size) setReferences(edits);
+    setEdits(new Map());
+    setManifest(undefined);
+    setServer(undefined);
+    setStep(1);
+    setCatalog({ selected, choices, versions, refresh });
+    setError("Design Catalog changed. Refresh suggestions and review again. Previous corrections are for reference only.");
+  }
+  async function save() {
+    if (!manifest || blocked || busy || history.locked) return;
+    if (manifest.source !== "etsy" && manifest.groups.some((group, index) =>
+      !catalogBound(sheets[index].version!.definition, snapshot, group.catalogRevision))) return invalidateCatalog();
+    if (snapshot) {
+      setPreviewing(true);
+      const controller = new AbortController();
+      probe.current = controller;
+      try {
+        const page = await dynamicClient(generation, controller.signal).designAssets({ limit: 1 });
+        if (controller.signal.aborted) return;
+        if (page.revision !== snapshot.revision) return invalidateCatalog();
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (setupFailure(error).denied) deny(true);
+        else setError("Could not verify Design Catalog. Try Save files again.");
+        return;
+      } finally { setPreviewing(false); }
+    }
+    setAttempt(new Map(sheets.map(sheet => [sheet.groupId, sheet.rows.map(row => row.line)])));
+    history.save(manifest);
+  }
   async function prepare(defaultsOnly = false) {
     if (busy || blocked) return;
+    if (sheets.some(sheet => !catalogBound(sheet.version!.definition, snapshot, sheet.catalogRevision))) return invalidateCatalog();
     setPreviewing(true);
     if (changed) setServer(undefined);
     setReviewedVersions(props.versions);
@@ -176,6 +242,10 @@ function Run(props: Props) {
         for (const [index, group] of result.groups.entries()) {
           const sheet = sheets[index];
           const version = sheet.version!;
+          if (!catalogBound(version.definition, snapshot, group.catalogRevision)) {
+            if (snapshot) return invalidateCatalog();
+            throw new Error("Unexpected catalog revision");
+          }
           if (JSON.stringify(group.headers) !== JSON.stringify(sheet.headers) || group.templateId !== sheet.template.id
             || group.supplierRevision !== sheet.supplier.revision || group.assignmentRevision !== sheet.supplier.assignmentRevision
             || group.configurationRevision !== version.configurationRevision || group.templateRevision !== version.templateRevision) throw new Error("Definition changed");
@@ -196,19 +266,21 @@ function Run(props: Props) {
           const { groupId, supplier, versionId, version, headers } = sheet;
           const rows = sheet.rows.map(({ line: { receiptId, transactionId, quantity }, cells }) => ({ receiptId, transactionId, quantity, cells: cells.map(cell => cell.value) }));
           return { groupId, supplierId: supplier.id, supplierRevision: supplier.revision, assignmentRevision: supplier.assignmentRevision!,
+            ...(sheet.catalogRevision !== undefined && { catalogRevision: sheet.catalogRevision }),
             configurationRevision: version!.configurationRevision, versionId, rows, gridDigest: await gridDigest(headers, rows.map(row => row.cells)), ...(retry && { retryOf: retry }) };
         }));
         setManifest({ ...common, source: (lines[0] as FileItem).format, groups });
       }
       move(2);
-    } catch {
+    } catch (error) {
+      if (setupFailure(error).denied) return deny(true);
       setServer(undefined);
       setError("Preview unavailable or changed. Check the selection and review again.");
     }
     finally { setPreviewing(false); }
   }
   function move(next: number) {
-    if (!next) { setServer(undefined); setError(""); setSheetChoice(undefined); }
+    if (!next) { setServer(undefined); setCatalog(undefined); setError(""); setSheetChoice(undefined); }
     if (next !== 2) setManifest(undefined);
     setStep(next);
   }
@@ -262,8 +334,10 @@ function Run(props: Props) {
     </Select></label>;
   }
   function previousEdits(id: string, key?: string) {
-    if (!edits.size) return null;
-    return [...edits].filter(([old]) => old !== key && old.startsWith(`${id}:`)).map(([old, changes]) =>
+    if (!edits.size && !references?.size) return null;
+    const previous = new Map(references);
+    for (const [old, changes] of edits) if (old !== key) previous.set(old, changes);
+    return [...previous].filter(([old]) => old.startsWith(`${id}:`)).map(([old, changes]) =>
       <details key={old}><summary>Previous version · reference only</summary>
         {[...changes].map(([position, value]) => <p key={position}>Column {position}: {value}</p>)}</details>);
   }
@@ -284,19 +358,23 @@ function Run(props: Props) {
     {history.history(prior => {
       const failed = attempt.get(prior.groupId)!;
       setSelected(new Map(failed.map(line => [line.transactionId, line])));
+      if (snapshot && edits.size) { setReferences(edits); setEdits(new Map()); }
       setServer(undefined);
       setRetry(prior);
       move(1);
     })}
     <div inert={busy || !!history.active} className={layout.content}>
     {error && <p role="alert">{error}</p>}
+    {waiting && (loaded ? <div role="alert">Design suggestions unavailable. <Button type="button" onClick={() => {
+      setError(""); refreshCatalog(n => n + 1);
+    }}>Refresh suggestions</Button></div> : <p role="status">Loading design suggestions…</p>)}
     {stale && !props.unavailable && <p role="alert">The destination changed. Load the current definition and review again.</p>}
     {invalid && <p role="alert">Remove items with unknown quantity before assigning suppliers.</p>}
     <div hidden={current !== 0}>
       {props.controls}
       {props.source === "file" ? <FilePicker generation={props.generation} data={file} rules={[]} disabled={false}
         selected={Object.fromEntries(selected) as Record<string, FileItem>} onToggle={toggle}
-        onLoaded={data => { setFile(data); setSelected(new Map()); setChoices(new Map()); setEdits(new Map()); setServer(undefined); }} onParsing={setParsing}>
+        onLoaded={data => { setFile(data); setSelected(new Map()); setChoices(new Map()); setEdits(new Map()); setReferences(undefined); setServer(undefined); }} onParsing={setParsing}>
         {proceed}
       </FilePicker> : <ItemPickerPanel items={props.items} source="api" review={proceed} pagination={props.pagination}>
         {line => <label className={layout.pick}>
@@ -338,10 +416,7 @@ function Run(props: Props) {
         </> : manifest && !history.active && <>
           <div className={layout.save}>
             <span>{sheets.length} {sheets.length === 1 ? "group" : "groups"} · {lines.length} {lines.length === 1 ? "item" : "items"}</span>
-            <Button type="button" disabled={busy || blocked || history.locked} className={styles.primary} onClick={() => {
-              setAttempt(new Map(sheets.map(sheet => [sheet.groupId, sheet.rows.map(row => row.line)])));
-              history.save(manifest);
-            }}>Save files</Button>
+            <Button type="button" disabled={busy || blocked || history.locked} className={styles.primary} onClick={save}>Save files</Button>
           </div>
           {props.source === "file" && <small className={layout.privacy}>Only selected final rows and required identifiers will be sent. Source facts stay local and cannot be verified by the server. Duplicate membership is checked at save.</small>}
         </>}
@@ -381,6 +456,7 @@ function Run(props: Props) {
             <strong>{line.title}</strong>
             <span>Order {line.receiptId}</span>
             <span>Item {line.transactionId} · Qty {line.quantity}</span>
+            {active.catalogRevision !== undefined && (line as Partial<FileItem>).nonTextSku && <strong className={styles.warning}>Use a text SKU cell for Design Catalog.</strong>}
             {current === 1 && <>
               {!splitRetry && choices.has(line.transactionId) && review.rows.some(entry => entry.line === line && entry.canAssign) && supplierChoice(line.transactionId)}
               {previousEdits(line.transactionId, key)}

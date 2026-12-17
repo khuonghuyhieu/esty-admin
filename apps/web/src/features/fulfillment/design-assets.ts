@@ -1,0 +1,33 @@
+import type { components } from "../../lib/api/generated.ts";
+import type { OrderDefinition } from "./order-projection.ts";
+
+export type Asset = components["schemas"]["FulfillmentDesignAsset"];
+export type Snapshot = { revision: number; matches: ReadonlyMap<string, Asset> };
+type Reader = (query: { limit: number; cursor?: string; revision?: number }) => Promise<components["schemas"]["FulfillmentDesignAssetPage"]>;
+
+export function usesCatalog(definition: OrderDefinition) {
+  return definition.columns.some(column => column.map.op === "designCatalog");
+}
+
+export function catalogBound(definition: OrderDefinition, snapshot: Snapshot | undefined, revision: number | undefined) {
+  return usesCatalog(definition) ? snapshot !== undefined && revision === snapshot.revision : revision === undefined;
+}
+
+export async function readAssets(read: Reader, selected: ReadonlySet<string>): Promise<Snapshot> {
+  const matches = new Map<string, Asset>();
+  const ambiguous = new Set<string>(), cursors = new Set<string>();
+  let revision: number | undefined, cursor: string | undefined;
+  do {
+    const page = await read(cursor ? { limit: 50, cursor, revision } : { limit: 50 });
+    revision ??= page.revision;
+    if (page.revision !== revision || (page.nextCursor && cursors.has(page.nextCursor))) throw new Error("Inconsistent catalog snapshot");
+    for (const asset of page.items) {
+      if (!selected.has(asset.code) || ambiguous.has(asset.code)) continue;
+      if (matches.delete(asset.code)) ambiguous.add(asset.code);
+      else matches.set(asset.code, asset);
+    }
+    cursor = page.nextCursor ?? undefined;
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
+  return { revision, matches };
+}

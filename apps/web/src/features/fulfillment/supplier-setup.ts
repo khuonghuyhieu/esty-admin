@@ -17,7 +17,8 @@ export type Predicate = { field: Field } & ({ op: "present" } | { op: "eq"; valu
 export type Leaf = { op: "empty" } | { op: "manual" } | { op: "source"; field: SampleField } | { op: "fixed"; value: string } |
   { op: "default"; field: SampleField; value: string } | { op: "split"; field: SampleField; separator: string; index: number } |
   { op: "join"; fields: SampleField[]; separator: string } | { op: "lookup"; table: string; keys: SampleField[]; return: string };
-export type Mapping = Leaf | { op: "source"; field: Exclude<Field, SampleField> } | { op: "if"; when: Predicate; then: Leaf; else: Leaf };
+export type CatalogMapping = { op: "designCatalog"; field: "designUrl" | "mockupUrl" };
+export type Mapping = Leaf | CatalogMapping | { op: "source"; field: Exclude<Field, SampleField> } | { op: "if"; when: Predicate; then: Leaf; else: Leaf };
 export type Column = { position: number; label: string; choices?: string[]; map: Mapping; required?: boolean; requiredWhen?: Predicate; editable?: boolean; maxLength?: number; type?: "text" | "url" };
 export type Definition = {
   language: 1; headerRow: number; dataStart: number; dataEnd: number;

@@ -4,12 +4,12 @@ import type { Edit } from "./order-projection.ts";
 export type Identity = { transactionId: string; receiptId: string };
 export type Assignment = { groupId: string; supplierId: string; versionId: string; transactionIds: string[]; edits: Edit[] };
 export type Run = { runId: string; shopId: string; connectionRevision: number; revision: number; selection: Identity[];
-  groups: (Assignment & { headers?: string[]; grid?: string[][]; gridDigest?: string; supplierRevision?: number;
+  groups: (Assignment & { headers?: string[]; grid?: string[][]; gridDigest?: string; supplierRevision?: number; catalogRevision?: number;
     configurationRevision?: number; assignmentRevision?: number; templateId?: string; templateRevision?: number })[];
   issues: { transactionId: string; position: number; code: string }[] };
 export type Retry = { operationId: string; groupId: string };
 type Reference = { groupId: string; gridDigest: string; retryOf?: Retry };
-export type FileGroup = Reference & { supplierId: string; supplierRevision: number; assignmentRevision: number; configurationRevision: number;
+export type FileGroup = Reference & { supplierId: string; supplierRevision: number; assignmentRevision: number; configurationRevision: number; catalogRevision?: number;
   versionId: string; rows: (Identity & { quantity: number; cells: string[] })[] };
 export type Manifest = { shopId: string; connectionRevision: number } & (
   { source: "etsy"; runId: string; expectedRevision: number; groups: Reference[] } | { source: "csv" | "xlsx"; groups: FileGroup[] });

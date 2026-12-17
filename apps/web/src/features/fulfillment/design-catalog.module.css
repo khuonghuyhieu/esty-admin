@@ -1,0 +1,7 @@
+.search { display: flex; flex-wrap: wrap; gap: var(--ui-space); min-width: 0; }
+.search input { flex: 1; min-width: 12ch; width: 22ch; max-width: 100%; }
+.list :is(th[scope=row], td), .identity { white-space: pre-wrap; overflow-wrap: anywhere; }
+.list th[scope=row] { min-width: 14ch; }
+.list td:not(:last-child) { min-width: 12ch; max-width: 36ch; }
+.list td:last-child { width: 1%; }
+.list button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

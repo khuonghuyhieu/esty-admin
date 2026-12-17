@@ -6,6 +6,7 @@ type Shipping = Partial<Record<"name" | "firstLine" | "secondLine" | "city" | "p
 export type FileCell = string | number | boolean | Date | { numeric: string } | null;
 export interface FileItem extends Item {
   format: "csv" | "xlsx";
+  nonTextSku?: true;
   rawVariations: string; warnings: string[]; blocked: boolean; shipping: Shipping;
   namedVariations?: ReturnType<typeof parseEtsyVariations>;
 }
@@ -138,7 +139,11 @@ export function normalizeEtsyRows(format: FileItem["format"], rows: FileCell[][]
     const quantityText = text(get("quantity")), parsedQuantity = Number(quantityText);
     const quantity = /^\d+(?:\.0+)?$/.test(quantityText) && Number.isSafeInteger(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 0;
     if (!quantity) warnings.push("Quantity unavailable; verify in Review.");
-    const item: FileItem = { receiptId, transactionId, title: text(get("item name")), sku: text(get("sku")), quantity, variants: parsed.variants, variantsUnavailable: parsed.ambiguous,
+    const sourceSku = get("sku");
+    const nonTextSku = sourceSku !== null && typeof sourceSku !== "string";
+    if (nonTextSku) warnings.push("Design Catalog requires a text SKU cell. Save the SKU as text and import again.");
+    const item: FileItem = { receiptId, transactionId, title: text(get("item name")), sku: typeof sourceSku === "string" ? sourceSku : text(sourceSku),
+      ...(nonTextSku && { nonTextSku: true }), quantity, variants: parsed.variants, variantsUnavailable: parsed.ambiguous,
       thumbnail: null, deliveryLocality: [shipping.city, shipping.state, country].filter(Boolean).join(", ") || null, shippingMethod: null, shippingUpgrade: null, status: "Etsy file · local review", priorExport: null,
       format, saleDate: date, rawVariations, warnings, blocked: false, shipping, ...(named && { namedVariations: named }) };
     const previous = items.get(transactionId);
