@@ -6,7 +6,7 @@ export type FulfillmentPagePath = typeof fulfillmentPages[number]["path"];
 export type FulfillmentSection = "orders" | "suppliers" | typeof fulfillmentPages[number]["section"];
 
 // Activate each entry only with its protected page and compatible Orders readers.
-const enabledFulfillmentPages: readonly FulfillmentPagePath[] = [];
+const enabledFulfillmentPages: readonly FulfillmentPagePath[] = ["/product-types"];
 export function fulfillmentEnabled(path: string): path is FulfillmentPagePath {
   return enabledFulfillmentPages.some(enabled => enabled === path);
 }

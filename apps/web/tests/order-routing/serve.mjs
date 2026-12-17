@@ -9,6 +9,11 @@ const web = fileURLToPath(new URL("../../", import.meta.url));
 const root = mkdtempSync(join(web, ".routing-preview-"));
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 mkdirSync(join(root, "app"));
+const policy = join(root, "app/api/app/fulfillment/product-types/policy");
+mkdirSync(policy, { recursive: true });
+writeFileSync(join(policy, "route.js"), `export function GET() {
+  return Response.json({ configured: false, items: [], revision: 0, nextCursor: null });
+}`);
 writeFileSync(join(root, "app/layout.jsx"), `import '../../src/app/globals.css';
 export default function Layout({ children }) { return <html lang="en"><body>{children}</body></html>; }`);
 writeFileSync(join(root, "app/page.jsx"), `export { default } from '../../tests/order-routing/preview';`);

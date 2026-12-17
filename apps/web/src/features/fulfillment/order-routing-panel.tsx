@@ -294,7 +294,7 @@ function Run(props: Props) {
     {invalid && <p role="alert">Remove items with unknown quantity before assigning suppliers.</p>}
     <div hidden={current !== 0}>
       {props.controls}
-      {props.source === "file" ? <FilePicker data={file} rules={[]} disabled={false}
+      {props.source === "file" ? <FilePicker generation={props.generation} data={file} rules={[]} disabled={false}
         selected={Object.fromEntries(selected) as Record<string, FileItem>} onToggle={toggle}
         onLoaded={data => { setFile(data); setSelected(new Map()); setChoices(new Map()); setEdits(new Map()); setServer(undefined); }} onParsing={setParsing}>
         {proceed}
