@@ -93,7 +93,7 @@ function Workspace({ generation, deny, reload }: { generation: string; deny: (va
         }}>Edit</Button></td>
       </tr>) : <tr><td colSpan={3}>No product types saved. Orders includes all products.</td></tr>}</tbody>
     </Table>
-    {draft && <Modal open title={draft.revision ? "Edit product type" : "Add product type"} onClose={cancel} returnFocus={trigger}>
+    {draft && <Modal open compact title={draft.revision ? "Edit product type" : "Add product type"} onClose={cancel} returnFocus={trigger}>
       <form onSubmit={event => { event.preventDefault(); void save(); }}>
         <label className={styles.field}>Product key<Input name="key" autoComplete="off" disabled={saving || reconcile}
           value={draft.key} aria-invalid={!!error} aria-describedby={error ? "product-key-error" : undefined}

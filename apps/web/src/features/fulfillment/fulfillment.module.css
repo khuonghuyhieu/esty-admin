@@ -96,6 +96,29 @@
 .modal { color: var(--ink); background: var(--paper); font-family: var(--font-body), sans-serif; line-height: 1.45; border: var(--ui-edge); border-radius: 8px; padding: var(--ui-card); width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; }
 .modal::backdrop { background: #20212499; }
 .modal p { margin-block: var(--ui-space); }
+.modal.compact {
+  box-sizing: border-box;
+  width: min(464px, calc(100vw - 32px));
+  margin: auto;
+  padding: clamp(16px, 4vw, 24px);
+  border-radius: var(--app-radius, 8px);
+  box-shadow: var(--ui-shadow);
+  font-size: var(--ui-body);
+}
+.compact .sectionHeading { flex-wrap: nowrap; margin-bottom: var(--ui-gap); }
+.compact h2 { font-size: var(--ui-title); overflow-wrap: anywhere; }
+.compact .sectionHeading button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--ui-control);
+  padding: 0;
+  border-color: transparent;
+}
+.compact form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-gap); }
+.compact form :is(.field, .actions, p) { margin: 0; }
+.compact form > div:last-child { justify-content: flex-end; padding-top: var(--ui-tight); }
+.compact :is(input:not([type=checkbox]), textarea) { box-sizing: border-box; width: 100%; min-width: 0; font-weight: 400; }
+.compact textarea { resize: vertical; }
 .drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(620px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; padding: 24px max(20px, env(safe-area-inset-right)) 32px 24px; }
 .historyItem { border-top: 2px solid var(--ink); margin-top: var(--ui-gap); padding-top: 20px; }
 .historyItem dl > div { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr); gap: var(--ui-space); padding: 5px 0; border-bottom: 1px solid var(--line); }

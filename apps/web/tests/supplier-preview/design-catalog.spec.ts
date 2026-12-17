@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { installSession } from "./session";
@@ -44,6 +44,36 @@ async function management(page: Page) {
   });
 }
 
+async function captureForm(page: Page, info: TestInfo, title: string) {
+  const dialog = page.getByRole("dialog", { name: title, exact: true });
+  await expect(dialog.getByRole("button", { name: `Close ${title}` })).toBeVisible();
+  const width = page.viewportSize()!.width;
+  const bounds = await dialog.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return { center: rect.x + rect.width / 2, overflow: element.scrollWidth - element.clientWidth, width: rect.width };
+  });
+  expect(Math.abs(bounds.center - width / 2)).toBeLessThanOrEqual(1);
+  expect(bounds.overflow).toBe(0);
+  expect(bounds.width).toBeLessThanOrEqual(width - 32);
+  await page.screenshot({ path: info.outputPath(`${title.toLowerCase().replaceAll(" ", "-")}-${width}.png`) });
+}
+
+for (const width of [360, 390, 1440]) test(`Product type forms fit at ${width}`, async ({ page }, info) => {
+  await installSession(page, false);
+  await page.setViewportSize({ width, height: 850 });
+  await page.route("**/api/app/fulfillment/product-types**", route => route.fulfill({ json: {
+    revision: 1, items: [{ id: randomUUID(), key: "Handbag", enabled: true, revision: 1 }], nextCursor: null,
+  } }));
+  await page.goto("/product-types");
+  for (const [button, title] of [["Add product type", "Add product type"], ["Edit Handbag", "Edit product type"]]) {
+    const trigger = page.getByRole("button", { name: button, exact: true });
+    await trigger.click();
+    await captureForm(page, info, title);
+    await page.getByRole("button", { name: `Close ${title}` }).click();
+    await expect(trigger).toBeFocused();
+  }
+});
+
 for (const width of [360, 390, 1440]) test(`Owner manages designs without a shop at ${width}`, async ({ page }, info) => {
   await management(page);
   await page.setViewportSize({ width, height: 850 });
@@ -57,12 +87,32 @@ for (const width of [360, 390, 1440]) test(`Owner manages designs without a shop
     await expect(control).toBeFocused();
     await page.keyboard.press("Enter");
   }
+  async function captureToolbar(kind: "catalog" | "design") {
+    const search = page.getByRole("searchbox", { name: `Search ${kind}s` });
+    const status = page.getByRole("combobox", { name: "Status" });
+    const add = button(`Add ${kind}`);
+    await expect(add).toBeEnabled();
+    await expect(button("Search")).toBeVisible();
+    const [inputBox, statusBox, addBox] = await Promise.all([search.boundingBox(), status.boundingBox(), add.boundingBox()]);
+    expect(inputBox!.width).toBeGreaterThan(statusBox!.width);
+    expect(Math.abs(statusBox!.y - addBox!.y)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: info.outputPath(`${kind}s-${width}.png`) });
+  }
   await activate("Add catalog");
   await page.getByLabel("Catalog name").fill("Christmas");
+  await captureForm(page, info, "Add catalog");
   await button("Save").click();
+  await expect(button("Christmas")).toBeVisible();
+  await captureToolbar("catalog");
+  await activate("Edit");
+  await captureForm(page, info, "Edit catalog");
+  await button("Close Edit catalog").click();
+  await expect(button("Edit")).toBeFocused();
   await activate("Christmas");
   await activate("Add design");
   await page.getByLabel("Design Code").fill(code);
+  await captureForm(page, info, "Add design");
   await page.getByLabel("Design URL").fill("http://assets.example.test/bad");
   await button("Save").click();
   await expect(dialog.getByRole("alert")).toContainText("HTTPS");
@@ -72,9 +122,9 @@ for (const width of [360, 390, 1440]) test(`Owner manages designs without a shop
   await expect(page.getByRole("rowheader", { name: code })).toBeVisible();
   await expect(page.getByRole("button", { name: /import|export/i })).toHaveCount(0);
   await expect(page.locator('input[type="file"]')).toHaveCount(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  await page.screenshot({ path: info.outputPath(`designs-${width}.png`) });
+  await captureToolbar("design");
   await activate("Edit");
+  await captureForm(page, info, "Edit design");
   await page.getByLabel("Design Name").fill("Discard me");
   await page.keyboard.press("Escape");
   await expect(button("Edit")).toBeFocused();

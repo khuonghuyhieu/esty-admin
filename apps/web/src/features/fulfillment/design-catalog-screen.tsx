@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Input, Select, Table, TableActions, Textarea } from "@/components/ui";
 import { useAppSession } from "../app-session/session-provider";
+import { Icon } from "../application-preview/icon";
 import { dynamicClient, type DynamicClient } from "./dynamic-client";
 import { catalogIssues, findDesign, recordPages, type Catalog, type Fields, type RecordRow, type Status } from "./design-catalog";
 import { Modal } from "./shared";
@@ -63,20 +64,22 @@ function Workspace({ generation, deny }: { generation: string; deny: (value: boo
       onClick={event => { trigger.current = event.currentTarget; setEdit({ id: row?.id ?? crypto.randomUUID(), row, toggle }); }}>{title}</Button>;
   }
   return <section className={styles.setup} aria-label="Design Catalog">
-    {parent && <div className={styles.panelHeading}><Button onClick={() => navigate(undefined, "", parent.archived ? "archived" : "active")}>All catalogs</Button>
+    {parent && <div className={catalogStyles.heading}>
+      <Button type="button" className={styles.back} aria-label="All catalogs" title="All catalogs"
+        onClick={() => navigate(undefined, "", parent.archived ? "archived" : "active")}><Icon name="chevron" size={18} /></Button>
       <h2>{parent.name}{parent.archived && " · Archived"}</h2></div>}
     {message && <p role="status">{message}</p>}
     {failure && <div role="alert">The list changed or could not be loaded. <Button onClick={refresh}>Retry</Button></div>}
-    <Table regionLabel={parent ? "Designs" : "Catalogs"} className={catalogStyles.list} toolbar={<>
+    <Table regionLabel={parent ? "Designs" : "Catalogs"} className={catalogStyles.list} toolbar={<div className={catalogStyles.toolbar}>
       <form className={catalogStyles.search} onSubmit={event => { event.preventDefault(); setQuery(search); refresh(); }}>
         <Input type="search" autoComplete="off" aria-label={`Search ${label}s`} placeholder={parent ? "Name or code…" : "Catalog name…"} value={search} onChange={event => setSearch(event.target.value)} />
-        <Button type="submit">Search</Button>
+        <Button type="submit" aria-label="Search" title="Search"><Icon name="search" size={17} /></Button>
       </form>
-      <label>Status <Select value={status} onChange={event => { filter(event.target.value as Status); refresh(); }}>
+      <Select aria-label="Status" value={status} onChange={event => { filter(event.target.value as Status); refresh(); }}>
         <option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option>
-      </Select></label>
+      </Select>
       {!parent?.archived && action(`Add ${label}`)}
-    </>} pagination={page?.more && <Button disabled={busy || failure} onClick={page.next}>Load more</Button>}>
+    </div>} pagination={page?.more && <Button disabled={busy || failure} onClick={page.next}>Load more</Button>}>
       <thead><tr>{parent ? <><th scope="col">Design Code</th><th scope="col">Design Name</th><th scope="col">Design URL</th><th scope="col">Mockup URL</th></>
         : <><th scope="col">Catalog name</th><th scope="col">Active designs</th></>}<th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
       <tbody>{page?.rows.map(row => <tr key={row.id}>
@@ -147,12 +150,12 @@ function Editor({ edit, parent, client, deny, close, saved, locate, trigger }: {
   }
   function field(key: keyof Fields, label: string) {
     const Control = key === "code" ? Textarea : Input;
-    return <label key={key}>{label}<Control autoComplete="off" spellCheck={false} value={fields[key]} disabled={busy || uncertain}
+    return <label className={catalogStyles.field} key={key}>{label}<Control autoComplete="off" spellCheck={false} value={fields[key]} disabled={busy || uncertain}
       aria-invalid={!!issues[key]} aria-describedby={issues[key] ? `${key}-error` : undefined}
       onChange={event => { update({ ...fields, [key]: event.target.value }); setIssues({ ...issues, [key]: undefined }); setConflict(false); }} />
       {issues[key] && <span role="alert" id={`${key}-error`}>{issues[key]}</span>}</label>;
   }
-  return <Modal open title={`${action} ${parent ? "design" : "catalog"}`} returnFocus={trigger} onClose={() => { if (!busy) close(); }}>
+  return <Modal open compact title={`${action} ${parent ? "design" : "catalog"}`} returnFocus={trigger} onClose={() => { if (!busy) close(); }}>
     <form className={styles.setup} onSubmit={event => { event.preventDefault(); void submit(); }}>
       {toggle ? <p className={catalogStyles.identity}><strong>{design?.code ?? row?.name}</strong> · {archived
         ? parent ? "New matches for this code will stop." : "New matches for every design in this catalog will stop."

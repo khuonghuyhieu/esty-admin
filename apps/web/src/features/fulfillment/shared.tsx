@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui";
+import { Icon } from "../application-preview/icon";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { fulfillmentClient, accessDenied, failureMessage } from "./client";
 import styles from "./fulfillment.module.css";
@@ -51,7 +52,10 @@ export function Notice({ message, busy }: { message: string; busy?: boolean }) {
   return <p className={styles.notice} role="status" aria-live="polite">{busy ? "Checking fulfillment…" : message}</p>;
 }
 
-export function Modal({ open, title, children, onClose, drawer = false, returnFocus }: { open: boolean; title: string; children: ReactNode; onClose: () => void; drawer?: boolean; returnFocus?: RefObject<HTMLElement | null> }) {
+export function Modal({ open, title, children, onClose, drawer = false, compact = false, returnFocus }: {
+  open: boolean; title: string; children: ReactNode; onClose: () => void;
+  drawer?: boolean; compact?: boolean; returnFocus?: RefObject<HTMLElement | null>;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -62,8 +66,13 @@ export function Modal({ open, title, children, onClose, drawer = false, returnFo
     element.showModal();
     return () => { element.close(); document.body.style.overflow = previous; trigger?.focus(); };
   }, [open, returnFocus]);
-  return <dialog ref={dialog} className={`${styles.modal} ${drawer ? styles.drawer : ""}`} aria-label={title} onCancel={event => { event.preventDefault(); onClose(); }} onClose={onClose}>
-    <div className={styles.sectionHeading}><h2>{title}</h2><Button type="button" onClick={onClose} aria-label={`Close ${title}`}>Close</Button></div>
+  return <dialog ref={dialog} className={`${styles.modal} ${drawer ? styles.drawer : compact ? styles.compact : ""}`} aria-label={title} onCancel={event => { event.preventDefault(); onClose(); }} onClose={onClose}>
+    <div className={styles.sectionHeading}>
+      <h2>{title}</h2>
+      <Button type="button" onClick={onClose} aria-label={`Close ${title}`}>
+        {compact ? <Icon name="close" size={18} /> : "Close"}
+      </Button>
+    </div>
     {open ? children : null}
   </dialog>;
 }
