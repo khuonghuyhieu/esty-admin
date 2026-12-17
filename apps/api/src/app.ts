@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiConfig } from './config/config.js';
 import { PostgresProbe } from './connectivity/adapters/postgres.js';
 import { expectedMigrations } from './generated/migrations.js';
+import { transitions } from './config/fulfillment-transition.mjs';
 import { attachPlatformLifecycle } from './platform/vercel.js';
 import { ReadinessService } from './connectivity/application/readiness.js';
 import { HealthController } from './connectivity/transport/health.controller.js';
@@ -30,7 +31,7 @@ export function createApplicationModule(config: ApiConfig, requiredMigrations = 
     providers: [
       { provide: PostgresProbe, useFactory: () => {
         const probe = new PostgresProbe(config.database, config.appFoundation ? expectedMigrations : requiredMigrations,
-          config.runtime === 'local' ? 4 : 2, config.runtime === 'vercel', config.schemaMode);
+          config.runtime === 'local' ? 4 : 2, config.runtime === 'vercel', config.schemaMode, Boolean(config.accountProvisioning));
         attachPlatformLifecycle(config.runtime, probe.pool);
         return probe;
       } },
@@ -64,9 +65,7 @@ export function configureApplication(app: INestApplication, config: ApiConfig): 
   if (access) app.use(access);
   if (config.etsy && config.appFoundation) app.use(etsyBodyLimit);
   if (config.etsy && config.appFoundation) app.use(fulfillmentIngress);
-  const schemaProof = config.schemaMode === 'team-schema-bridge' || config.schemaMode === 'fulfillment-schema-bridge'
-    || config.schemaMode === 'supplier-schema-bridge' || config.schemaMode === 'bp-reader-schema-bridge'
-    || config.schemaMode === 'supplier-schema-7-to-9-bridge';
+  const schemaProof = config.schemaMode === 'team-schema-bridge' || transitions.some(entry => entry.mode === config.schemaMode);
   if (config.activationConfigDigest || schemaProof) {
     app.use((request: IncomingMessage, response: ServerResponse, next: () => void) => {
       if (request.url === '/health/live' || request.url === '/health/ready') {

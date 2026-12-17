@@ -42,7 +42,7 @@ import { authorizeRoutineMigration, continueRoutineMigration } from '../scripts/
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import { rootCertificates } from 'node:tls';
 import approvedTarget from '../config/hosted-target.example.json' with { type: 'json' };
-import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { dispatchMainFixture } from './artifact-fixture.js';
 import type { HistoricalIo, HistoricalItem } from '../scripts/historical-release.js';
 
@@ -367,7 +367,8 @@ interface SupplierBundle {
 
 // Keep the retained lineage separate from the selected bridge and target bundles.
 function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigrationFixture>[0],
-  phase: 'install' | 'migration' | 'routine' | 'reader' | 'reader-maintenance' | 'reader-routine', artifact = f.artifact, fault = '', supplier = false,
+  phase: 'install' | 'migration' | 'routine' | 'reader' | 'reader-maintenance' | 'reader-routine'
+    | 'reader-catalog' | 'reader-catalog-maintenance', artifact = f.artifact, fault = '', supplier = false,
   bundles?: { bridge: SupplierBundle; candidate: SupplierBundle },
   reader: typeof bpReaderTransition | typeof supplier79Transition = bpReaderTransition) {
   const h = completedTeamReleaseFixture({ ...f, artifact }, fault);
@@ -450,7 +451,7 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
           request.configDigest = 'a'.repeat(64);
           if (bundles) Object.assign(request, binding(bundles.bridge));
         }
-        if (phase === 'reader-maintenance' || phase === 'reader-routine') {
+        if (phase.startsWith('reader-')) {
           if (fault === 'wrong-bridge') delete request.schemaCompatibility;
           if (fault === 'other-bridge') request.schemaCompatibility = reader === bpReaderTransition
             ? supplier79Transition.compatibility : bpReaderTransition.compatibility;
@@ -465,7 +466,7 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
             migration: { ...migration.migration!, packetDigest: sha256(canonical(packet)), predecessor: { id: previous.id,
               revision: previous.revision, artifactDigest: previous.artifactDigest, configDigest: previous.configDigest } } };
           if (fault === 'stale-reader') request.migration!.predecessor.id = accepted.id;
-          if (phase === 'reader-routine') {
+          if (phase !== 'reader-maintenance') {
             const strictNine = identity(request, 'dpl_strictnine');
             if (fault !== 'missing-nine') {
               previousEntry = h.append(9000000110, request, strictNine.id, previousEntry.id, previous);
@@ -473,6 +474,23 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
             }
             request = { ...request, controller: { ...h.run, run: '136' }, mode: 'current-schema-only', migration: null,
               schema: { ...request.schema, before: target, beforeDigest: reader.targetDigest } };
+            if (phase.startsWith('reader-catalog')) {
+              request.schemaCompatibility = catalog911Transition.compatibility;
+              request.configDigest = bundles?.candidate.context.configDigest ?? 'c'.repeat(64);
+              if (phase === 'reader-catalog-maintenance') {
+                if (fault === 'strict-instead') delete request.schemaCompatibility;
+                previous = identity(request, 'dpl_catalogbridge');
+                previousEntry = h.append(9000000111, request, previous.id, previousEntry.id, strictNine);
+                const eleven = [...target, ...catalog911Transition.migrations];
+                Object.assign(packet, { previous: target, migrations: eleven, predecessor: { id: previous.id,
+                  revision: previous.revision, artifact: previous.artifactDigest, configDigest: previous.configDigest } });
+                request = { ...migration, controller: { ...h.run, run: '137' }, configDigest: 'd'.repeat(64),
+                  schema: { before: target, target: eleven, beforeDigest: reader.targetDigest, targetDigest: catalog911Transition.targetDigest },
+                  migration: { ...migration.migration!, packetDigest: sha256(canonical(packet)), predecessor: {
+                    id: fault === 'stale-catalog' ? strictNine.id : previous.id, revision: previous.revision,
+                    artifactDigest: previous.artifactDigest, configDigest: previous.configDigest } } };
+              }
+            }
           }
         }
       }
@@ -524,7 +542,9 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
         response.headers.set('x-app-account-provisioning', 'hosted-v1');
         response.headers.set('cache-control', 'private, no-store');
         const bridge = predecessor ? phase === 'migration' : phase === 'install';
-        if ((predecessor && phase === 'reader-maintenance') || (!predecessor && phase === 'reader')) response.headers.set('x-app-schema-mode',
+        if (!predecessor && phase === 'reader-catalog') response.headers.set('x-app-schema-mode',
+          fault === 'old-marker' ? supplier79Transition.mode : catalog911Transition.mode);
+        else if ((predecessor && phase === 'reader-maintenance') || (!predecessor && phase === 'reader')) response.headers.set('x-app-schema-mode',
           fault === 'old-marker' ? (reader === supplier79Transition ? bpReaderTransition.mode : supplierTransition.mode) : reader.mode);
         else if (bridge) response.headers.set('x-app-schema-mode', supplier && fault !== 'old-marker' ? supplierTransition.mode : fulfillmentTransition.mode);
         else response.headers.delete('x-app-schema-mode');
@@ -666,6 +686,41 @@ for (const transition of [supplierTransition, supplier79Transition]) test(`appro
       assert.equal(h.statuses[0]?.description, 'accepted:dpl_candidate');
       assert.deepEqual(h.counts(), { creates: 1, promotions: 1 });
     }
+  }
+});
+
+test('catalog bridge installs only over accepted strict nine and exposes its own protected marker', async t => {
+  const history = await bridgeInstallFixture(); t.after(history.dispose);
+  const candidate = await dispatchMainFixture(true, catalog911Transition.compatibility); t.after(candidate.dispose);
+  const bridge = await dispatchMainFixture(true, supplier79Transition.compatibility); t.after(bridge.dispose);
+  for (const fault of ['', 'missing-nine', 'old-marker', 'runtime-mode', 'runtime-provisioning']) {
+    const artifact = candidate.artifact;
+    const h = fulfillmentReleaseFixture(history, 'reader-catalog', artifact, fault, true, { bridge, candidate }, supplier79Transition);
+    const signal = AbortSignal.timeout(30000);
+    const provider = createProvider(artifact, h.run, h.schema, h.credentials, signal, h.transport);
+    const result = deliver({ artifact, run: h.run, schema: h.schema, provider, cli: h.cli, signal, receipt: h.receipt });
+    if (fault) {
+      await assert.rejects(result);
+      assert.deepEqual(h.counts(), { creates: fault === 'old-marker' ? 1 : 0, promotions: 0 });
+    } else assert.equal(await result, 'dpl_candidate');
+  }
+});
+
+test('catalog maintenance requires the latest accepted nine bridge, not the previous strict runtime', async t => {
+  const f = await bridgeInstallFixture(); t.after(f.dispose);
+  for (const fault of ['', 'strict-instead', 'stale-catalog']) {
+    const h = fulfillmentReleaseFixture(f, 'reader-catalog-maintenance', f.artifact, fault, true, undefined, supplier79Transition);
+    const signal = AbortSignal.timeout(30000);
+    const completed = await proveCompletedRecovery(h.items, h.request, h.io, signal);
+    const refused = await proveFailedAuthorizations(h.items, f.artifact, h.io, signal, completed);
+    const admission = proveHistoricalHandoff(h.items, h.request, h.io, signal, refused, completed);
+    if (fault) await assert.rejects(admission);
+    else {
+      const admitted = await admission;
+      assert.deepEqual(admitted.marker.predecessor, h.previous);
+      await admitted.recheck(); await admitted.dispose();
+    }
+    assert.equal(h.effects.posts, 0);
   }
 });
 

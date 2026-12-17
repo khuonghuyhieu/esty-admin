@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { lstat, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as httpsRequest } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,7 @@ import type { TestContext } from 'node:test';
 import { Client, type Pool } from 'pg';
 import { parseConfig } from '../src/config/config.js';
 import type { EtsyConfig } from '../src/config/config.js';
-import { migrate } from '../scripts/migrations.js';
+import { migrate, migrationsDirectory } from '../scripts/migrations.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
 import { createApplication } from './helpers.js';
 import { syntheticAuthPeer } from './app-auth-fixture.js';
@@ -270,6 +270,15 @@ export async function readOwnedEtsyFixture(): Promise<OwnedEtsyFixture> {
     { encoding: 'utf8' }).trim(), owned.name);
   assert.equal(execFileSync('docker', ['port', owned.id, '5432/tcp'], { encoding: 'utf8' }).trim(), `127.0.0.1:${owned.port}`);
   return owned;
+}
+
+export async function supplierNineDirectory(t: TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), 'supplier-nine-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const name of expectedMigrations.slice(0, 9)) {
+    await copyFile(join(migrationsDirectory, `${name}.mjs`), join(directory, `${name}.mjs`));
+  }
+  return directory;
 }
 
 export async function strictDatabaseFixture(t: TestContext) {

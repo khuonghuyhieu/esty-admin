@@ -5,6 +5,8 @@ import type { DatabaseProbe, DatabaseState } from '../application/readiness.js';
 import { expectedMigrations } from '../../generated/migrations.js';
 import { acquisitionDiagnostic, DiagnosticClient, ReadinessDiagnostic } from './postgres-diagnostics.js';
 import { readyHistory } from '../../config/schema-transition.js';
+import { catalog911Transition } from '../../config/fulfillment-transition.mjs';
+import { applicationAclQuery, exactApplicationGrants } from '../../config/application-grants.js';
 import type { AppSchemaMode } from '../../config/schema-transition.js';
 
 export class PostgresProbe implements DatabaseProbe, OnModuleDestroy {
@@ -14,7 +16,7 @@ export class PostgresProbe implements DatabaseProbe, OnModuleDestroy {
 
   constructor(config: ClientConfig, private readonly requiredMigrations = expectedMigrations,
     private readonly maxConnections: 2 | 4 = 4, private readonly diagnose = false,
-    private readonly schemaMode: AppSchemaMode = 'strict') {
+    private readonly schemaMode: AppSchemaMode = 'strict', private readonly provisioning = false) {
     this.pool = new Pool({ ...config, max: maxConnections, min: 0, idleTimeoutMillis: 1000,
       ...(diagnose ? { Client: DiagnosticClient } : {}) });
     // pg removes failed idle clients. Never emit driver errors containing secrets.
@@ -72,7 +74,12 @@ export class PostgresProbe implements DatabaseProbe, OnModuleDestroy {
         const history = await client.query<{ name: string }>(
           'SELECT name FROM public.foundation_migrations ORDER BY id',
         );
-        const current = readyHistory(history.rows, this.requiredMigrations, this.schemaMode);
+        let current = readyHistory(history.rows, this.requiredMigrations, this.schemaMode);
+        if (!finished && current && (this.schemaMode === catalog911Transition.mode
+          || (this.provisioning && this.schemaMode === 'strict' && history.rows.length === 11))) {
+          const acl = await client.query(applicationAclQuery);
+          current = exactApplicationGrants(acl.rows, history.rows.length === 9 ? 9 : 11);
+        }
         if (!finished) finish(current ? 'current' : 'migrations_pending');
       } catch (error) {
         const code = error instanceof Error && 'code' in error ? error.code : undefined;

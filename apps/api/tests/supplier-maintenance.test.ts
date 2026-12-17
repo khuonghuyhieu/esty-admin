@@ -10,7 +10,7 @@ import { Client } from 'pg';
 import { migrationsDirectory, migrationStatus, runMigrations } from '../scripts/migrations.js';
 import { verifySupplierPreflight, verifySupplierPostflight } from '../scripts/reader-roles.js';
 import { expectedMigrations, migrationManifest } from '../src/generated/migrations.js';
-import { strictDatabaseFixture } from './etsy-fixture.js';
+import { strictDatabaseFixture, supplierNineDirectory } from './etsy-fixture.js';
 
 const seven = expectedMigrations.slice(0,7), nine = expectedMigrations.slice(0,9);
 const target = 'supabase:abcdefghijklmnopqrst'; // Report label only; the connection is always the owned loopback fixture.
@@ -42,7 +42,8 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
       JOIN bp_assignments a ON (a.workspace_id,a.shop_id)=(b.workspace_id,b.shop_id)`)).rows;
     const before = await originals();
     assert.equal(before[0].csv.toString(),'original');
-    const run = () => runMigrations(database,{ target,expectedBefore:seven });
+    const packaged = await supplierNineDirectory(t);
+    const run = () => runMigrations(database,{ directory:packaged,target,expectedBefore:seven });
     // A history trigger runs after the pinned SQL, without changing any asset bytes.
     const inject = async (index: 7 | 8, sql: string) => db.query(`CREATE OR REPLACE FUNCTION public.inject_drift() RETURNS trigger
       LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='${nine[index]}' THEN ${sql}; END IF; RETURN NEW; END $$;

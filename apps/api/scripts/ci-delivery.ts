@@ -35,7 +35,7 @@ import { bridgeBeforeDigest, bridgePackagedDigest, bridgeProposal, bridgeHash, b
   validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution, assertBridgeRuntimeSource } from './team-bridge-policy.mjs';
 import { runBridgePhase, bridgePhaseContext } from './team-bridge-install.js';
 import type { BridgeProposal } from './team-bridge-install.js';
-import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 export interface ReleaseRequest {
   version: 1;
@@ -150,7 +150,8 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   if (transition && !provisioning) releaseRefusal();
   if (data.target === retainedActivation.target && schema.target.length >= 7
     && schema.targetDigest !== supplierTransition.targetDigest
-    && schema.targetDigest !== supplier79Transition.targetDigest) releaseRefusal();
+    && schema.targetDigest !== supplier79Transition.targetDigest
+    && schema.targetDigest !== catalog911Transition.targetDigest) releaseRefusal();
   if (compatibility && (!provisioning || !currentProvisioning || !transitions.some(entry =>
     entry.compatibility === data.schemaCompatibility && entry.beforeDigest === schema.targetDigest))) releaseRefusal();
   if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
@@ -674,10 +675,11 @@ export async function deliver(input: { artifact: VerifiedArtifact; run: RunIdent
   signal: AbortSignal; receipt(event: Record<string, unknown>): void; pause?: () => Promise<void>;
   diagnostics?: ReleaseDiagnostics }): Promise<string> {
   const { artifact, run, provider, cli, signal, diagnostics } = input;
-  if (input.schema.digest === bpReaderTransition.targetDigest) releaseRefusal();
-  if (input.schema.digest === supplier79Transition.targetDigest) {
+  if (input.schema.digest === bpReaderTransition.targetDigest
+    || input.schema.digest === catalog911Transition.deniedIntermediateDigest) releaseRefusal();
+  if (input.schema.digest === supplier79Transition.targetDigest || input.schema.digest === catalog911Transition.targetDigest) {
     const request = input.schema.request;
-    if (!request || request.accountProvisioning !== 'hosted-v1' || request.schemaCompatibility
+    if (!request || request.accountProvisioning !== 'hosted-v1'
       || request.schema.targetDigest !== input.schema.digest || request.configDigest !== input.schema.configDigest
       || request.artifactDigest !== artifact.digest) releaseRefusal();
     validateReleaseRequest(request, { version: 1, requestDigest: input.schema.requestDigest });

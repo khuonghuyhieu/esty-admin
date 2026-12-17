@@ -26,7 +26,7 @@ import { bridgeProposal, bridgeHttpAuthority, bridgeWitness, assertBridgeRuntime
 import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import bridgeRuntimeSnapshot from './team-bridge-runtime-fixture.json' with { type: 'json' };
-import { bpReaderTransition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
   const chunks: Buffer[] = [];
   for (const entry of entries) {
@@ -249,7 +249,7 @@ async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six' | 'seve
   // These retained modes exercise the archived Team4→5 approval, not the current application schema.
   const migrations = strict === 'bridge' || strict === 'team' ? migrationManifest.slice(0, 5)
     : strict === 'six' ? migrationManifest.slice(0, 6) : strict === 'seven' ? migrationManifest.slice(0, 7)
-    : strict === 'nine' ? [...migrationManifest]
+    : strict === 'nine' ? migrationManifest.slice(0, 9)
     : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations;
   if (strict === 'bridge' || strict === 'team') assertTeamTransitionManifest(migrations);
   await mkdir(bundle); await mkdir(transfer, { mode: 0o700 });
@@ -324,7 +324,7 @@ export async function dispatchMainFixture(provisioning: boolean | 'seven' | 'nin
   const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture',
     APP_SCHEMA_MODE: transition?.mode ?? 'strict' } : routineRuntime;
-  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'nine' ? 'nine'
+  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'nine' || transition === catalog911Transition ? 'nine'
     : provisioning === 'seven' || transition?.beforeDigest === bpReaderTransition.beforeDigest ? 'seven'
     : transition === supplierTransition ? 'six' : provisioning ? 'team' : false) };
   Object.assign(f.env, { BE_DELIVERY_CONFIG_SHA256: runtimeConfigDigest(runtime),

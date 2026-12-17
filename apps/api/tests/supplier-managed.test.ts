@@ -7,7 +7,7 @@ import { Client } from 'pg';
 import { migrationsDirectory, runMigrations } from '../scripts/migrations.js';
 import { verifySupplierPreflight, verifySupplierPostflight } from '../scripts/reader-roles.js';
 import { expectedMigrations } from '../src/generated/migrations.js';
-import { readOwnedEtsyFixture } from './etsy-fixture.js';
+import { readOwnedEtsyFixture, supplierNineDirectory } from './etsy-fixture.js';
 
 test('PG17 managed postgres: exact creator administration and transactional seed ownership', async t => {
   const owned = await readOwnedEtsyFixture();
@@ -29,7 +29,8 @@ test('PG17 managed postgres: exact creator administration and transactional seed
   await runner({ dbClient: db, dir: migrationsDirectory, direction: 'up', count: 7,
     migrationsTable: 'foundation_migrations', schema: 'public', verbose: false });
   const seven = expectedMigrations.slice(0, 7);
-  const run = () => runMigrations(database, { target: 'supabase:abcdefghijklmnopqrst', expectedBefore: seven });
+  const directory = await supplierNineDirectory(t);
+  const run = () => runMigrations(database, { directory, target: 'supabase:abcdefghijklmnopqrst', expectedBefore: seven });
   const seed = (await db.query("SELECT 'bp_seed_' || oid AS name FROM pg_database WHERE datname=current_database()")).rows[0].name;
   assert.equal(await verifySupplierPreflight(db), seed);
   const drift = async (sql: string, installed = false) => {
@@ -79,7 +80,7 @@ test('PG17 managed postgres: exact creator administration and transactional seed
   await db.query('DROP TRIGGER check_seed ON public.foundation_migrations; DROP FUNCTION public.check_seed()');
   const result = await run();
   assert.equal(result.result, 'success');
-  assert.deepEqual(result.after, expectedMigrations);
+  assert.deepEqual(result.after, expectedMigrations.slice(0, 9));
   await verifySupplierPostflight(db, 9);
   assert.deepEqual((await db.query(`SELECT pg_get_userbyid(proowner) AS owner,
     pg_has_role(current_user,proowner,'SET') AS can_set, has_schema_privilege(proowner,'app_private','CREATE') AS can_create

@@ -8,6 +8,13 @@ import { fileURLToPath } from 'node:url';
 
 if (process.versions.node.split('.')[0] !== '24') throw new Error('Use approved Node24.');
 const args = process.argv.slice(2);
+// The catalog upgrade suite owns its disposable native PG17 cluster, not a Docker fixture.
+if (args.length === 1 && args[0] === '--catalog-upgrade') {
+  const result = spawnSync(process.execPath, ['--test', 'apps/api/build/tests/catalog-upgrade.test.js'], {
+    cwd: fileURLToPath(new URL('../../../', import.meta.url)), stdio: 'inherit', timeout: 180000,
+  });
+  process.exit(result.status ?? 1);
+}
 const lanes = new Map([
   [undefined, ['fulfillment']],
   ['--etsy-file', ['fulfillment']],
@@ -17,7 +24,7 @@ const lanes = new Map([
   ['--fulfillment-operation-store', ['fulfillment-operation-store']],
 ]);
 const tests = lanes.get(args[0]);
-if (!tests || args.length > 1) throw new Error('Use at most one of --etsy-file, --supplier-managed, --supplier-maintenance, --supplier-release, --fulfillment-operation-store.');
+if (!tests || args.length > 1) throw new Error('Use at most one of --etsy-file, --supplier-managed, --supplier-maintenance, --supplier-release, --catalog-upgrade, --fulfillment-operation-store.');
 const managed = args[0] === '--supplier-managed';
 const bootstrap = managed ? 'supabase_admin' : 'postgres';
 const isolated = args.length === 1 && !managed && args[0] !== '--supplier-maintenance';
