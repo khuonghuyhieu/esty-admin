@@ -14,7 +14,7 @@ import { SupplierManagement } from '../src/fulfillment/supplier-management.js';
 import { TemplateManagement } from '../src/fulfillment/template-management.js';
 import { OperationStore } from '../src/fulfillment/operation-store.js';
 import { gridDigest } from '../src/fulfillment/runs.js';
-import { strictDatabaseFixture } from './etsy-fixture.js';
+import { strictDatabaseFixture, supplierNineDirectory } from './etsy-fixture.js';
 
 // Independent column contract: SELECT, INSERT, UPDATE (in that order).
 const assignments = 'workspace_id supplier_id shop_id enabled revision';
@@ -81,7 +81,7 @@ if (process.env.BP_TEST_FIXTURE_DIRECTORY && process.env.NODE_TEST_CONTEXT) {
     await runner({ dbClient:db,dir:migrationsDirectory,direction:'up',count:mode === 'combined' ? 7 : 8,
       migrationsTable:'foundation_migrations',schema:'public',verbose:false });
     if (mode === 'combined') {
-      const report = await runMigrations(database,{ expectedBefore:expectedMigrations.slice(0,7) });
+      const report = await runMigrations(database,{ directory:await supplierNineDirectory(t),expectedBefore:expectedMigrations.slice(0,7) });
       assert.equal(report.result,'success');
       assert.deepEqual(report.attempted.map(entry => entry.name),expectedMigrations.slice(7,9));
     } else {

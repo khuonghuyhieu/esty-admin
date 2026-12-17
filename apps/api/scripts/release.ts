@@ -69,6 +69,8 @@ if (args.length === 0) {
     const digest = values.get('--manifest')!;
     const artifact = verifyArtifact(resolve(values.get('--artifact')!), values.get('--artifact-sha256')!);
     if (artifact.manifest.source.mode !== 'release') throw new Error();
+    // This legacy driver cannot authenticate the protected bridge or maintenance journal.
+    if (!reconcile && artifact.manifest.migrations.length > 9) throw new Error();
     let snapshot: VerifiedArtifact | undefined;
     const operatorPath = resolve(values.get('--operator-file')!);
     const deployPath = resolve(values.get('--deploy-file')!);

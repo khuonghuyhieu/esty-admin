@@ -18,7 +18,8 @@ import { AppError } from '../src/app-foundation/application/errors.js';
 import { capabilities, capabilitiesFor, permits } from '../src/app-foundation/application/policy.js';
 import { displayName, record, revision } from '../src/app-foundation/application/validation.js';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
-import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { applicationAclQuery, expectedGrants } from '../src/config/application-grants.js';
 
 function url(port: number) {
   return `postgresql://fixture:private-test-password@127.0.0.1:${port}/fixture`;
@@ -163,7 +164,7 @@ function rows(fields: string[], values: readonly string[][]): Buffer {
   count.writeInt16BE(fields.length);
   const description = fields.map(name => {
     const metadata = Buffer.alloc(18);
-    metadata.writeInt32BE(25, 6);
+    metadata.writeInt32BE(name === 'is_grantable' ? 16 : 25, 6);
     metadata.writeInt16BE(-1, 10);
     metadata.writeInt32BE(-1, 12);
     return Buffer.concat([Buffer.from(name + '\0'), metadata]);
@@ -181,8 +182,9 @@ function rows(fields: string[], values: readonly string[][]): Buffer {
 type PeerMode = 'current' | 'authentication' | 'schema_query' | 'history_query' | 'auth_error' | 'unknown_error';
 
 // Real pg framing over a verified loopback TLS socket; no PostgreSQL instance or
-// SQL mutation. Only the two fixed production reads are accepted by this peer.
-function readinessPeer(socket: TLSSocket, mode: PeerMode, history: () => readonly string[] = () => expectedMigrations): void {
+// SQL mutation. Only the fixed production reads are accepted by this peer.
+function readinessPeer(socket: TLSSocket, mode: PeerMode, history: () => readonly string[] = () => expectedMigrations,
+  aclDrift: () => boolean = () => false): void {
   let buffered = Buffer.alloc(0);
   let startup = true;
   socket.on('data', chunk => {
@@ -209,6 +211,11 @@ function readinessPeer(socket: TLSSocket, mode: PeerMode, history: () => readonl
       const query = message.subarray(5, -1).toString();
       if (query === "SELECT to_regnamespace('foundation')::text AS schema, to_regclass('public.foundation_migrations')::text AS history") {
         if (mode !== 'schema_query') socket.write(rows(['schema', 'history'], [['foundation', 'foundation_migrations']]));
+      } else if (query === applicationAclQuery) {
+        const seed = 'bp_seed_123';
+        const grants = [...expectedGrants(history().length === 9 ? 9 : 11, seed)].map(value => [seed, ...JSON.parse(value), 'f']);
+        if (aclDrift()) grants.pop();
+        socket.write(rows(['seed', 'role', 'object', 'privilege_type', 'col', 'is_grantable'], grants));
       } else {
         assert.equal(query, 'SELECT name FROM public.foundation_migrations ORDER BY id');
         if (mode !== 'history_query') socket.write(rows(['name'], history().map(name => [name])));
@@ -414,12 +421,15 @@ test('hosted strict nine and distinct provisioning bridges preserve protected he
   const historical = await historicalTeamRuntime(t, true);
   const supplier = await historicalTeamRuntime(t, true, 6);
   const reader = await historicalTeamRuntime(t, true, 7);
-  const five = historical.names, six = supplier.names, seven = reader.names, eight = expectedMigrations.slice(0, 8), nine = expectedMigrations;
-  for (const mode of ['strict', fulfillmentTransition.mode, supplierTransition.mode, bpReaderTransition.mode, supplier79Transition.mode] as const) await t.test(mode, async t => {
+  const catalog = await historicalTeamRuntime(t, true, 9);
+  const five = historical.names, six = supplier.names, seven = reader.names, eight = expectedMigrations.slice(0, 8), nine = catalog.names;
+  const eleven = [...nine, ...catalog911Transition.migrations.map(row => row.name)];
+  for (const mode of ['strict', fulfillmentTransition.mode, supplierTransition.mode, bpReaderTransition.mode, supplier79Transition.mode, catalog911Transition.mode] as const) await t.test(mode, async t => {
   const runtime = mode === fulfillmentTransition.mode ? historical : mode === supplierTransition.mode ? supplier
-    : mode === bpReaderTransition.mode || mode === supplier79Transition.mode ? reader : undefined;
-  let history: readonly string[] = runtime?.names ?? nine;
-  const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history));
+    : mode === bpReaderTransition.mode || mode === supplier79Transition.mode ? reader : mode === catalog911Transition.mode ? catalog : undefined;
+  let history: readonly string[] = runtime?.names ?? expectedMigrations;
+  let aclDrift = false;
+  const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history, () => aclDrift));
   const values = {
     API_RUNTIME: 'vercel', VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
     SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: 'aws-0-ap-northeast-2.pooler.supabase.com',
@@ -459,7 +469,8 @@ test('hosted strict nine and distinct provisioning bridges preserve protected he
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.doesNotMatch(JSON.stringify([...response.headers]) + await response.text(), /sb_secret_|owned_health_canary/);
   }
-  for (const next of [five, six, seven, eight, nine, [...seven, nine[8]!, nine[7]!], [...nine, '1796860800004-extra'],
+  for (const next of [five, six, seven, eight, nine, eleven.slice(0, 10), eleven, [...nine, eleven[10]!, eleven[9]!],
+    [...seven, nine[8]!, nine[7]!], [...nine, '1796860800004-extra'],
     [...eight, '1796860800003-extra'], [...seven, seven[6]!],
     [...six, eight[7]!, seven[6]!], [...seven, '1796860800002-extra'], [...five, seven[6]!],
     [...six, six[5]!], [...six, '1796860800001-extra'], [...five, '1796860800000-unapproved'],
@@ -467,7 +478,8 @@ test('hosted strict nine and distinct provisioning bridges preserve protected he
     [...five, seven[6]!, six[5]!]]) {
     history = next;
     const response = await fetch(origin + '/health/ready', { headers });
-    const ready = mode === 'strict' ? next === nine
+    const ready = mode === 'strict' ? next === (expectedMigrations.length === 9 ? nine : eleven)
+      : mode === catalog911Transition.mode ? next === nine || next === eleven
       : mode === bpReaderTransition.mode ? next === seven || next === eight
       : mode === supplier79Transition.mode ? next === seven || next === nine
       : next === six || (mode === fulfillmentTransition.mode ? next === five : next === seven);
@@ -477,6 +489,13 @@ test('hosted strict nine and distinct provisioning bridges preserve protected he
     assert.equal(response.headers.get('x-app-account-provisioning'), 'hosted-v1');
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.equal(response.headers.get('x-activation-config-digest'), digest);
+    if (ready && mode === catalog911Transition.mode) {
+      aclDrift = true;
+      const drift = await fetch(origin + '/health/ready', { headers });
+      assert.equal(drift.status, 503);
+      assert.deepEqual(await drift.json(), { status: 'degraded', reason: 'migrations_pending' });
+      aclDrift = false;
+    }
   }
   for (const [path, init, status] of [
     ['/health/live', { method: 'OPTIONS', headers: { Origin: values.BROWSER_ORIGIN, 'Access-Control-Request-Method': 'GET' } }, 204],

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expectedMigrations, migrationManifest } from '../generated/migrations.js';
-import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from './fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from './fulfillment-transition.mjs';
 
 export type AppSchemaMode = 'strict' | 'activation-bridge' | 'team-schema-bridge'
   | typeof transitions[number]['mode'];
@@ -18,6 +18,14 @@ export function assertActivationManifest(): void {
 export function assertAppManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
   if (manifest.length < 3 || createHash('sha256').update(JSON.stringify(manifest.slice(0, 3))).digest('hex') !== activationSchema.targetDigest) {
     throw new Error('The activated application migration prefix differs.');
+  }
+  if (manifest.length >= 9) {
+    if (manifest.length === 10) throw new Error('The intermediate catalog schema cannot serve application traffic.');
+    const checkpoint = manifest.length === 9 ? 9 : 11;
+    const digest = createHash('sha256').update(JSON.stringify(manifest.slice(0, checkpoint))).digest('hex');
+    if (digest !== (checkpoint === 9 ? catalog911Transition.beforeDigest : catalog911Transition.targetDigest)) {
+      throw new Error('The registered catalog migration prefix differs.');
+    }
   }
   for (let index = 3; index < manifest.length; index++) {
     const entry = manifest[index]!;
@@ -51,9 +59,18 @@ export function assertFulfillmentBridgeManifest(): void {
 export function assertProvisioningManifest(manifest: readonly { name: string; sha256: string }[] = migrationManifest): void {
   const digest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
   if (digest !== fulfillmentTransition.beforeDigest && digest !== fulfillmentTransition.targetDigest
-    && digest !== supplierTransition.targetDigest && digest !== supplier79Transition.targetDigest) {
+    && digest !== supplierTransition.targetDigest && digest !== supplier79Transition.targetDigest
+    && digest !== catalog911Transition.targetDigest) {
     throw new Error('The exact provisioning migration identity differs.');
   }
+}
+const catalogTargetNames = [...expectedMigrations, ...catalog911Transition.migrations.map(entry => entry.name)];
+const validCatalogManifest = Number(migrationManifest.length) === 9
+  && createHash('sha256').update(JSON.stringify(migrationManifest)).digest('hex') === catalog911Transition.beforeDigest
+  && createHash('sha256').update(JSON.stringify([...migrationManifest, ...catalog911Transition.migrations])).digest('hex')
+    === catalog911Transition.targetDigest;
+export function assertCatalogBridgeManifest(): void {
+  if (!validCatalogManifest) throw new Error('The catalog bridge requires the exact nine-entry packaged manifest.');
 }
 const readerTargetNames = Object.freeze([...expectedMigrations, bpReaderTransition.migration.name]);
 const validReaderManifest = Number(migrationManifest.length) === 7
@@ -92,7 +109,12 @@ export function exactHistory(history: readonly { name: string }[], expected: rea
   return true;
 }
 export function readyHistory(history: readonly { name: string }[], expected: readonly string[], mode: AppSchemaMode): boolean {
-  if (mode === 'strict') return exactHistory(history, expected);
+  if (mode === 'strict') return expected.length !== 10 && exactHistory(history, expected);
+  if (mode === catalog911Transition.mode) {
+    return validCatalogManifest && expected.length === expectedMigrations.length
+      && expected.every((name, index) => name === expectedMigrations[index])
+      && (exactHistory(history, expectedMigrations) || exactHistory(history, catalogTargetNames));
+  }
   if (mode === bpReaderTransition.mode || mode === supplier79Transition.mode) {
     const combined = mode === supplier79Transition.mode;
     return (combined ? validSupplier79Manifest : validReaderManifest) && expected.length === expectedMigrations.length

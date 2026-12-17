@@ -12,7 +12,8 @@ import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDi
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
 import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
 import { assertAppManifest, assertTeamTransitionManifest, assertProvisioningManifest, readyHistory } from '../src/config/schema-transition.js';
-import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { exactApplicationGrants, expectedGrants } from '../src/config/application-grants.js';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
 import { historicalTeamRuntime } from './historical-team-fixture.js';
@@ -61,15 +62,16 @@ test('Etsy configuration is opt-in and enabled settings fail closed without leak
 });
 
 test('strict application supports later versions only above the immutable activated prefix and still requires complete history', () => {
-  const next = { name: `${Number(migrationManifest.at(-1)!.name.slice(0, 13)) + 1}-routine-extension`,
+  const registered = [...migrationManifest.slice(0, 9), ...catalog911Transition.migrations];
+  const next = { name: `${Number(registered.at(-1)!.name.slice(0, 13)) + 1}-routine-extension`,
     sha256: createHash('sha256').update('reviewed fixture').digest('hex') };
-  const target = [...migrationManifest, next], names = target.map(item => item.name);
+  const target = [...registered, next], names = target.map(item => item.name);
   assertAppManifest(target);
   assert.equal(readyHistory(target, names, 'strict'), true);
   assert.equal(readyHistory(migrationManifest, names, 'strict'), false);
   assert.throws(() => readyHistory(target, names, 'activation-bridge'));
   for (const invalid of [migrationManifest.slice(0, 1), [migrationManifest[1]!, migrationManifest[0]!, migrationManifest[2]!],
-    [...migrationManifest, migrationManifest[2]!], [...migrationManifest, { ...next, sha256: 'invalid' }],
+    [...registered, migrationManifest[2]!], [...registered, { ...next, sha256: 'invalid' }],
     migrationManifest.map((entry, index) => index ? entry : { ...entry, sha256: next.sha256 })]) {
     assert.throws(() => assertAppManifest(invalid));
   }
@@ -373,9 +375,64 @@ test('Team transition manifest refuses checksum, order, missing and additional m
   ]) assert.throws(() => assertTeamTransitionManifest(manifest));
 });
 
+test('catalog bridge binds protected nine to exact nine or eleven, never partial or drifted history', async t => {
+  const nine = await historicalTeamRuntime(t, false, 9);
+  const before = migrationManifest.slice(0, 9), target = [...before, ...catalog911Transition.migrations];
+  const mode = catalog911Transition.mode;
+  const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
+    APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_catalog_fixture' };
+  const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
+  assert.equal(nine.parseConfig(bound).schemaMode, mode);
+  for (const patch of [{ APP_SCHEMA_MODE: 'strict' }, { APP_ACCOUNT_PROVISIONING_MODE: undefined },
+    { APP_ACCOUNT_PROVISIONING_KEY: undefined }, { APP_ACTIVATION_CONFIG_DIGEST: undefined },
+    { VERCEL_ENV: 'preview' }, { API_RUNTIME: 'local' }, { APP_FOUNDATION_ENABLED: 'false' }]) {
+    assert.throws(() => nine.parseConfig({ ...bound, ...patch }));
+  }
+  const seven = await historicalTeamRuntime(t, false, 7);
+  assert.throws(() => seven.parseConfig(bound), /exact nine-entry/);
+  if (Number(migrationManifest.length) === 11) assert.throws(() => parseConfig(bound), /exact nine-entry/);
+  assertProvisioningManifest(target);
+  assert.equal(nine.readyHistory(before, nine.names, mode), true);
+  assert.equal(nine.readyHistory(target, nine.names, mode), true);
+  assert.equal(nine.readyHistory(target, nine.names, 'strict'), false);
+  const ten = target.slice(0, 10);
+  assert.equal(readyHistory(ten, ten.map(row => row.name), 'strict'), false);
+  assert.throws(() => assertAppManifest(ten), /intermediate/);
+  assert.throws(() => assertAppManifest([...before.slice(0, 8), { ...before[8]!, sha256: 'f'.repeat(64) }]), /prefix/);
+  assert.throws(() => assertAppManifest([...ten, { ...target[10]!, sha256: 'a'.repeat(64) }]), /prefix/);
+  assertAppManifest(target);
+  assert.equal(nine.readyHistory(target, target.map(row => row.name), mode), false);
+  for (const invalid of [target.slice(0, 10), [...before, target[10]!, target[9]!], [...target, target[10]!],
+    [...before, target[9]!, target[9]!], target.map((item, i) => i === 8 ? { ...item, name: 'drift' } : item)]) {
+    assert.equal(nine.readyHistory(invalid, nine.names, mode), false);
+    assert.throws(() => assertProvisioningManifest(invalid));
+  }
+  assert.throws(() => assertProvisioningManifest([...target.slice(0, 10), { ...target[10]!, sha256: 'a'.repeat(64) }]));
+});
+
+test('catalog readiness requires complete nondelegable ACLs and denies new writes on immutable records', () => {
+  const seed = 'bp_seed_123';
+  for (const version of [9, 11] as const) {
+    const rows = [...expectedGrants(version, seed)].map(value => {
+      const [role, object, privilege_type, col] = JSON.parse(value);
+      return { seed, role, object, privilege_type, col, is_grantable: false };
+    });
+    assert.equal(rows.length, version === 9 ? 309 : 375);
+    assert.equal(exactApplicationGrants(rows, version), true);
+    assert.equal(exactApplicationGrants(rows, version === 9 ? 11 : 9), false);
+    assert.equal(exactApplicationGrants(rows.slice(1), version), false);
+    assert.equal(exactApplicationGrants([{ ...rows[0]!, is_grantable: true }, ...rows.slice(1)], version), false);
+    for (const [object, privilege_type, col] of [['supplier_groups', 'UPDATE', 'catalog_revision'],
+      ['designs', 'UPDATE', 'catalog_id'], ['product_types', 'DELETE', ''], ['supplier_outputs', 'UPDATE', 'bytes']]) {
+      assert.equal(exactApplicationGrants([...rows, { seed, role: 'app_runtime', object, privilege_type, col, is_grantable: false }], version), false);
+    }
+  }
+});
+
 test('current strict nine provisioning requires exact registered authority without reviving historical bridges', () => {
-  assertProvisioningManifest(migrationManifest);
-  const historical=migrationManifest.slice(0,5), names=migrationManifest.map(row=>row.name);
+  const nine = migrationManifest.slice(0, 9);
+  assertProvisioningManifest(nine);
+  const historical=nine.slice(0,5), names=nine.map(row=>row.name);
   assertProvisioningManifest(historical);
   for(const manifest of [historical.slice(0,4),[...historical,historical[4]!],
     [...historical,{name:'1796860800000-invalid',sha256:'invalid'}],
@@ -383,10 +440,10 @@ test('current strict nine provisioning requires exact registered authority witho
     [...historical,{name:'invalid',sha256:'f'.repeat(64)}],
     [...migrationManifest,{name:'1796860800001-extra',sha256:'f'.repeat(64)}]])assert.throws(()=>assertProvisioningManifest(manifest));
   assert.throws(()=>parseConfig({...appLocal,APP_SCHEMA_MODE:'team-schema-bridge'}));
-  assert.equal(readyHistory(migrationManifest,names,'strict'),true);
+  assert.equal(readyHistory(nine,names,'strict'),true);
   assert.equal(readyHistory(historical,names,'strict'),false);
-  assert.equal(readyHistory([...migrationManifest,{name:'1796860800001-unknown'}],names,'strict'),false);
-  assert.equal(readyHistory([...migrationManifest].reverse(),names,'strict'),false);
+  assert.equal(readyHistory([...nine,{name:'1796860800001-unknown'}],names,'strict'),false);
+  assert.equal(readyHistory([...nine].reverse(),names,'strict'),false);
   assert.equal(readyHistory(historical,historical.map(row=>row.name),'team-schema-bridge'),false);
   assert.equal(readyHistory(migrationManifest,names,fulfillmentTransition.mode),false);
   assert.equal(readyHistory(historical,historical.map(row=>row.name),fulfillmentTransition.mode),false);

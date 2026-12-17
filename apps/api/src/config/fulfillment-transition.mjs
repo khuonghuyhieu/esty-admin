@@ -44,4 +44,17 @@ export const supplier79Transition = Object.freeze({
   })]),
 });
 
-export const transitions = Object.freeze([fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition]);
+// Product Types and Design Catalog are one maintenance unit. Ten is never live.
+export const catalog911Transition = Object.freeze({
+  compatibility: 'catalog-9-to-11',
+  mode: 'catalog-9-to-11-bridge',
+  beforeDigest: supplier79Transition.targetDigest,
+  deniedIntermediateDigest: '931ef5719796761a16613769229d01bdfe90facb5d41607ad89cf3fdf113d5d6',
+  targetDigest: 'b16d94a40f2a9fcdcf7eafb9af57883b3a7366cc680505afdfe12716dd0254e9',
+  migrations: Object.freeze([
+    Object.freeze({ name: '1796860800004-product-types', sha256: '9e34767fa4a304740ba73ef7850e8ba80e30461c144e51bacbf69b29e4e49dc4' }),
+    Object.freeze({ name: '1796860800005-design-catalog', sha256: 'b9bddbf371d8fade0999b3bdb9a60f32c4a9b798d74d7182aa0d19eaff5d3422' }),
+  ]),
+});
+
+export const transitions = Object.freeze([fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition, catalog911Transition]);

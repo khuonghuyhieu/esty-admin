@@ -78,7 +78,7 @@ import { observeBridgeHttpHistory, validateBridgeHttpObservation } from '../scri
 import type { BridgeHttpObservation } from '../scripts/bridge-history-proof.js';
 import type { HistoricalItem, HistoricalIo } from '../scripts/historical-release.js';
 import { officialCli } from '../scripts/ci-delivery.js';
-import { bpReaderTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 
 test('Team bridge automatically selects authenticated CI bytes while retaining packaged five and live four', async t => {
   const f = await bridgeInstallFixture(); t.after(f.dispose);
@@ -1112,7 +1112,7 @@ const credentials = { github: 'synthetic-github-token', vercel: 'synthetic-verce
 
 function releaseRequest(mode: 'current-schema-only' | 'versioned-migration' | 'etsy-strict-cutover' = 'current-schema-only') {
   const previous = migrationManifest.slice(0, mode === 'versioned-migration' ? 7 : 3);
-  const target = mode === 'current-schema-only' ? previous : mode === 'etsy-strict-cutover' ? etsyReleaseManifest : migrationManifest;
+  const target = mode === 'current-schema-only' ? previous : mode === 'etsy-strict-cutover' ? etsyReleaseManifest : migrationManifest.slice(0, 9);
   return {
     version: 1, mode, repository, target: mode === 'versioned-migration' ? retainedActivation.target : 'supabase:abcdefghijklmnopqrst',
     ...(mode === 'versioned-migration' ? { accountProvisioning: 'hosted-v1' as const } : {}),
@@ -1183,6 +1183,15 @@ test('supplier maintenance: only the pinned no-SQL stop admits a fresh successor
   await assert.rejects(prove());
   const consumed = await prove([carrier, ...items], routine);
   assert.ok(consumed && !consumed.marker); await consumed.recheck();
+  const catalogBridge = { ...routine, schemaCompatibility: catalog911Transition.compatibility };
+  const target = [...routine.schema.target, ...catalog911Transition.migrations];
+  const maintenance = { ...next, schema: { ...routine.schema, target, targetDigest: manifestDigest(target) } };
+  const strict = { ...routine, schema: { before: target, target, beforeDigest: manifestDigest(target), targetDigest: manifestDigest(target) } };
+  for (const request of [catalogBridge, maintenance, strict]) {
+    const retained = await prove([carrier, ...items], request);
+    assert.ok(retained && !retained.marker);
+    await retained.recheck();
+  }
   await assert.rejects(prove([carrier, ...items]));
   await assert.rejects(prove([carrier, carrier, ...items], routine));
   await assert.rejects(prove([carrier, bridge], routine));
@@ -1220,7 +1229,7 @@ test('historical strict approval does not authorize later schemas or a different
     assert.throws(() => validateEtsyReleasePacket(changed, sha256(canonical(changed))));
   }
   const compatible = releaseRequest('versioned-migration');
-  assert.deepEqual(validateReleaseRequest(compatible, releaseApproval(compatible)).schema.target, migrationManifest);
+  assert.deepEqual(validateReleaseRequest(compatible, releaseApproval(compatible)).schema.target, migrationManifest.slice(0, 9));
   const widened = { ...compatible, mode: 'etsy-strict-cutover',
     migration: { ...compatible.migration, compatibilityApproval: null, maintenanceApproval: '8'.repeat(64) } };
   assert.throws(() => validateReleaseRequest(widened, releaseApproval(widened)));
@@ -1726,7 +1735,7 @@ for (const packaged of [true, 'seven', 'nine'] as const) test(`hosted-v1 strict 
     'New privileged runtime source cannot enter the fixed historical bridge route');
 });
 
-for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
+for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition, catalog911Transition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
   const f = await dispatchMainFixture(true, transition.compatibility); t.after(f.dispose);
   const request = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
   const bytes = canonical(request) + '\n';
@@ -1750,8 +1759,35 @@ for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTra
   assert.throws(() => routineContext({ ...legacy.env, BE_SCHEMA_COMPATIBILITY: transition.compatibility }, legacy.event));
 });
 
+test('catalog maintenance admits only the ordered nine to eleven pair and never ten', () => {
+  const before = migrationManifest.slice(0, 9), target = [...before, ...catalog911Transition.migrations];
+  const schema = { before, target, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(target) };
+  const request = { ...releaseRequest('versioned-migration'), schema };
+  assert.equal(validateReleaseRequest(request, releaseApproval(request)).schema.targetDigest, catalog911Transition.targetDigest);
+  const ten = target.slice(0, 10);
+  assert.equal(manifestDigest(ten), catalog911Transition.deniedIntermediateDigest);
+  for (const altered of [ten, [...before, target[10]!, target[9]!], [...before, target[10]!],
+    ...[8, 9, 10].map(index => target.map((entry, i) => i === index ? { ...entry, sha256: 'f'.repeat(64) } : entry))]) {
+    const changed = { ...request, schema: { ...schema, target: altered, targetDigest: manifestDigest(altered) } };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  for (const previous of [before.slice(0, 7), ten]) {
+    const changed = { ...request, schema: { ...schema, before: previous, beforeDigest: manifestDigest(previous) } };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  const f = routineMetadataFixture(), env = { ...f.env, BE_DELIVERY_MODE: 'versioned-migration',
+    BE_DELIVERY_SCHEMA_SHA256: schema.targetDigest, BE_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
+    BE_RELEASE_TARGET: retainedActivation.target, BE_MIGRATION_PACKET_SHA256: 'a'.repeat(64) };
+  const event = { ...f.event, inputs: { ...f.event.inputs, mode: 'versioned-migration' } };
+  assert.equal(routineContext(env, event).schemaDigest, schema.targetDigest);
+  for (const patch of [{ BE_DELIVERY_SCHEMA_SHA256: manifestDigest(ten) }, { BE_ACCOUNT_PROVISIONING_MODE: '' },
+    { BE_SCHEMA_COMPATIBILITY: catalog911Transition.compatibility }, { BE_MIGRATION_PACKET_SHA256: '' }]) {
+    assert.throws(() => routineContext({ ...env, ...patch }, event));
+  }
+});
+
 test('combined maintenance binds seven directly to both ordered migrations and rejects intermediate eight', () => {
-  const before = migrationManifest.slice(0, 7), target = [...migrationManifest];
+  const before = migrationManifest.slice(0, 7), target = migrationManifest.slice(0, 9);
   const schema = { before, target, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(target) };
   const request = { ...releaseRequest('versioned-migration'), schema };
   assert.equal(validateReleaseRequest(request, releaseApproval(request)).schema.targetDigest, supplier79Transition.targetDigest);
@@ -2212,7 +2248,7 @@ test('current-only refuses unapproved history and accepts an explicitly approved
   const request = { ...releaseRequest('versioned-migration'), mode: 'current-schema-only' as const, migration: null,
     controller: run, configDigest: oldSchema.configDigest, artifactDigest: artifact.digest,
     schema: { before: migrationManifest, target: migrationManifest,
-      beforeDigest: supplier79Transition.targetDigest, targetDigest: supplier79Transition.targetDigest } };
+      beforeDigest: artifact.manifest.migrationDigest, targetDigest: artifact.manifest.migrationDigest } };
   assert.equal(await deliver({ ...approved.input, schema: { ...approved.input.schema,
     request: validateReleaseRequest(request, releaseApproval(request)), requestDigest: sha256(canonical(request)) } }), 'dpl_candidate');
   assert.deepEqual(approved.counts(), { creates: 1, promotions: 1 });
@@ -2314,7 +2350,7 @@ test('routine committed continuation rejects unknown, incomplete or changed migr
     before: packet.previous.map(item => item.name), after: packet.migrations.map(item => item.name),
     attempted: packet.migrations.slice(packet.previous.length).map(item => ({ ...item, outcome: 'applied_committed' })), reporting: 'written' };
   assert.equal(confirmedMigration(report, packet), true);
-  const combined = { ...packet, previous: migrationManifest.slice(0, 7), migrations: migrationManifest };
+  const combined = { ...packet, previous: migrationManifest.slice(0, 7), migrations: migrationManifest.slice(0, 9) };
   const committed: MigrationReport = { ...report, before: combined.previous.map(entry => entry.name),
     after: combined.migrations.map(entry => entry.name), manifest_digest: supplier79Transition.targetDigest,
     attempted: supplier79Transition.migrations.map(entry => ({ ...entry, outcome: 'applied_committed' })) };
