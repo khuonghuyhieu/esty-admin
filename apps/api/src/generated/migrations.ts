@@ -35,6 +35,14 @@ export const migrationManifest = [
   {
     "name": "1796860800003-supplier-writers",
     "sha256": "bcfa6cabcc851f67f2e876b49b28a803fbcf766f1c6dbbf20fecd81f143be4ac"
+  },
+  {
+    "name": "1796860800004-product-types",
+    "sha256": "9e34767fa4a304740ba73ef7850e8ba80e30461c144e51bacbf69b29e4e49dc4"
+  },
+  {
+    "name": "1796860800005-design-catalog",
+    "sha256": "b9bddbf371d8fade0999b3bdb9a60f32c4a9b798d74d7182aa0d19eaff5d3422"
   }
 ] as const;
 export const expectedMigrations: readonly string[] = migrationManifest.map(entry => entry.name);

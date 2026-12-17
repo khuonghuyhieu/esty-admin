@@ -39,7 +39,8 @@ export async function managementFixture(t: TestContext, connected = true,
   await admin.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}'; CREATE ROLE app_operator NOLOGIN NOINHERIT`);
   const migrate = (count: number) => runner({ dbClient:admin,dir:migrationsDirectory,direction:'up',count,
     migrationsTable:'foundation_migrations',schema:'public',verbose:false });
-  const baseline = await migrate(6);
+  // Only legacy issuance needs a schema-six pause. Other callers exercise a fresh install.
+  const applied = await migrate(beforeUpgrade ? 6 : expectedMigrations.length);
   const workspace = randomUUID();
   const identity = () => ({ userId:randomUUID(),sessionId:randomUUID(),email:'example@example.invalid' });
   const owner = identity(), other = identity(), member = identity();
@@ -58,9 +59,11 @@ export async function managementFixture(t: TestContext, connected = true,
     INSERT INTO app_private.bp_assignments VALUES('${workspace}',71,true,9)`);
   if (connected) await connectShop();
   const repo = new FulfillmentRepository(workspace,new AppDatabase(pool));
-  if (beforeUpgrade) await beforeUpgrade(repo,owner);
-  const suppliers = await migrate(3);
-  assert.deepEqual([...baseline,...suppliers].map(entry => entry.name),expectedMigrations);
+  if (beforeUpgrade) {
+    await beforeUpgrade(repo,owner);
+    applied.push(...await migrate(3), ...await migrate(2));
+  }
+  assert.deepEqual(applied.map(entry => entry.name),expectedMigrations);
   await admin.query('SET search_path=app_private,public');
   // Exercise only the shipped column privileges, never a broader fixture grant.
   const access = await pool.query(`SELECT current_user AS role,
@@ -71,5 +74,5 @@ export async function managementFixture(t: TestContext, connected = true,
     has_column_privilege('app_private.suppliers','builtin_bp','UPDATE') AS change_builtin`);
   assert.deepEqual(access.rows,[{role:'app_runtime',read_draft:true,publish:true,
     rewrite_version:false,rewrite_receipt:false,change_builtin:false}]);
-  return { admin,owner,member,other,workspace,connectShop,repo };
+  return { admin,owner,member,other,workspace,connectShop,repo,pool };
 }

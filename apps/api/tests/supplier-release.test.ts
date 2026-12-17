@@ -3,18 +3,22 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { once } from 'node:events';
+import { copyFile, cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { runner } from 'node-pg-migrate';
 import { PostgresProbe } from '../src/connectivity/adapters/postgres.js';
 import { migrationsDirectory, runMigrations } from '../scripts/migrations.js';
-import { expectedMigrations } from '../src/generated/migrations.js';
+import { expectedMigrations, migrationManifest } from '../src/generated/migrations.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
 import { exportClaims, FulfillmentRepository } from '../src/fulfillment/repository.js';
 import { FulfillmentHistory } from '../src/fulfillment/history.js';
 import { readOwnedEtsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
 import { ordersApplication, ordersHttp } from './fulfillment-orders-http.js';
 
-test('seven to nine: setup and Orders share only shipped app_runtime privileges',
+test('seven to nine to eleven: setup and Orders share only shipped app_runtime privileges',
   { skip: !process.env.BP_TEST_FIXTURE_DIRECTORY }, async t => {
   assert.equal((await readOwnedEtsyFixture()).port, 55446);
   const { client: admin, database } = await strictDatabaseFixture(t);
@@ -42,20 +46,28 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
     INSERT INTO bp_assignments VALUES ('${workspace}',8,true,1);
     COMMIT`);
   const runtime = { ...database, user: 'app_runtime', password };
-  const writer = new PostgresProbe(runtime);
+  const nine = expectedMigrations.slice(0, 9);
+  const directory = await mkdtemp(join(tmpdir(), 'supplier-nine-'));
+  t.after(() => rm(directory, { recursive: true }));
+  for (const name of nine) {
+    const file = `${name}.mjs`;
+    await copyFile(join(migrationsDirectory, file), join(directory, file));
+  }
+  const writer = new PostgresProbe(runtime, nine);
+  const supplierId = randomUUID();
   const { pool } = writer;
   const originals: { kind: 'legacy' | 'output'; id: string; bytes: Buffer; transactions: readonly string[] }[] = [];
   try {
     assert.equal((await pool.query('SELECT current_user')).rows[0].current_user, 'app_runtime');
     await assert.rejects(pool.query('SELECT id FROM app_private.supplier_operations'), { code: '42501' });
-    const report = await runMigrations(database, { expectedBefore: seven });
+    const report = await runMigrations(database, { directory, expectedBefore: seven });
     assert.equal(report.result, 'success', JSON.stringify(report));
     assert.deepEqual(report.before, seven);
     assert.deepEqual(report.attempted.map(m => m.name), ['1796860800002-bp-bootstrap-reader', '1796860800003-supplier-writers']);
-    assert.deepEqual(report.after, expectedMigrations);
+    assert.deepEqual(report.after, nine);
     assert.equal(report.after.length, 9);
     assert.equal(await writer.check(), 'current');
-    const replay = await runMigrations(database);
+    const replay = await runMigrations(database, { directory });
     assert.equal(replay.result, 'success');
     assert.deepEqual(replay.attempted, []);
     for (const sql of ['UPDATE app_private.suppliers SET builtin_bp=true', 'UPDATE app_private.supplier_versions SET definition=NULL',
@@ -76,7 +88,7 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
         receipts: [['9301', { items: [item] }]], currentGrant: async () => true };
     } };
     const { app, headers, base } = await ordersApplication(workspace, new AppDatabase(pool), owner, source);
-    const supplierId = randomUUID(), notesId = randomUUID();
+    const notesId = randomUUID();
     const definition = { language: 1, format: 'csv', headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [],
       omissions: [], lookups: {}, columns: [{ position: 1, label: 'Units', map: { op: 'source', field: 'quantity' } }] };
     async function request(path: string, method = 'GET', body?: unknown, status = 200) {
@@ -252,8 +264,52 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
     assert.deepEqual(unresolved.rows, []);
   } finally { await writer.onModuleDestroy(); }
 
-  await t.test('strict-nine compatibility reader recovers all originals and exclusions after writer disposal', async () => {
-    const reader = new PostgresProbe(runtime);
+  const snapshot = async () => (await admin.query(`
+    SELECT to_jsonb(g) - 'catalog_revision' AS original FROM app_private.supplier_groups g
+    ORDER BY workspace_id,operation_id,ordinal`)).rows;
+  const groups = await snapshot();
+  assert.ok(groups.length > 0);
+  const grantQuery = `
+    SELECT c.relname,c.relacl,a.attname,a.attacl FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+    WHERE c.relnamespace='app_private'::regnamespace AND a.attnum>0 AND NOT a.attisdropped
+    ORDER BY c.relname,a.attnum`;
+  const before = (await admin.query(grantQuery)).rows;
+  // Fail the second history insert after both files' DDL and grants, without changing pinned bytes.
+  await admin.query(`CREATE FUNCTION public.reject_catalog() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'Injected catalog failure'; END $$;
+    CREATE TRIGGER reject_catalog BEFORE INSERT ON public.foundation_migrations
+    FOR EACH ROW WHEN (NEW.name='1796860800005-design-catalog') EXECUTE FUNCTION public.reject_catalog()`);
+  const failed = await runMigrations(database, { expectedBefore: nine });
+  assert.equal(failed.result, 'failed');
+  assert.equal(failed.database_outcome, 'rolled_back', JSON.stringify(failed));
+  assert.equal(failed.failed_version, expectedMigrations[10]);
+  assert.deepEqual(failed.attempted, migrationManifest.slice(9).map(entry => ({ ...entry, outcome: 'rolled_back' })));
+  assert.deepEqual(failed.after, nine);
+  assert.deepEqual((await admin.query(grantQuery)).rows, before);
+  assert.deepEqual(await snapshot(), groups);
+  assert.equal((await admin.query(`SELECT to_regprocedure('app_private.design_code_digest(text)') AS digest`)).rows[0].digest, null);
+  await admin.query(`DROP TRIGGER reject_catalog ON public.foundation_migrations; DROP FUNCTION public.reject_catalog()`);
+
+  // The bridge validates its own packaged manifest. Passing nine names to the
+  // eleven-entry singleton would not exercise the predecessor runtime.
+  const root = await mkdtemp(join(tmpdir(), 'supplier-bridge-nine-'));
+  t.after(() => rm(root, { recursive: true }));
+  await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
+  await cp(new URL('../src/', import.meta.url), join(root, 'src'), { recursive: true });
+  await mkdir(join(root, 'tests'));
+  await copyFile(new URL('./fulfillment-orders-http.js', import.meta.url), join(root, 'tests/fulfillment-orders-http.js'));
+  await symlink(fileURLToPath(new URL('../../../../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
+  await symlink(fileURLToPath(new URL('../../node_modules', import.meta.url)), join(root, 'src/node_modules'), 'dir');
+  await writeFile(join(root, 'src/generated/migrations.js'),
+    `export const migrationManifest=${JSON.stringify(migrationManifest.slice(0, 9))};export const expectedMigrations=migrationManifest.map(m=>m.name);\n`);
+  const bridgeProbe: { PostgresProbe: typeof PostgresProbe } =
+    await import(pathToFileURL(join(root, 'src/connectivity/adapters/postgres.js')).href);
+  const bridgeHttp: { ordersApplication: typeof ordersApplication } =
+    await import(pathToFileURL(join(root, 'tests/fulfillment-orders-http.js')).href);
+  const bridge = new bridgeProbe.PostgresProbe(runtime, nine, 4, false, 'catalog-9-to-11-bridge');
+  t.after(() => bridge.onModuleDestroy());
+  const recover = async (target: readonly string[], compatible = false) => {
+    const reader = compatible ? bridge : new PostgresProbe(runtime, target);
     const database = new AppDatabase(reader.pool);
     const repo = new FulfillmentRepository(workspace, database);
     const history = new FulfillmentHistory(repo);
@@ -282,11 +338,49 @@ test('seven to nine: setup and Orders share only shipped app_runtime privileges'
           FROM app_private.bp_export_memberships WHERE workspace_id=$1 AND shop_id=$2`, [workspace, shop_id]);
         assert.deepEqual(new Map(claims.rows.map(row => [row.transaction_id, row.parent])), parents);
       });
-      await admin.query('DELETE FROM auth.sessions WHERE id=$1', [recoveryOwner.sessionId]);
-      await assert.rejects(history.original(recoveryOwner, originals[0]!.kind, originals[0]!.id, signal), { code: 'unauthenticated' });
+      if (compatible) {
+        const { app, base, headers } = await bridgeHttp.ordersApplication(workspace, database, recoveryOwner, {});
+        try {
+          await app.listen(4316, '127.0.0.1');
+          const get = async (path: string) => {
+            const response = await fetch(base + path, { headers });
+            assert.equal(response.status, 200, path);
+            assert.equal(response.headers.get('cache-control'), 'private, no-store');
+            return response;
+          };
+          assert.equal((await fetch(base + 'outputs?shopId=8')).status, 401);
+          const outputs = JSON.parse(await (await get('outputs?shopId=8&limit=100')).text());
+          assert.equal(outputs.nextCursor, null);
+          assert.deepEqual(new Set(outputs.items.map((item: { id: string }) => item.id)), new Set(originals.map(file => file.id)));
+          for (const suffix of ['', '&view=management']) {
+            const listing = JSON.parse(await (await get(`directory?shopId=8${suffix}`)).text());
+            const studio = listing.suppliers.find((supplier: { id: string }) => supplier.id === supplierId);
+            assert.ok(studio);
+            assert.ok(studio.templates[0].currentVersionId);
+          }
+          for (const file of originals) {
+            const download = await get(`outputs/${file.id}/file`);
+            assert.deepEqual(Buffer.from(await download.arrayBuffer()), file.bytes);
+          }
+        } finally { await app.close(); }
+      } else if (target === expectedMigrations) {
+        await admin.query('DELETE FROM auth.sessions WHERE id=$1', [recoveryOwner.sessionId]);
+        await assert.rejects(history.original(recoveryOwner, originals[0]!.kind, originals[0]!.id, signal), { code: 'unauthenticated' });
+      }
     } finally {
       database.onModuleDestroy();
-      await reader.onModuleDestroy();
+      if (!compatible) await reader.onModuleDestroy();
     }
-  });
+  };
+  await t.test('strict nine recovers all originals and exclusions after rollback', () => recover(nine));
+  await t.test('nine-entry bridge reads Orders, Suppliers and originals on nine', () => recover(nine, true));
+  const upgraded = await runMigrations(database, { expectedBefore: nine });
+  assert.equal(upgraded.result, 'success', JSON.stringify(upgraded));
+  assert.deepEqual(upgraded.before, nine);
+  assert.deepEqual(upgraded.attempted, migrationManifest.slice(9).map(entry => ({ ...entry, outcome: 'applied_committed' })));
+  assert.deepEqual(upgraded.after, expectedMigrations);
+  assert.deepEqual(await snapshot(), groups);
+  assert.equal((await admin.query('SELECT FROM app_private.supplier_groups WHERE catalog_revision IS NOT NULL')).rowCount, 0);
+  await t.test('same nine-entry bridge retains Orders, Suppliers and originals on eleven', () => recover(expectedMigrations, true));
+  await t.test('strict eleven recovers all originals and exclusions after upgrade', () => recover(expectedMigrations));
 });

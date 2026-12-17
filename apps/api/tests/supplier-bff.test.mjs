@@ -121,7 +121,7 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
   const password = randomUUID(), workspace = randomUUID(), key = randomBytes(32).toString('hex');
   const owner = { userId: randomUUID(), sessionId: randomUUID(), email: 'owner@example.invalid' };
   await admin.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}'; CREATE ROLE app_operator LOGIN NOINHERIT`);
-  assert.equal(await migrate(database), 9);
+  assert.equal(await migrate(database), 11);
   await admin.query(`SET search_path=app_private,public;
     CREATE SCHEMA auth; CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,not_after timestamptz);
     BEGIN;
