@@ -9,6 +9,7 @@ import { closeUnseen, commitGroup, failGroup, issueOperation, operationReceipt, 
 import { loadCurrent, loadOperations, persistReservation, required, settle, type Reserved, type Scope } from './operation-snapshots.js';
 import { exportClaims, type FulfillmentRepository } from './repository.js';
 import type { RefreshWindow } from './runs.js';
+import { lockedAsset, requireLockedAssets } from './design-snapshot.js';
 
 type FinalRow = { receiptId: string; transactionId: string; quantity: number; cells: readonly string[] };
 // Only the server-side refresh coordinator may supply these, never the POST body.
@@ -123,7 +124,21 @@ export class OperationStore {
       const current = op.state === 'issued' ? await loadCurrent(client, this.scope, revision,
         etsy ? [] : request.groups.map(g => uuid(g?.versionId)), etsy ? uuid(request.runId) : undefined, snapshots) : undefined;
       const reserved = reserveOperation(this.scope, op, request, wire.length, () => required(current));
-      if (op.state === 'issued') await persistReservation(client, reserved);
+      if (current) {
+        if (!etsy && current.catalogRevision !== undefined) {
+          const matches = [];
+          for (const [index,group] of reserved.groups.entries()) {
+            if (group.catalogRevision === undefined) continue;
+            const {definition} = required(current.versions.get(group.versionId));
+            for (const {cells} of request.groups[index]!.rows) {
+              const match = lockedAsset(definition,cells);
+              if (match) matches.push(match);
+            }
+          }
+          await requireLockedAssets(client,this.scope.workspaceId,matches);
+        }
+        await persistReservation(client, reserved);
+      }
       return operationStatus(this.scope, reserved);
     });
   }

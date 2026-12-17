@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AppError } from '../app-foundation/application/errors.js';
 import { revision as positiveRevision, uuid } from '../app-foundation/application/validation.js';
+import { snapshotNumber } from './design-snapshot.js';
 import { etsyId } from '../etsy/provider.js';
 import { text, type Selection } from './configuration.js';
 import { selectionInput } from './etsy-source.js';
@@ -20,6 +21,7 @@ export interface RunGroup {
   templateId: string;
   templateRevision: number;
   routingRevision?: number;
+  catalogRevision?: number;
   versionId: string;
   gridDigest: string;
   lines: readonly (Selection & { quantity: string })[];
@@ -92,7 +94,8 @@ export function runDigest(run: RunPreview): string {
     return [group.groupId, uuid(group.supplierId), group.code, positiveRevision(group.supplierRevision),
       positiveRevision(group.assignmentRevision), positiveRevision(group.configurationRevision), uuid(group.templateId),
       positiveRevision(group.templateRevision), uuid(group.versionId), group.gridDigest, members,
-      ...(group.routingRevision === undefined ? [] : [positiveRevision(group.routingRevision)])];
+      ...(group.routingRevision === undefined ? [] : [positiveRevision(group.routingRevision)]),
+      ...(group.catalogRevision === undefined ? [] : [['catalog',snapshotNumber(group.catalogRevision)]])];
   });
   if (remaining.size) throw new AppError('invalid_request');
   return digest([exactId(run.shopId), positiveRevision(run.revision), positiveRevision(run.connectionRevision), facts, groups]);

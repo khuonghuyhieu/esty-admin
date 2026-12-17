@@ -1,11 +1,13 @@
 import { AppError } from '../app-foundation/application/errors.js';
 import { httpsAsset } from './configuration.js';
+import type { Asset } from './design-snapshot.js';
 import { isSourceField, type Column, type Definition, type Edit, type Facts, type Mapping,
   type Predicate, type SourceField } from './definitions.js';
 
 type Code = 'required' | 'unresolved' | 'invalid_choice' | 'too_long' | 'invalid_url' | 'unsafe_text';
 export type ProjectionIssue = { transactionId: string; position: number; code: Code };
-type Evaluate = (facts: Facts) => string | undefined;
+type Assets = ReadonlyMap<string,Asset | null>;
+type Evaluate = (facts: Facts, assets?: Assets) => string | undefined;
 
 function check(valid: unknown): asserts valid {
   if (!valid) throw new AppError('invalid_request');
@@ -46,6 +48,12 @@ function predicate(rule: Predicate) {
 
 function compileMap(map: Mapping, tables: Definition['lookups'], branch = false): Evaluate {
   switch (map.op) {
+    case 'designCatalog':
+      check(!branch && (map.field === 'designUrl' || map.field === 'mockupUrl') && Object.keys(map).length === 2);
+      return (facts, assets) => {
+        if (!assets) throw new AppError('stale_preview');
+        return typeof facts.sku === 'string' && facts.sku ? assets.get(facts.sku)?.[map.field] ?? '' : '';
+      };
     case 'source':
       check(isSourceField(map.field) && !(branch && purchased(map.field)));
       return facts => ambiguous(facts, map.field) ? undefined : facts[map.field] ?? '';
@@ -151,7 +159,7 @@ export function compileProjection(versionId: string, definition: Definition) {
       condition: requiredWhen && predicate(requiredWhen) };
   });
 
-  return (rows: readonly Facts[], edits: readonly Edit[] = []) => {
+  return (rows: readonly Facts[], edits: readonly Edit[] = [], assets?: Assets) => {
     check(rows.length >= 1 && rows.length <= 20);
     const corrections = new Map<string, Map<number, string>>();
     for (const facts of rows) {
@@ -174,7 +182,7 @@ export function compileProjection(versionId: string, definition: Definition) {
         if (line.has(position) && branch && map.op === 'if') {
           check((branch(facts) ? map.then : map.else).op !== 'empty');
         }
-        const value = line.get(position) ?? evaluate(facts);
+        const value = line.get(position) ?? evaluate(facts, assets);
         const code = validate(value, column, Boolean(column.required || condition?.(facts)), format);
         if (code) issues.push({ transactionId: facts.transactionId, position, code });
         return value ?? '';

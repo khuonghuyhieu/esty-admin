@@ -18,6 +18,16 @@ import { fulfillmentIngress } from '../src/fulfillment/ingress.js';
 import { loadCurrent } from '../src/fulfillment/operation-snapshots.js';
 import { previewAccess } from '../src/platform/preview-access.js';
 import { managementFixture } from './management-fixture.js';
+import { catalogOrdersHttp } from './fulfillment-orders-http.js';
+
+test('Catalog-dependent Etsy and file exports on the current management fixture', async t => {
+  const {admin,workspace,repo,owner} = await managementFixture(t);
+  // The management fixture defaults to revision zero; Orders requires a positive connected revision.
+  const connected = await admin.query(`UPDATE app_private.etsy_connections SET revision=1
+    WHERE workspace_id=$1 AND shop_id=71 AND state='active'`,[workspace]);
+  assert.equal(connected.rowCount,1);
+  await catalogOrdersHttp(repo,owner);
+});
 
 test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposable PG17:55448 and Nest:4318', async t => {
   const {admin,workspace,repo,owner,member,other,connectShop} = await managementFixture(t,false);
@@ -54,6 +64,48 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       if (status !== 200) assert.deepEqual(Object.keys(result).sort(),['code','requestId']);
       return result;
     }
+    await t.test('Disconnected design catalogs serialize exact codes and protect snapshots',async () => {
+      const catalogs = 'design-catalogs', assets = 'design-assets';
+      const a = `${catalogs}/${randomUUID()}`, b = `${catalogs}/${randomUUID()}`;
+      const create = {expectedRevision:0,name:' Winter ',archived:false};
+      await json(catalogs,'GET',undefined,403,member);
+      await json(assets,'GET',undefined,403,member);
+      await json(a,'PUT',create,403,member);
+      assert.deepEqual(await json(assets),{items:[],revision:0,nextCursor:null});
+      assert.equal((await json(a,'PUT',create)).name,'Winter');
+      await json(b,'PUT',{...create,name:'Summer'});
+      const code = ' 001A-e\u0301 ', designUrl = 'https://example.invalid/image.png';
+      const input = {expectedRevision:0,expectedCatalogRevision:1,code,designUrl,mockupUrl:null,name:null,archived:false};
+      const paths = [a,b].map(path => `${path}/designs/${randomUUID()}`);
+      for (const bad of ['http://example.invalid/a','https://user@example.invalid/a','https://','https://example.invalid/a b']) {
+        await json(paths[0]!,'PUT',{...input,mockupUrl:bad},400);
+      }
+      const results = await Promise.all(paths.map(path => request(path,'PUT',input)));
+      assert.deepEqual(results.map(result => result.status).sort(),[200,409]);
+      const winner = results.findIndex(result => result.ok);
+      const saved = JSON.parse(await results[winner]!.text());
+      assert.equal(saved.code,code);
+      assert.equal(saved.name,null);
+      const own = paths[winner]!, other = paths[1-winner]!, catalog = own.split('/designs/')[0]!;
+      await json(other,'PUT',{...input,code:code.normalize('NFC')});
+      const first = await json(`${assets}?limit=1`);
+      assert.equal(first.revision,4);
+      const next = await json(`${assets}?cursor=${first.nextCursor}&revision=4`);
+      assert.deepEqual([...first.items,...next.items].map(row => row.code).sort(),[code,code.normalize('NFC')].sort());
+      assert.deepEqual(Object.keys(first.items[0]).sort(),['code','designUrl','mockupUrl']);
+      await json(`${catalogs}?cursor=${first.nextCursor}`,'GET',undefined,400);
+      await json(own,'PUT',{...input,expectedRevision:1,archived:true});
+      await json(`${assets}?cursor=${first.nextCursor}`,'GET',undefined,409);
+      await json(`${assets}?revision=4`,'GET',undefined,409);
+      await json(`${a}/designs/${randomUUID()}`,'PUT',input,409);
+      await json(catalog,'PUT',{...create,expectedRevision:1,archived:true});
+      await json(own,'PUT',{...input,expectedRevision:2,expectedCatalogRevision:2},409);
+      await json(catalog,'PUT',{...create,expectedRevision:2});
+      assert.equal((await json(`${catalog}/designs?status=archived&q=001`)).items[0].code,code);
+      await json(own,'PUT',{...input,expectedRevision:2},409);
+      await json(own,'PUT',{...input,expectedRevision:2,expectedCatalogRevision:3});
+      assert.equal((await json(assets)).items.length,2);
+    });
     const directory = 'directory?shopId=71', management = directory+'&view=management';
     const workspaceView = 'directory?view=management', neutral = {enabled:false,revision:0};
     assert.equal((await fetch(root+workspaceView,{headers:{authorization:`Bearer ${key}`}})).status,401);

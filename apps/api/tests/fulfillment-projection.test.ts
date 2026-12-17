@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Column, Definition, Facts, Mapping } from '../src/fulfillment/definitions.js';
 import { compileProjection } from '../src/fulfillment/projection.js';
+import { normalizedDefinition, renderExample } from '../src/fulfillment/management-definition.js';
 
 const line: Facts = { receiptId: '1', transactionId: '9007199254740993', quantity: '5' };
 const next = { ...line, transactionId: '9007199254740992' };
@@ -12,6 +13,32 @@ function definition(...columns: Omit<Column, 'position' | 'label'>[]): Definitio
   return { language: 1, format: 'csv', headerRow: 2, dataStart: 4, dataEnd: 20, excludeRows: [3],
     omissions: [], lookups: {}, columns: columns.map((column, i) => ({ ...column, position: i + 1, label: '' })) };
 }
+
+test('catalog lookup preserves exact SKU, isolates mockups and respects locks and explicit blanks', () => {
+  const design = { op:'designCatalog',field:'designUrl' } as const;
+  const layout = definition({map:design,editable:false},{map:{op:'designCatalog',field:'mockupUrl'},required:true});
+  const project = compileProjection('v1',layout);
+  const code = '001A-e\u0301 ', designUrl = 'https://example.invalid/art.png';
+  const assets = new Map([[code,{code,designUrl,mockupUrl:null}]]);
+  const facts = {...line,sku:code,designFront:'wrong',mockupFront:'wrong'};
+  assert.deepEqual(project([facts],[],assets),{grid:[[designUrl,'']],issues:[{transactionId:line.transactionId,position:2,code:'required'}]});
+  for (const sku of [code.trim(),code.toLowerCase(),code.normalize('NFC'),code.slice(2),'',undefined]) {
+    assert.deepEqual(project([{...facts,sku}],[],assets).grid,[['','']]);
+  }
+  assert.throws(() => project([facts]),{code:'stale_preview'});
+  assert.throws(() => project([facts],[correction],assets),{code:'invalid_request'});
+  const manual = {...correction,position:2,value:'https://example.invalid/custom.png'};
+  assert.deepEqual(project([facts],[manual],assets).grid,[[designUrl,manual.value]]);
+  const both = new Map([[code,{code,designUrl,mockupUrl:manual.value}]]);
+  assert.deepEqual(project([facts],[{...manual,value:''}],both).grid,[[designUrl,'']]);
+  assert.deepEqual(project([facts],[],new Map([[code,null]])).grid,[['','']]);
+  assert.throws(() => project([{...facts,sku:123} as unknown as Facts],[],assets),{code:'invalid_request'});
+  assert.match(renderExample(layout).bytes.toString(),/https:\/\/example.invalid\/design.png,https:\/\/example.invalid\/mockup.png/);
+  for (const map of [{...design,catalogId:'x'},{...design,field:'sku'},
+    {op:'if',when:{op:'present',field:'sku'},then:design,else:blank}]) {
+    assert.throws(() => normalizedDefinition({...layout,columns:[{position:1,label:'Art',map}]},'v1'),{code:'invalid_request'});
+  }
+});
 
 test('preserves positional blanks, exact IDs, zero, empty split parts and ordered nonempty joins', () => {
   const project = compileProjection('v1', definition(

@@ -8,6 +8,7 @@ import type { EtsyService } from '../etsy/service.js';
 import { decodeLabel, list, text, type Selection } from './configuration.js';
 import { isVariationField, type Edit, type Facts, type VariationField } from './definitions.js';
 import { itemVariants, type SourceItem } from './etsy-source.js';
+import { matchingAssets, usesCatalog } from './design-snapshot.js';
 import { loadCurrent, required } from './operation-snapshots.js';
 import { checkPreviewSize } from './operations.js';
 import { compileProjection, type ProjectionIssue } from './projection.js';
@@ -139,7 +140,9 @@ export class OrderRuns {
         await this.save(client, { view, items: rows }); return { remaining };
       }
       const scope = { workspaceId: this.repo.workspaceId, actorId: this.identity.userId, shopId: view.shopId };
-      const { versions } = await loadCurrent(client, scope, view.connectionRevision, view.groups.map(g => g.versionId));
+      const { versions, catalogRevision } = await loadCurrent(client, scope, view.connectionRevision, view.groups.map(g => g.versionId));
+      const assets = catalogRevision === undefined ? undefined
+        : await matchingAssets(client,scope.workspaceId,rows.map(row => row.item.sku));
       const byId = new Map(rows.map(row => [row.transactionId, row]));
       const groups: RunGroup[] = [];
       view.groups = view.groups.map(choice => {
@@ -147,11 +150,11 @@ export class OrderRuns {
         if (!version || version.supplierId !== choice.supplierId) throw new AppError('stale_preview');
         const { code, supplierRevision, assignmentRevision, configurationRevision, templateId, templateRevision, definition } = version;
         const members = choice.transactionIds.map(id => required(byId.get(id)));
-        const { grid, issues } = compileProjection(choice.versionId, definition)(members.map(facts), choice.edits);
+        const { grid, issues } = compileProjection(choice.versionId, definition)(members.map(facts), choice.edits, assets);
         view.issues.push(...issues);
         const headers = definition.columns.map(column => column.label);
         const binding = { code, supplierRevision, assignmentRevision, configurationRevision, templateId, templateRevision,
-          gridDigest: gridDigest(headers, grid) };
+          ...(usesCatalog(definition) ? { catalogRevision } : {}), gridDigest: gridDigest(headers, grid) };
         groups.push({ ...binding, routingRevision: version.routingRevision,
           groupId: choice.groupId, supplierId: choice.supplierId, versionId: choice.versionId,
           lines: members.map(({ receiptId, transactionId, item }) => ({ receiptId, transactionId, quantity: item.quantity! })) });

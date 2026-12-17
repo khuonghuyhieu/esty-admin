@@ -18,6 +18,7 @@ import { gridDigest, runDigest } from '../src/fulfillment/runs.js';
 import { templateDigest } from '../src/fulfillment/template-versions.js';
 import { loadCurrent, persistReservation } from '../src/fulfillment/operation-snapshots.js';
 import { reserveOperation } from '../src/fulfillment/operations.js';
+import { OperationStore } from '../src/fulfillment/operation-store.js';
 import { bpLayout } from '../src/fulfillment/layout.js';
 import { bpDefinition, bpRows } from '../src/fulfillment/order-bp.js';
 import { serializeCsv } from '../src/fulfillment/export.js';
@@ -46,8 +47,120 @@ export async function ordersApplication(workspace: string, database: AppDatabase
   return { app, headers, base: 'http://127.0.0.1:4316/v1/app/fulfillment/' };
 }
 
+export async function catalogOrdersHttp(repo: FulfillmentRepository, identity: VerifiedIdentity) {
+  const sku = ' 001A-e\u0301 ', designUrl = 'https://example.invalid/original.png';
+  const selection = [{receiptId:'73',transactionId:'72'},{receiptId:'73',transactionId:'74'}];
+  const transactions = selection.map(({transactionId},index) => ({
+    transaction_id:transactionId,quantity:'1',sku:index ? sku.trim() : sku,
+  }));
+  const source = {
+    async ordersWithItems() { return {shopId:'71',revision:1,results:[{receipt_id:'73',transactions}]}; },
+    async fulfillmentRead() {
+      return {currentGrant:async () => {},items:selection.map((row,index)=>({...row,item:transactions[index],shipping:{},mockup:''}))};
+    },
+  };
+  const {app,base,headers} = await ordersApplication(repo.workspaceId,repo.database,identity,source);
+  async function call(path: string, body?: unknown, method = body ? 'POST' : 'GET', status = 200) {
+    const response = await fetch(base+path,{method,headers,body:JSON.stringify(body)});
+    const data = JSON.parse(await response.text());
+    assert.equal(response.status,status,`${path}: ${JSON.stringify(data)}`);
+    if (status >= 400) assert.deepEqual(Object.keys(data).sort(),['code','requestId']);
+    return data;
+  }
+  try {
+    await app.listen(4316,'127.0.0.1');
+    const catalog = `design-catalogs/${randomUUID()}`, path = `${catalog}/designs/${randomUUID()}`;
+    const input = {expectedRevision:0,expectedCatalogRevision:1,name:null,code:sku,designUrl,mockupUrl:null,archived:false};
+    await call(catalog,{expectedRevision:0,name:'Art',archived:false},'PUT');
+    await call(path,input,'PUT');
+    const supplierId = randomUUID(), supplier = `directory/${supplierId}`;
+    await call(supplier,{expectedRevision:0,name:'Art',code:'ART',active:true},'PUT');
+    const definition = {language:1,format:'csv',headerRow:1,dataStart:2,dataEnd:20,excludeRows:[],omissions:[],lookups:{},
+      columns:[{position:1,label:'Art',map:{op:'designCatalog',field:'designUrl'},editable:false}]};
+    const {versionId} = await call(`${supplier}/templates/${randomUUID()}/version`,{expectedRevision:0,baseVersionId:null,definition},'PUT');
+    await call(`${supplier}/shops/71`,{expectedRevision:0,enabled:true},'PUT');
+    const picker = await call('etsy/orders?shopId=71&expectedConnectionRevision=1');
+    assert.deepEqual(picker.orders[0].items.map((row:{sku:string})=>row.sku),[sku,sku.trim()]);
+    const {runId} = await call('runs',{shopId:'71',expectedConnectionRevision:1,selection});
+    const groupId = 'art';
+    await call(`runs/${runId}`,{expectedRevision:1,selection,groups:[{groupId,supplierId,versionId,transactionIds:['72','74'],edits:[]}]},'PATCH');
+    const preview = await call(`runs/${runId}/preview`,{expectedRevision:2});
+    const group = preview.groups[0];
+    assert.equal(group.catalogRevision,2);
+    assert.deepEqual(group.grid,[[designUrl],['']]);
+    const issue = async () => ({...await call('operation-keys',{shopId:'71'}),shopId:'71',connectionRevision:1});
+    const etsy = {...await issue(),source:'etsy',runId,expectedRevision:preview.revision,groups:[{groupId,gridDigest:group.gridDigest}]};
+    const fileGroup = {supplierId,versionId,groupId,supplierRevision:group.supplierRevision,configurationRevision:group.configurationRevision,
+      assignmentRevision:group.assignmentRevision,catalogRevision:2,gridDigest:gridDigest(['Art'],[[designUrl]]),
+      rows:[{transactionId:'75',receiptId:'76',quantity:1,cells:[designUrl]}]};
+    const file = {...await issue(),source:'xlsx',groups:[fileGroup]};
+    assert.equal(JSON.stringify(file).includes(sku),false);
+    await call('operations',{...file,groups:[{...fileGroup,catalogRevision:undefined}]},'POST',400);
+    await call('operations',{...file,groups:[{...fileGroup,sku}]},'POST',400);
+    const saved = await call('operations',file);
+    const download = async () => {
+      const response = await fetch(`${base}outputs/${saved.groups[0].outputId}/file`,{headers});
+      const bytes = Buffer.from(await response.arrayBuffer());
+      assert.equal(response.headers.get('x-content-sha256'),createHash('sha256').update(bytes).digest('hex'));
+      return bytes.toString();
+    };
+    assert.equal(await download(),`Art\r\n${designUrl}\r\n`);
+    const store = new OperationStore(repo,identity,'71',new AbortController().signal);
+    const pending = {...file,...await issue(),groups:[{...fileGroup,rows:[{...fileGroup.rows[0],transactionId:'77'}]}]};
+    const wire = Buffer.from(JSON.stringify(pending));
+    assert.equal((await store.reserve(wire)).status,202);
+    await call(path,{...input,expectedRevision:1,designUrl:'https://example.invalid/new.png'},'PUT');
+    assert.deepEqual((await store.commit(wire,groupId)).body.groups,[{groupId,state:'failed',code:'stale_preview'}]);
+    for (const request of [etsy,{...file,...await issue()}]) {
+      assert.equal((await call('operations',request,'POST',409)).code,'stale_preview');
+    }
+    assert.deepEqual(await call('operations',file),saved);
+    assert.equal(await download(),`Art\r\n${designUrl}\r\n`);
+
+    const art = 'https://example.invalid/print.png', mockup = 'https://example.invalid/mockup.png';
+    const otherArt = 'https://example.invalid/other.png', otherMockup = 'https://example.invalid/other-mockup.png';
+    await call(path,{...input,expectedRevision:2,designUrl:art,mockupUrl:mockup},'PUT');
+    await call(`${catalog}/designs/${randomUUID()}`,{...input,code:'other',designUrl:otherArt,mockupUrl:otherMockup},'PUT');
+    await call(`${catalog}/designs/${randomUUID()}`,{...input,code:'retired',designUrl,mockupUrl:mockup,archived:true},'PUT');
+    const snapshot = (await call('design-assets')).revision;
+    for (const withSku of [false,true]) {
+      const columns = [
+        {...definition.columns[0]!,required:true},
+        {position:2,label:'Mockup',map:{op:'designCatalog',field:'mockupUrl'},editable:false},
+        {position:3,label:'Override',map:{op:'designCatalog',field:'designUrl'},editable:true},
+        ...(withSku ? [{position:4,label:'SKU',map:{op:'source',field:'sku'},editable:false}] : []),
+      ];
+      const published = await call(`${supplier}/templates/${randomUUID()}/version`,
+        {expectedRevision:0,baseVersionId:null,definition:{...definition,columns}},'PUT');
+      const version = await call(`versions/${published.versionId}`);
+      const key = await issue();
+      async function submit(design: string, image: string, status: number, code = sku) {
+        const cells = [design,image,'https://example.invalid/owner-edit.png',...(withSku ? [code] : [])];
+        const row = {transactionId:withSku ? '81' : '80',receiptId:'82',quantity:1,cells};
+        const attempt = {...fileGroup,versionId:published.versionId,supplierRevision:version.supplierRevision,
+          configurationRevision:version.configurationRevision,catalogRevision:snapshot,
+          gridDigest:gridDigest(columns.map(col=>col.label),[cells]),rows:[row]};
+        const result = await call('operations',{...key,source:'csv',groups:[attempt]},'POST',status);
+        if (status === 400) assert.equal(result.code,'invalid_export');
+        else assert.equal(result.groups[0].state,'saved');
+      }
+      await submit('',mockup,400);
+      await submit('https://example.invalid/arbitrary.png',mockup,400);
+      await submit(designUrl,mockup,400);
+      await submit(mockup,art,400);
+      await submit(art,otherMockup,400);
+      if (withSku) {
+        await submit(otherArt,otherMockup,400);
+        await submit(art,mockup,400,sku.trim());
+      }
+      await submit(art,withSku ? mockup : '',200);
+    }
+  } finally { await app.close(); }
+}
+
 export async function ordersHttp(admin: Client, repo: FulfillmentRepository, identity: VerifiedIdentity,
-  binding: { supplierId: string; versionId: string }, definition: object) {
+  binding: { supplierId: string; versionId: string }, definition: object,
+  access: 'execution-only' | 'strict-nine' = 'strict-nine') {
   const template = randomUUID(), xlsx = randomUUID(), workbookSupplier = randomUUID();
   await admin.query(`INSERT INTO suppliers(workspace_id,id,name,code) VALUES($1,$2,'Workbook Studio','BOOK')`,
     [repo.workspaceId, workbookSupplier]);
@@ -219,26 +332,41 @@ export async function ordersHttp(admin: Client, repo: FulfillmentRepository, ide
     await admin.query('UPDATE supplier_templates SET current_version_id=$1,revision=2 WHERE id=$2', [historicalId, seed.templateId]);
     await blockedVersion(historicalId, 2);
     assert.deepEqual((await call(`versions/${historicalId}`)).definition, historical);
-    const draftPath = `templates/${seed.templateId}/draft`;
-    const draftBody = { expectedRevision: 0, baseVersionId: historicalId, mappingsConfirmed: true };
-    await call(draftPath, { ...draftBody, definition: historical }, 400, 'PUT');
     const layout = { ...definition, columns: [
       { position: 1, label: 'Order', map: { op: 'source', field: 'receiptId' } },
       { position: 2, label: 'SKU', map: { op: 'source', field: 'sku' } },
       { position: 3, label: 'Qty', map: { op: 'source', field: 'quantity' } },
       { position: 4, label: 'Note', map: { op: 'empty' } },
     ] };
-    const draft = await call(draftPath, { ...draftBody, definition: layout }, 200, 'PUT');
-    assert.deepEqual(draft.diff.columns.map((c: { kind: string }) => c.kind), ['added','added','added','added']);
-    const draftUrl = `template-drafts/${draft.draftId}`;
-    const sample = await fetch(`${base}${draftUrl}/test`, { headers, method: 'POST',
-      body: JSON.stringify({ expectedRevision: 1, sample: 'synthetic-order' }) });
-    assert.equal(sample.status, 200);
-    assert.equal(await sample.text(), 'Order,SKU,Qty,Note\r\n10001,POSTER-A3-BP,2,\r\n');
-    const publish = { expectedRevision: 1, expectedCurrentVersionId: historicalId, testReceipt: sample.headers.get('x-test-receipt'),
-      acknowledgeDownload: true, acceptDiff: true };
-    const { versionId } = await call(`${draftUrl}/publish`, publish);
-    await call(`${draftUrl}/publish`, publish, 409);
+    let versionId: string;
+    if (access === 'execution-only') {
+      // Stage publication as fixture owner; all Orders requests still use app_runtime.
+      versionId = randomUUID();
+      await admin.query(`INSERT INTO supplier_versions(workspace_id,id,supplier_id,template_id,definition,digest)
+        VALUES($1,$2,$3,$4,$5,$6)`, [repo.workspaceId, versionId, bp.supplierId, seed.templateId, layout, templateDigest(layout)]);
+      const staged = await admin.query(`UPDATE supplier_templates SET current_version_id=$1,active=true,revision=revision+1
+        WHERE workspace_id=$2 AND supplier_id=$3 AND id=$4 AND current_version_id=$5 RETURNING revision`,
+        [versionId, repo.workspaceId, bp.supplierId, seed.templateId, historicalId]);
+      assert.deepEqual(staged.rows, [{ revision: 3 }]);
+      const routed = await admin.query(`UPDATE suppliers SET routing_revision=routing_revision+1
+        WHERE workspace_id=$1 AND id=$2 RETURNING routing_revision`, [repo.workspaceId, bp.supplierId]);
+      assert.deepEqual(routed.rows, [{ routing_revision: 2 }]);
+    } else {
+      const draftPath = `templates/${seed.templateId}/draft`;
+      const draftBody = { expectedRevision: 0, baseVersionId: historicalId, mappingsConfirmed: true };
+      await call(draftPath, { ...draftBody, definition: historical }, 400, 'PUT');
+      const draft = await call(draftPath, { ...draftBody, definition: layout }, 200, 'PUT');
+      assert.deepEqual(draft.diff.columns.map((c: { kind: string }) => c.kind), ['added','added','added','added']);
+      const draftUrl = `template-drafts/${draft.draftId}`;
+      const sample = await fetch(`${base}${draftUrl}/test`, { headers, method: 'POST',
+        body: JSON.stringify({ expectedRevision: 1, sample: 'synthetic-order' }) });
+      assert.equal(sample.status, 200);
+      assert.equal(await sample.text(), 'Order,SKU,Qty,Note\r\n10001,POSTER-A3-BP,2,\r\n');
+      const publish = { expectedRevision: 1, expectedCurrentVersionId: historicalId, testReceipt: sample.headers.get('x-test-receipt'),
+        acknowledgeDownload: true, acceptDiff: true };
+      ({ versionId } = await call(`${draftUrl}/publish`, publish));
+      await call(`${draftUrl}/publish`, publish, 409);
+    }
     assert.deepEqual((await call(`versions/${versionId}`)).definition, layout);
     assert.deepEqual((await call(`versions/${bp.versionId}`)).definition, seed.definition);
     assert.deepEqual((await call(`versions/${historicalId}`)).definition, historical);
