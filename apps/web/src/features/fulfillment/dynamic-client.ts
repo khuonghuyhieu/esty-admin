@@ -4,7 +4,14 @@ import { attachment, DynamicFailure, readJson, serialize } from "./dynamic-trans
 import { scheduledRequest } from "./request-budget.ts";
 
 export { DynamicFailure } from "./dynamic-transport.ts";
+type Page = { cursor?: string; limit?: number };
+type Management = Page & { status?: "active" | "archived" | "all"; q?: string };
 type Args<K extends Name> = K extends "directory" ? [shopId: string | undefined, cursor?: string, limit?: number, view?: "management"]
+  : K extends "productTypes" | "productTypePolicy" ? [cursor?: string, limit?: number]
+  : K extends "designCatalogs" ? [query?: Management]
+  : K extends "designs" ? [catalogId: string, query?: Management]
+  : K extends "designAssets" ? [query?: Page & { revision?: number }]
+  : K extends "putDesign" ? [catalogId: string, designId: string, body: Input<K>]
   : K extends "outputs" | "operations" ? [shopId: string, cursor?: string, limit?: number]
   : K extends "file" ? [id: string, expectedSha256?: string]
   : K extends "putAssignment" | "putTemplate" | "saveVersion" ? [supplierId: string, targetId: string, body: Input<K>]
@@ -29,6 +36,12 @@ function page(shopId: string | undefined, cursor?: string, limit?: number, view?
   if (cursor !== undefined) params.set("cursor", cursor);
   if (limit !== undefined) params.set("limit", String(limit));
   if (view !== undefined) params.set("view", view);
+  return params;
+}
+
+function designQuery(query: Management | (Page & { revision?: number }) = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
   return params;
 }
 
@@ -83,6 +96,14 @@ export function dynamicClient(generation: string, lifetime: AbortSignal): Dynami
     }
   }
   return {
+    productTypes: (cursor, limit) => request("productTypes", [], undefined, page(undefined, cursor, limit)),
+    productTypePolicy: (cursor, limit) => request("productTypePolicy", [], undefined, page(undefined, cursor, limit)),
+    putProductType: (id, body) => request("putProductType", [id], body),
+    designCatalogs: query => request("designCatalogs", [], undefined, designQuery(query)),
+    designs: (id, query) => request("designs", [id], undefined, designQuery(query)),
+    designAssets: query => request("designAssets", [], undefined, designQuery(query)),
+    putDesignCatalog: (id, body) => request("putDesignCatalog", [id], body),
+    putDesign: (id, child, body) => request("putDesign", [id, child], body),
     directory: (shopId, cursor, limit, view) => request("directory", [], undefined, page(shopId, cursor, limit, view)),
     version: (id: string) => request("version", [id]),
     putSupplier: (id: string, body: Input<"putSupplier">) => request("putSupplier", [id], body),

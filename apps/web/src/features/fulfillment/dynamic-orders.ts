@@ -15,7 +15,7 @@ const choice = { groupId, supplierId: uuid, versionId: uuid, transactionIds: lis
 const writableRevision = integer(1, 2147483646);
 const revisions = { supplierRevision: writableRevision, assignmentRevision: writableRevision, configurationRevision: writableRevision };
 const projected = object({ ...choice, ...revisions, code: text(32, /^[A-Z0-9]+$/), templateId: uuid, templateRevision: writableRevision,
-  gridDigest: digest, headers: cells, grid: list(cells, 20, 1) });
+  gridDigest: digest, headers: cells, grid: list(cells, 20, 1) }, { catalogRevision: integer(0) });
 const update = object({ expectedRevision: writableRevision, selection, groups: list(object(choice), 20, 1) });
 function disjoint({ selection, groups }: Pick<Value<typeof update>, "selection" | "groups">) {
   const remaining = new Map(selection.map((s, i) => [s.transactionId, i]));
@@ -51,7 +51,7 @@ const common = { operationId, shopId: decimal, connectionRevision: writableRevis
 const reference = { groupId, gridDigest: digest };
 const retry = { retryOf: object({ groupId, operationId }) };
 const manifest = union(object({ ...common, source: literal("etsy"), runId: uuid, expectedRevision: writableRevision, groups: list(object(reference, retry), 20, 1) }),
-  object({ ...common, source: format, groups: list(object({ ...reference, ...revisions, supplierId: uuid, versionId: uuid, rows }, retry), 20, 1) }));
+  object({ ...common, source: format, groups: list(object({ ...reference, ...revisions, supplierId: uuid, versionId: uuid, rows }, { ...retry, catalogRevision: integer(0) }), 20, 1) }));
 export function submission(v: unknown): v is Value<typeof manifest> {
   if (!manifest(v) || new Set(v.groups.map(g => g.groupId)).size !== v.groups.length) return false;
   const seen = new Set<string>();

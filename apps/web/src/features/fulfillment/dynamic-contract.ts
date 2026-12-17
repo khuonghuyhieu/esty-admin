@@ -3,20 +3,23 @@ import { cursor, setup } from "./dynamic-setup.ts";
 import { groupId, orders, run, submission } from "./dynamic-orders.ts";
 import { decimal, object, text, uuid, type Value } from "./dynamic-shape.ts";
 import { DynamicFailure, sha256 } from "./dynamic-transport.ts";
+import { workspace, workspaceQuery, workspaceResult } from "./dynamic-workspace.ts";
 
-export const endpoints = { ...setup, ...orders };
+export const endpoints = { ...setup, ...orders, ...workspace };
 export type Name = keyof typeof endpoints;
 export type Input<K extends Name> = (typeof endpoints)[K] extends { input: infer G } ? Value<G> : never;
 const routes = Object.entries(endpoints).map(([key, route]) => ({ name: key as Name, ...route, parts: route.path.split("/") }));
 const params: Record<string, typeof uuid> = { ":id": uuid, ":template": uuid, ":shop": decimal, ":group": groupId };
 export function matchRoute(path: string, method: string) {
   const parts = path.split("/");
-  const candidates = routes.filter(route => route.parts.length === parts.length && route.parts.every((part, i) => part.startsWith(":") || part === parts[i]));
+  const candidates = routes.filter(route => route.parts.length === parts.length && route.parts.every((part, i) =>
+    part === parts[i] || (part.startsWith(":") && path !== workspace.productTypePolicy.path)));
   if (!candidates.length) return;
   if (!candidates[0].parts.every((part, i) => !part.startsWith(":") || params[part](parts[i]))) throw new DynamicFailure("invalid_request");
   return { name: candidates.find(route => route.method === method)?.name, allow: candidates.map(route => route.method).join(", ") };
 }
 export function validQuery(name: Name, url: URL) {
+  if (Object.hasOwn(workspace, name)) return workspaceQuery(name as keyof typeof workspace, url);
   if (!["directory", "operations", "outputs"].includes(name)) return !url.search;
   const q = url.searchParams, limit = q.get("limit"), after = q.get("cursor");
   return url.search.length <= 1024 && [...q.keys()].every(k => (["shopId", "cursor", "limit"].includes(k)
@@ -43,6 +46,8 @@ export async function validResult(name: Name, url: URL, body: unknown, status: n
     && (status === 202) === value.groups.some(g => g.state === "pending");
   if (status === 202) return name === "previewRun" && "remaining" in value;
   if ("remaining" in value) return false;
+  if (("items" in value && "revision" in value) || ("id" in value && ("enabled" in value && "key" in value || "archived" in value)))
+    return workspaceResult(name, url, body, value, id, child);
   if ("suppliers" in value) {
     const management = url.searchParams.get("view") === "management";
     if (value.nextCursor !== null && (!value.suppliers.length || value.nextCursor === url.searchParams.get("cursor"))) return false;
