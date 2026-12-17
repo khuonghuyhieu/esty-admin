@@ -1,5 +1,141 @@
 // Generated from feature 001 OpenAPI. Run npm run codegen --workspace=@esty-admin/web; do not edit.
 export interface paths {
+    "/v1/app/fulfillment/product-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Workspace Owner only. All saved product types, including disabled records. Cursors bind workspace, collection, filters and snapshot revision in UUID order. Reject changed snapshots. */
+        get: operations["getFulfillmentProductTypePage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/product-types/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Workspace Owner only. Enabled NFC lowercase comparison keys. Configured means any saved row exists, even if all are disabled. Apply only after the last page. Cursors bind workspace, collection, filters and snapshot revision in UUID order. Reject changed snapshots. */
+        get: operations["getFulfillmentProductTypePolicyPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/product-types/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Workspace Owner only. Save a trimmed product key and enablement. Use a client UUID and expectedRevision zero to create; otherwise require the current row revision. Duplicate or stale writes return 409 revision_conflict. */
+        put: operations["putFulfillmentProductType"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/design-catalogs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Workspace Owner only. Catalogs with active design counts. Search by name. Cursors bind workspace, collection, filters and snapshot revision in UUID order. Reject changed snapshots. */
+        get: operations["getFulfillmentDesignCatalogPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/design-catalogs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Workspace Owner only. Save a catalog without changing child flags. Use a client UUID and expectedRevision zero to create; otherwise require the current row revision. Duplicate or stale writes return 409 revision_conflict. */
+        put: operations["putFulfillmentDesignCatalog"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/design-catalogs/{id}/designs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Workspace Owner only. Designs in this catalog. Search by name or code. Cursors bind workspace, collection, filters and snapshot revision in UUID order. Reject changed snapshots. */
+        get: operations["getFulfillmentDesignPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/design-catalogs/{id}/designs/{designId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Workspace Owner only. Save a design against its parent row revision. Use a client UUID and expectedRevision zero to create; otherwise require the current row revision. Duplicate or stale writes return 409 revision_conflict. */
+        put: operations["putFulfillmentDesign"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/app/fulfillment/design-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Workspace Owner only. Active designs in active catalogs only. Optional revision pins the workspace snapshot. Cursors bind workspace, collection, filters and snapshot revision in UUID order. Reject changed snapshots. */
+        get: operations["getFulfillmentDesignAssetPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/fulfillment/runs": {
         parameters: {
             query?: never;
@@ -1090,6 +1226,98 @@ export interface components {
             code: string;
             active: boolean;
         };
+        FulfillmentProductType: {
+            /** Format: uuid */
+            id: string;
+            key: string;
+            enabled: boolean;
+            revision: number;
+        };
+        FulfillmentProductTypeUpdate: {
+            expectedRevision: number;
+            key: string;
+            enabled: boolean;
+        };
+        FulfillmentProductTypePage: {
+            items: components["schemas"]["FulfillmentProductType"][];
+            revision: number;
+            nextCursor: string | null;
+        };
+        FulfillmentProductTypePolicyPage: {
+            items: string[];
+            revision: number;
+            nextCursor: string | null;
+            configured: boolean;
+        };
+        FulfillmentDesignCatalog: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            archived: boolean;
+            revision: number;
+            activeDesignCount: number;
+        };
+        FulfillmentDesignCatalogUpdate: {
+            expectedRevision: number;
+            name: string;
+            archived: boolean;
+        };
+        FulfillmentDesignCatalogPage: {
+            items: components["schemas"]["FulfillmentDesignCatalog"][];
+            revision: number;
+            nextCursor: string | null;
+        };
+        FulfillmentDesign: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            catalogId: string;
+            /** @description Literal full SKU. No trimming, folding or normalization. */
+            code: string;
+            /**
+             * Format: uri
+             * @description Absolute HTTPS URL without embedded credentials. Never fetched during validation.
+             */
+            designUrl: string;
+            mockupUrl: string | null;
+            name: string | null;
+            archived: boolean;
+            revision: number;
+        };
+        FulfillmentDesignUpdate: {
+            expectedRevision: number;
+            expectedCatalogRevision: number;
+            /** @description Literal full SKU. No trimming, folding or normalization. */
+            code: string;
+            /**
+             * Format: uri
+             * @description Absolute HTTPS URL without embedded credentials. Never fetched during validation.
+             */
+            designUrl: string;
+            mockupUrl: string | null;
+            name: string | null;
+            archived: boolean;
+        };
+        FulfillmentDesignPage: {
+            items: components["schemas"]["FulfillmentDesign"][];
+            revision: number;
+            nextCursor: string | null;
+        };
+        FulfillmentDesignAsset: {
+            /** @description Literal full SKU. No trimming, folding or normalization. */
+            code: string;
+            /**
+             * Format: uri
+             * @description Absolute HTTPS URL without embedded credentials. Never fetched during validation.
+             */
+            designUrl: string;
+            mockupUrl: string | null;
+        };
+        FulfillmentDesignAssetPage: {
+            items: components["schemas"]["FulfillmentDesignAsset"][];
+            revision: number;
+            nextCursor: string | null;
+        };
         FulfillmentSupplier: {
             /** Format: uuid */
             id: string;
@@ -1219,6 +1447,11 @@ export interface components {
         } | {
             /** @constant */
             op: "bpDefault";
+        } | {
+            /** @constant */
+            op: "designCatalog";
+            /** @enum {string} */
+            field: "designUrl" | "mockupUrl";
         };
         FulfillmentColumn: {
             position: number;
@@ -1421,6 +1654,8 @@ export interface components {
             gridDigest: string;
             headers: string[];
             grid: string[][];
+            /** @description Workspace snapshot revision. Required only for groups mapped through Design Catalog; omit otherwise. */
+            catalogRevision?: number;
         };
         FulfillmentRunIssue: {
             transactionId: components["schemas"]["EtsyPositiveInt64"];
@@ -1488,6 +1723,8 @@ export interface components {
                 operationId: string;
                 groupId: string;
             };
+            /** @description Workspace snapshot revision. Required only for groups mapped through Design Catalog; omit otherwise. */
+            catalogRevision?: number;
         };
         FulfillmentOperationEtsyGroup: {
             groupId: string;
@@ -2609,6 +2846,343 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getFulfillmentProductTypePage: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All saved product types, including disabled records. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentProductTypePage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    getFulfillmentProductTypePolicyPage: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Enabled NFC lowercase comparison keys. Configured means any saved row exists, even if all are disabled. Apply only after the last page. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentProductTypePolicyPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    putFulfillmentProductType: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentProductTypeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Save a trimmed product key and enablement. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentProductType"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    getFulfillmentDesignCatalogPage: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                status?: "all" | "active" | "archived";
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Catalogs with active design counts. Search by name. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDesignCatalogPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    putFulfillmentDesignCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentDesignCatalogUpdate"];
+            };
+        };
+        responses: {
+            /** @description Save a catalog without changing child flags. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDesignCatalog"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    getFulfillmentDesignPage: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                status?: "all" | "active" | "archived";
+                q?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Designs in this catalog. Search by name or code. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDesignPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    putFulfillmentDesign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                designId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentDesignUpdate"];
+            };
+        };
+        responses: {
+            /** @description Save a design against its parent row revision. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDesign"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    getFulfillmentDesignAssetPage: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                revision?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active designs in active catalogs only. Optional revision pins the workspace snapshot. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDesignAssetPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
     createFulfillmentRun: {
         parameters: {
             query?: never;
