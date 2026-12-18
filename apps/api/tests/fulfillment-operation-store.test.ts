@@ -9,11 +9,78 @@ import { ordersHttp } from './fulfillment-orders-http.js';
 import { AppDatabase } from '../src/app-foundation/adapters/postgres.js';
 import { FulfillmentRepository } from '../src/fulfillment/repository.js';
 import { OperationStore } from '../src/fulfillment/operation-store.js';
+import { commitGroup, failGroup, issueOperation, reserveOperation } from '../src/fulfillment/operations.js';
+import type { Definition } from '../src/fulfillment/definitions.js';
+import { lockedAsset } from '../src/fulfillment/design-snapshot.js';
 import { gridDigest, runDigest } from '../src/fulfillment/runs.js';
 import { readOwnedEtsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
 
 const wire = (value: unknown) => Buffer.from(JSON.stringify(value));
 const conflict = { code: 'revision_conflict' };
+
+test('file asset constraints use only nonempty locked URLs and a literal locked SKU', () => {
+  const definition: Definition = {language:1,format:'csv',headerRow:1,dataStart:2,dataEnd:20,excludeRows:[],omissions:[],lookups:{},
+    columns:[
+      {position:1,label:'Art',map:{op:'designCatalog',field:'designUrl'},editable:false},
+      {position:2,label:'Mockup',map:{op:'designCatalog',field:'mockupUrl'},editable:false},
+      {position:3,label:'Override',map:{op:'designCatalog',field:'designUrl'},editable:true},
+      {position:4,label:'SKU',map:{op:'source',field:'sku'},editable:false},
+      {position:5,label:'Art copy',map:{op:'designCatalog',field:'designUrl'},editable:false},
+    ]};
+  const designUrl = 'https://example.invalid/design', mockupUrl = 'https://example.invalid/mockup', code = ' 001-e\u0301 ';
+  assert.deepEqual(lockedAsset(definition,[designUrl,mockupUrl,'manual',code,designUrl]),{code,designUrl,mockupUrl});
+  assert.deepEqual(lockedAsset(definition,['',mockupUrl,'manual','','']),{code:'',mockupUrl});
+  assert.equal(lockedAsset(definition,['','','manual',code,'']),undefined);
+  assert.throws(()=>lockedAsset(definition,[designUrl,'','',code,mockupUrl]),{code:'invalid_export'});
+  const editable = {...definition,columns:definition.columns.map(col=>col.position === 4 ? {...col,editable:true} : col)};
+  assert.deepEqual(lockedAsset(editable,[designUrl,'','manual',code,'']),{designUrl});
+});
+
+test('catalog revision binds reserve, commit, retry and completed replay, including revision zero', () => {
+  const scope = {workspaceId:randomUUID(),actorId:randomUUID(),shopId:'71'};
+  const definition: Definition = {language:1,format:'csv',headerRow:1,dataStart:2,dataEnd:20,excludeRows:[],omissions:[],
+    lookups:{},columns:[{position:1,label:'Art',map:{op:'designCatalog',field:'designUrl'},editable:false}]};
+  const binding = {supplierId:randomUUID(),versionId:randomUUID(),supplierRevision:1,assignmentRevision:1,configurationRevision:1};
+  const version = {...binding,definition,templateRevision:1,routingRevision:1};
+  const current = {connectionRevision:1,catalogRevision:0,versions:new Map([[binding.versionId,version]]),retry:()=>undefined};
+  const key = issueOperation(scope), groupId = 'art', cells = ['https://example.invalid/art'];
+  const group = {...binding,groupId,gridDigest:gridDigest(['Art'],[cells]),rows:[{transactionId:'55',receiptId:'88',quantity:1,cells}]};
+  const request = {operationId:key.operationId,shopId:scope.shopId,source:'csv',connectionRevision:1,groups:[{...group,catalogRevision:0}]};
+  const changed = {...current,catalogRevision:1};
+  const stale = {code:'stale_preview'};
+  assert.throws(()=>reserveOperation(scope,key,{...request,groups:[group]},500,()=>current),{code:'invalid_request'});
+  assert.throws(()=>reserveOperation(scope,key,request,500,()=>changed),stale);
+  const pending = reserveOperation(scope,key,request,500,()=>current);
+  const commit = {attemptId:pending.groups[0]!.attemptId,outputId:randomUUID(),current,request,wireBytes:500,now:0,memberships:new Set<string>()};
+  assert.throws(()=>commitGroup(scope,pending,groupId,{...commit,current:changed}),stale);
+  const ordinary = {...version,versionId:randomUUID(),definition:{...definition,
+    columns:[{position:1,label:'Art',map:{op:'manual' as const}}]}};
+  const mixedCurrent = {...changed,versions:new Map([...changed.versions,[ordinary.versionId,ordinary] as const])};
+  const plain = {...group,groupId:'plain',versionId:ordinary.versionId,rows:[{...group.rows[0]!,transactionId:'56'}]};
+  const mixedRequest = {...request,groups:[plain,...request.groups]};
+  assert.throws(()=>reserveOperation(scope,key,{...request,groups:[{...plain,catalogRevision:1}]},500,()=>mixedCurrent),{code:'invalid_request'});
+  const mixed = reserveOperation(scope,key,mixedRequest,500,()=>({...mixedCurrent,catalogRevision:0}));
+  const mixedCommit = {...commit,current:mixedCurrent,request:mixedRequest,attemptId:mixed.groups[0]!.attemptId};
+  const ordinaryResult = commitGroup(scope,mixed,'plain',mixedCommit);
+  assert.equal(ordinaryResult.operation.groups[0]!.state,'saved');
+  assert.throws(()=>commitGroup(scope,ordinaryResult.operation,groupId,{...mixedCommit,attemptId:mixed.groups[1]!.attemptId}),stale);
+  const failed = failGroup(scope,pending,groupId,'stale_preview');
+  const retry = issueOperation(scope), retryOf = {operationId:key.operationId,groupId};
+  const updated = {...request,operationId:retry.operationId,groups:[{...group,catalogRevision:1,retryOf}]};
+  const fresh = reserveOperation(scope,retry,updated,500,()=>({...changed,retry:()=>({operation:failed,hasSuccessor:false})}));
+  assert.equal(fresh.groups[0]!.catalogRevision,1);
+  const saved = commitGroup(scope,pending,groupId,commit);
+  assert.equal(saved.bytes?.toString(),`Art\r\n${cells[0]}\r\n`);
+  assert.equal(reserveOperation(scope,saved.operation,request,500,()=>changed),saved.operation);
+  assert.throws(()=>reserveOperation(scope,saved.operation,{...request,groups:[{...group,catalogRevision:1}]},500,()=>changed),conflict);
+  const line = {receiptId:'88',transactionId:'55',quantity:'1',fingerprint:'a'.repeat(64)};
+  const runGroup = {...binding,groupId,code:'ART',templateId:randomUUID(),templateRevision:1,gridDigest:group.gridDigest,lines:[line]};
+  const preview = {shopId:scope.shopId,revision:1,connectionRevision:1,selection:[line],groups:[{...runGroup,catalogRevision:0}]};
+  assert.notEqual(runDigest(preview),runDigest({...preview,groups:[runGroup]}));
+  const run = {runId:randomUUID(),preview,digest:runDigest(preview)};
+  const etsy = {...request,source:'etsy',runId:run.runId,expectedRevision:1,groups:[{groupId,gridDigest:group.gridDigest}]};
+  assert.throws(()=>reserveOperation(scope,key,etsy,500,()=>({...changed,run})),stale);
+});
 
 test('execution-only operation store on owned PostgreSQL', { skip: !process.env.BP_TEST_FIXTURE_DIRECTORY }, async t => {
   assert.equal((await readOwnedEtsyFixture()).port, 55446);
@@ -152,7 +219,9 @@ test('execution-only operation store on owned PostgreSQL', { skip: !process.env.
       await Promise.all([store.reserve(wire(body)), second.reserve(wire(body))]);
       await assert.rejects(store.reserve(wire({ ...body, groups: [b, a] })), conflict);
       await Promise.all([store.commit(wire(body), 'a'), second.commit(wire(body), 'a')]);
-      await admin.query('UPDATE suppliers SET routing_revision=2');
+      const updated = await admin.query('UPDATE suppliers SET routing_revision=2 WHERE workspace_id=$1 AND id=$2',
+        [workspace, supplierId]);
+      assert.equal(updated.rowCount, 1);
       await second.commit(wire(body), 'b');
       const replay = await store.reserve(wire(body));
       assert.equal(replay.status, 200);
@@ -241,7 +310,16 @@ test('execution-only operation store on owned PostgreSQL', { skip: !process.env.
       assert.deepEqual(await receipt(stale.operationId), [{ groupId: 'etsy', state: 'failed', code: 'stale_preview' }]);
     });
     await t.test('Orders Nest HTTP: authorizations, continuations, recovery and immutable originals', async () => {
-      await ordersHttp(admin, repo, identity, binding, definition);
+      // Orders reads template names and version bindings, never management drafts or receipts.
+      await admin.query(`GRANT SELECT(name) ON supplier_templates TO app_runtime;
+        GRANT SELECT(supplier_id,digest) ON supplier_versions TO app_runtime`);
+      const writers = await pool.query(`SELECT relname FROM pg_class
+        WHERE relnamespace='app_private'::regnamespace
+          AND relname IN ('suppliers','supplier_assignments','supplier_templates','supplier_versions',
+            'supplier_template_drafts','supplier_test_receipts')
+          AND (has_any_column_privilege(oid,'INSERT, UPDATE') OR has_table_privilege(oid,'DELETE'))`);
+      assert.deepEqual(writers.rows, []);
+      await ordersHttp(admin, repo, identity, binding, definition, 'execution-only');
     });
   } finally { await pool.end(); }
 });

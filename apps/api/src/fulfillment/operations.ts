@@ -5,6 +5,7 @@ import { etsyId } from '../etsy/provider.js';
 import { list, text } from './configuration.js';
 import type { Definition, Edit, Facts } from './definitions.js';
 import { compileProjection } from './projection.js';
+import { snapshotNumber, usesCatalog } from './design-snapshot.js';
 import { renderBpCsv, renderCsv, renderXlsx } from './render.js';
 import { bpDefinition, bpRows } from './order-bp.js';
 import { gridDigest, planRefresh, runDigest, type RefreshWindow, type RunGroup, type RunPreview } from './runs.js';
@@ -16,6 +17,7 @@ type Key = Scope & { readonly operationId: string };
 type Binding = Pick<RunGroup, 'supplierId' | 'supplierRevision' | 'assignmentRevision' | 'configurationRevision' | 'versionId'>;
 type Version = Binding & { templateRevision: number; routingRevision: number; definition: Definition };
 type Current = {
+  catalogRevision?: number;
   connectionRevision: number;
   // Only active, assigned, current versions for this authorized shop.
   versions: ReadonlyMap<string, Version>;
@@ -25,6 +27,7 @@ type Current = {
 type Failure = 'closed' | 'stale_preview' | 'connection_changed' | 'already_exported' | 'invalid_export' | 'too_large';
 type Outcome = { state: 'pending' } | { state: 'saved'; outputId: string } | { state: 'failed'; code: Failure };
 type Attempt = Readonly<Binding & {
+  catalogRevision?: number;
   groupId: string; attemptId: string; retryOf?: string; gridDigest: string; identityDigest: string;
   templateRevision: number; routingRevision: number;
 } & Outcome>;
@@ -101,7 +104,7 @@ function parseRequest(value: unknown, wireBytes: number) {
   const labels = new Set<string>(), ids = new Set<string>();
   const fields = source === 'etsy' ? ['groupId', 'gridDigest'] : ['groupId', 'gridDigest', ...fileFields];
   const groups = list(body.groups, 20).map(input => {
-    const group = record(input, [...fields, 'retryOf'], fields);
+    const group = record(input, source === 'etsy' ? [...fields,'retryOf'] : [...fields,'retryOf','catalogRevision'], fields);
     const groupId = text(group.groupId, 2048), digest = text(group.gridDigest, 64);
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(groupId) || labels.has(groupId) || !/^[a-f0-9]{64}$/.test(digest)) throw new AppError('invalid_request');
     labels.add(groupId);
@@ -117,7 +120,8 @@ function parseRequest(value: unknown, wireBytes: number) {
     }
     return { ...common, file: { supplierId: uuid(group.supplierId), versionId: uuid(group.versionId),
       supplierRevision: revision(group.supplierRevision), assignmentRevision: revision(group.assignmentRevision),
-      configurationRevision: revision(group.configurationRevision), rows } };
+      configurationRevision: revision(group.configurationRevision),
+      ...(group.catalogRevision === undefined ? {} : { catalogRevision:snapshotNumber(group.catalogRevision) }), rows } };
   });
   if (!groups.length) throw new AppError('invalid_request');
   return { operationId: uuid(body.operationId), shopId: exactId(body.shopId), source: source as Reserved['source'],
@@ -127,6 +131,7 @@ function parseRequest(value: unknown, wireBytes: number) {
 
 // File imports disclose final values, not private mapping inputs. Reuse the projection
 // constraints while reconstructing only verifiable facts and protected positions.
+// OperationStore checks locked catalog pairs against the active snapshot before persisting.
 function validateFile(version: Version, rows: Row[], digest: string) {
   const { definition, versionId } = version;
   const headers = definition.columns.map(column => column.label);
@@ -189,6 +194,9 @@ export function reserveOperation(scope: Scope, snapshot: Operation | undefined, 
     const preview = run?.groups[index];
     const binding = file ?? preview ?? stale();
     const version = currentVersion(current, binding);
+    const { catalogRevision } = binding;
+    if (usesCatalog(version.definition) !== (catalogRevision !== undefined)) throw new AppError('invalid_request');
+    if (catalogRevision !== undefined && current.catalogRevision !== catalogRevision) stale();
     if (version.definition.format !== 'csv' && !(version.definition.format === 'xlsx' && version.definition.sheet)) {
       throw new AppError('invalid_export');
     }
@@ -209,6 +217,7 @@ export function reserveOperation(scope: Scope, snapshot: Operation | undefined, 
     const { supplierId, supplierRevision, assignmentRevision, configurationRevision, versionId,
       templateRevision, routingRevision } = version;
     return { groupId, attemptId: randomUUID(), retryOf: predecessor, state: 'pending', gridDigest, identityDigest,
+      ...(catalogRevision === undefined ? {} : { catalogRevision }),
       supplierId, supplierRevision, assignmentRevision, configurationRevision, versionId, templateRevision, routingRevision };
   });
   const { source, connectionRevision, runId, runRevision } = request;
@@ -261,12 +270,14 @@ export function commitGroup(scope: Scope, op: Reserved, groupId: string, input: 
     const rows = request.groups.find(item => item.groupId === groupId)?.file?.rows ?? input.etsyRows ?? stale();
     if (current.connectionRevision !== op.connectionRevision) throw new AppError('connection_changed');
     const version = currentVersion(current, group);
+    if (usesCatalog(version.definition) !== (group.catalogRevision !== undefined)
+      || (group.catalogRevision !== undefined && group.catalogRevision !== current.catalogRevision)) stale();
     if (version.templateRevision !== group.templateRevision || version.routingRevision !== group.routingRevision) stale();
     if (op.source === 'etsy') {
       const run = checkedRun(current, op);
       if (!refresh || planRefresh(run, run.revision, now, refresh).remaining) stale();
       const original = run.groups.find(item => item.groupId === groupId);
-      if (!original || original.gridDigest !== group.gridDigest || original.lines.some((line, i) =>
+      if (!original || original.catalogRevision !== group.catalogRevision || original.gridDigest !== group.gridDigest || original.lines.some((line, i) =>
         line.transactionId !== rows[i]?.transactionId)) stale();
     }
     const { definition } = version;

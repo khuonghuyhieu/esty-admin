@@ -2,6 +2,7 @@ import { AppError } from '../app-foundation/application/errors.js';
 import { record } from '../app-foundation/application/validation.js';
 import { list, text } from './configuration.js';
 import { sourceFields, type Definition, type Edit, type Facts } from './definitions.js';
+import type { Asset } from './design-snapshot.js';
 import { compileProjection, type ProjectionIssue } from './projection.js';
 import { renderCsv } from './render.js';
 
@@ -21,13 +22,14 @@ function predicate(value: unknown) {
 }
 
 const operands = {
-  source:['field'], fixed:['value'], default:['field','value'], lookup:['table','keys','return'],
+  source:['field'], designCatalog:['field'], fixed:['value'], default:['field','value'], lookup:['table','keys','return'],
   split:['field','separator','index'], join:['fields','separator'], manual:[], empty:[], if:['when','then','else'],
 };
 function mapping(value: unknown, branch = false) {
   check(value && typeof value === 'object' && 'op' in value && typeof value.op === 'string' && Object.hasOwn(operands,value.op));
   const op = value.op as keyof typeof operands;
   const map = record(value,['op',...operands[op]]);
+  if (op === 'designCatalog') check(!branch && (map.field === 'designUrl' || map.field === 'mockupUrl'));
   if (op === 'if') {
     check(!branch);
     predicate(map.when);
@@ -84,8 +86,11 @@ export type XlsxRenderer = (headers: readonly string[], rows: readonly (readonly
 
 interface CompiledDefinition {
   definition: Definition;
-  project(rows: readonly Facts[], edits: readonly Edit[]): { grid: string[][]; issues: ProjectionIssue[] };
+  project(rows: readonly Facts[], edits: readonly Edit[], assets: ReadonlyMap<string,Asset>): { grid: string[][]; issues: ProjectionIssue[] };
 }
+
+const sampleAssets = new Map([[synthetic.sku!, { code:synthetic.sku!,designUrl:'https://example.invalid/design.png',
+  mockupUrl:'https://example.invalid/mockup.png' }]]);
 
 export function renderSample(draftId: string, compiled: CompiledDefinition, values: unknown, xlsx?: XlsxRenderer) {
   const input = values === undefined ? {} : record(values,['fields','manual'],[]);
@@ -96,14 +101,14 @@ export function renderSample(draftId: string, compiled: CompiledDefinition, valu
     return { versionId:draftId,transactionId:synthetic.transactionId,position:Number(key),value:text(value,2048,true) };
   });
   const facts = { ...synthetic,...fields };
-  const { grid,issues } = compiled.project([facts],edits);
+  const { grid,issues } = compiled.project([facts],edits,sampleAssets);
   if (issues.length) throw new AppError('invalid_export');
   return renderAttachment(compiled.definition,grid,xlsx);
 }
 
 export function renderExample(value: unknown, xlsx?: XlsxRenderer) {
   const { definition,project } = normalizedDefinition(value,'example');
-  const { grid,issues } = project([synthetic]);
+  const { grid,issues } = project([synthetic],[],sampleAssets);
   // An example is not evidence of a successful order. Never emit invalid cells.
   for (const { position } of issues) grid[0]![position-1] = '';
   return renderAttachment(definition,grid,xlsx);

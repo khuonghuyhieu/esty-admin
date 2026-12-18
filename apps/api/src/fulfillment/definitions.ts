@@ -37,6 +37,7 @@ type Leaf = Readonly<
   | { op: 'manual' | 'empty' }
 >;
 export type Mapping = Leaf | Readonly<{ op: 'source'; field: PurchasedField }>
+  | Readonly<{ op: 'designCatalog'; field: 'designUrl' | 'mockupUrl' }>
   | Readonly<{ op: 'bpDefault' }>
   | Readonly<{ op: 'if'; when: Predicate; then: Leaf; else: Leaf }>;
 export type Column = Readonly<{

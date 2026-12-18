@@ -5,6 +5,7 @@ import type { Operation } from './operations.js';
 import type { Definition } from './definitions.js';
 import { bpDefinition, isBpSeed, ordinaryVersionSql, soleActiveTemplateSql } from './order-bp.js';
 import type { RunPreview } from './runs.js';
+import { catalogRevision, usesCatalog } from './design-snapshot.js';
 
 export type Reserved = Extract<Operation, { state: 'reserved' }>;
 export type Scope = Pick<Operation, 'workspaceId' | 'actorId' | 'shopId'>;
@@ -31,13 +32,19 @@ export async function loadOperations(client: PoolClient, scope: Scope, ids: stri
     } else result.set(key.operationId, { ...scope, state: key.state, operationId: key.operationId });
   }
   if (groups.size) {
+    // Execution-only predecessors lack this column. Never reference it on their SQL path.
+    const hasCatalog = (await client.query(`SELECT 1 FROM pg_catalog.pg_attribute
+      WHERE attrelid='app_private.supplier_groups'::regclass AND attname='catalog_revision' AND NOT attisdropped`)).rowCount;
     const rows = await client.query<Group & { operationId: string }>(`SELECT operation_id AS "operationId",group_id AS "groupId",
+      ${hasCatalog ? 'catalog_revision AS "catalogRevision",' : ''}
       attempt_id AS "attemptId",supplier_id AS "supplierId",version_id AS "versionId",supplier_revision AS "supplierRevision",
       assignment_revision AS "assignmentRevision",configuration_revision AS "configurationRevision",template_revision AS "templateRevision",
       routing_revision AS "routingRevision",grid_digest AS "gridDigest",identity_digest AS "identityDigest",state,
       failure_code AS code,output_id AS "outputId",retry_of AS "retryOf" FROM app_private.supplier_groups
       WHERE workspace_id=$1 AND operation_id=ANY($2::uuid[]) ORDER BY operation_id,ordinal FOR UPDATE`, [scope.workspaceId, [...groups.keys()]]);
-    for (const { operationId, ...group } of rows.rows) groups.get(operationId)!.push(group);
+    for (const { operationId, catalogRevision, ...group } of rows.rows) {
+      groups.get(operationId)!.push(catalogRevision == null ? group : { ...group,catalogRevision });
+    }
   }
   return result;
 }
@@ -73,7 +80,8 @@ export async function loadCurrent(client: PoolClient, scope: Scope, connectionRe
     if (isBpSeed(row.definition,row.builtinBp)) row.definition = bpDefinition;
   }
   const versions = new Map(rows.rows.map(row => [row.versionId, row]));
-  return { connectionRevision, versions, run, retry(operationId: string, groupId: string) {
+  const snapshot = rows.rows.some(row => usesCatalog(row.definition)) ? await catalogRevision(client,workspaceId) : undefined;
+  return { connectionRevision, versions, run, catalogRevision:snapshot, retry(operationId: string, groupId: string) {
     const operation = prior.get(operationId);
     if (operation?.state !== 'reserved') return undefined;
     const group = operation.groups.find(item => item.groupId === groupId);
@@ -90,12 +98,14 @@ export async function persistReservation(client: PoolClient, op: Reserved) {
   await client.query(`UPDATE app_private.supplier_operations SET state='reserved',source=$3,request_digest=$4,
     connection_revision=$5,run_id=$6,run_revision=$7 WHERE workspace_id=$1 AND id=$2 AND state='issued'`,
   [op.workspaceId, op.operationId, op.source, op.requestDigest, op.connectionRevision, op.runId, op.runRevision]);
+  const mapped = op.groups.some(group => group.catalogRevision !== undefined);
   await client.query(`INSERT INTO app_private.supplier_groups(workspace_id,operation_id,group_id,ordinal,attempt_id,
     supplier_id,version_id,supplier_revision,assignment_revision,configuration_revision,template_revision,routing_revision,
-    grid_digest,identity_digest,retry_of)
+    grid_digest,identity_digest,retry_of${mapped ? ',catalog_revision' : ''})
     SELECT $1,$2,g->>'groupId',n,(g->>'attemptId')::uuid,(g->>'supplierId')::uuid,(g->>'versionId')::uuid,
       (g->>'supplierRevision')::int,(g->>'assignmentRevision')::int,(g->>'configurationRevision')::int,
       (g->>'templateRevision')::int,(g->>'routingRevision')::int,g->>'gridDigest',g->>'identityDigest',(g->>'retryOf')::uuid
+      ${mapped ? ",(g->>'catalogRevision')::int" : ''}
     FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS manifest(g,n)`, [op.workspaceId, op.operationId, JSON.stringify(op.groups)]);
 }
 

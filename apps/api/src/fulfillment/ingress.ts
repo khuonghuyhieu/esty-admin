@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { uuidPattern } from '../app-foundation/application/validation.js';
 
 export function fulfillmentIngress(request: IncomingMessage & {body?:unknown}, response: ServerResponse, next: () => void): void {
   if (!/^\/v1\/app\/fulfillment/i.test(request.url ?? '')) {next();return;}
@@ -14,6 +15,17 @@ export function fulfillmentIngress(request: IncomingMessage & {body?:unknown}, r
     || (request.method !== 'GET' && keys.length)) {fail();return;}
   if (/^\/v1\/app\/fulfillment\/suppliers\/bp\/layout\/?$/.test(parts[0]!) && request.method !== 'GET') {fail();return;}
   const path = parts[0]!.slice('/v1/app/fulfillment/'.length);
+  const catalog = /^(product-types|design-catalogs|design-assets)(\/|$)/.test(path);
+  if (catalog) {
+    const valid = request.method === 'GET'
+      ? /^(product-types(\/policy)?|design-assets|design-catalogs(\/[a-f0-9-]+\/designs)?)$/.test(path)
+      : request.method === 'PUT' && parts.length === 1 && /^(product-types\/[a-f0-9-]+|design-catalogs\/[a-f0-9-]+(\/designs\/[a-f0-9-]+)?)$/.test(path);
+    const allowed = path.startsWith('product-types') ? ['cursor','limit']
+      : path === 'design-assets' ? ['cursor','limit','revision'] : ['cursor','limit','status','q'];
+    const segments = path.split('/');
+    if (!valid || (segments[1] && segments[1] !== 'policy' && !uuidPattern.test(segments[1]))
+      || (segments[3] && !uuidPattern.test(segments[3])) || keys.some(key => !allowed.includes(key))) {fail();return;}
+  }
   const setup = /^(directory|versions|templates|template-drafts)(\/|$)/.test(path);
   if (setup) {
     const valid = request.method === 'GET' ? /^(directory|versions\/[a-f0-9-]+)$/.test(path)
@@ -30,13 +42,13 @@ export function fulfillmentIngress(request: IncomingMessage & {body?:unknown}, r
     if (!valid || (parts.length > 1 && (!listing || request.method !== 'GET'))
       || keys.some(key => !['shopId','cursor','limit'].includes(key))) {fail();return;}
   }
-  if (keys.length && !orders && !['directory','etsy/orders','batches','suppliers/bp/catalog'].includes(path)) {fail();return;}
+  if (keys.length && !orders && !catalog && !['directory','etsy/orders','batches','suppliers/bp/catalog'].includes(path)) {fail();return;}
   if (!['POST','PUT','PATCH'].includes(request.method ?? '')) {
     if (request.headers['transfer-encoding'] || (request.headers['content-length'] && request.headers['content-length']!=='0')) {fail();return;}
     next();return;
   }
   const maximum = parts[0] === '/v1/app/fulfillment/suppliers/bp/catalog-imports' ? 2*1024*1024 : 512*1024;
-  if ((setup || orders) && Number(request.headers['content-length']) > maximum) {fail(true);return;}
+  if ((setup || orders || catalog) && Number(request.headers['content-length']) > maximum) {fail(true);return;}
   if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers['content-type'] ?? '')
     || (request.headers['content-length'] !== undefined && (!/^\d+$/.test(request.headers['content-length']) || Number(request.headers['content-length'])>maximum))) {fail();return;}
   const chunks:Buffer[]=[], deadline=setTimeout(()=>request.destroy(),8000);
@@ -47,7 +59,7 @@ export function fulfillmentIngress(request: IncomingMessage & {body?:unknown}, r
       let size=0;
       for await (const chunk of request.iterator({destroyOnReturn:false})) {
         size += Buffer.byteLength(chunk);
-        if (size > maximum) { request.resume(); fail(setup || orders); return; }
+        if (size > maximum) { request.resume(); fail(setup || orders || catalog); return; }
         chunks.push(chunk);
       }
       request.body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))) as unknown;
