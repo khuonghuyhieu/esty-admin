@@ -44,6 +44,7 @@ export class OrdersFixture {
   outputs = new Map<string, { output: Output; rows: Row[]; bytes: string }>();
   submits: Manifest[] = [];
   paths: string[] = [];
+  productPolicy = { configured: false, items: [] as string[], revision: 0, nextCursor: null };
   run?: Run;
   lose = false;
   staleQuantity = false;
@@ -79,6 +80,7 @@ export class OrdersFixture {
     const json = (data: unknown, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
     if (path === "/v1/app/me") return json(owner);
     if (path === "/v1/app/integrations/etsy") return json({ connectionId: userId, state: "active", revision: 1, shopId: this.shopId, etsyUserId: "12002", verifiedAt: null, observedAt: null, attemptPhase: null, outcome: null });
+    if (path === "product-types/policy" && req.method === "GET") return json(this.productPolicy);
     if (path === "directory") return json({ suppliers, nextCursor: null });
     if (path.startsWith("versions/")) {
       const version = versions.find(v => path.endsWith(v.versionId));

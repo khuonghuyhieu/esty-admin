@@ -1,0 +1,18 @@
+.heading, .toolbar, .search { display: flex; align-items: center; gap: var(--ui-space); min-width: 0; }
+.heading h2 { min-width: 0; font-size: var(--ui-title); }
+.toolbar { width: 100%; flex-wrap: wrap; }
+.search { flex: 1 1 18rem; gap: var(--ui-tight); }
+.search input { flex: 1 1 0; min-width: 0; }
+.search button { display: grid; place-items: center; flex: 0 0 var(--ui-control); padding: 0; }
+.toolbar select { flex: 0 0 auto; width: auto; }
+.toolbar > button { margin-inline-start: auto; white-space: nowrap; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-tight); font-weight: 550; }
+.field [role=alert] { font-weight: 400; }
+@media (max-width: 600px) {
+  .search { flex-basis: 100%; }
+}
+.list :is(th[scope=row], td), .identity { white-space: pre-wrap; overflow-wrap: anywhere; }
+.list th[scope=row] { min-width: 14ch; }
+.list td:not(:last-child) { min-width: 12ch; max-width: 36ch; }
+.list td:last-child { width: 1%; }
+.list button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

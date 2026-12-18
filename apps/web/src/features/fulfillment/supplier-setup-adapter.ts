@@ -1,10 +1,13 @@
 import type { DynamicClient } from "./dynamic-client.ts";
 import type { SetupPort, Supplier } from "./supplier-setup.ts";
 import { editableVersion, isOrdinaryVersion } from "./template-bp.ts";
+import { fulfillmentEnabled } from "./navigation.ts";
+import { usesCatalog } from "./design-assets.ts";
 
 export type SetupClient = Pick<DynamicClient, "directory" | "version" | "putSupplier" | "putAssignment" | "putTemplate" | "saveVersion" | "downloadExample">;
 
 const messages: Record<string, string> = {
+  catalog_disabled: "Design Catalog mappings are not available yet. Remove those mappings before saving.",
   revision_conflict: "Settings changed or the supplier code is taken. Reload settings before editing again.",
   not_found: "This record is no longer available. Reload settings.",
   invalid_request: "Check the name, layout and mapping rules before retrying.",
@@ -74,6 +77,9 @@ export function setupAdapter(client: SetupClient): SetupPort {
         saved.currentVersionId !== currentVersionId || saved.revision !== revision + 1) throw new Error("Unconfirmed activation");
     },
     async saveVersion(supplier, id, body) {
+      if (!fulfillmentEnabled("/design-catalog") && usesCatalog(body.definition)) {
+        throw Object.assign(new Error("Design Catalog unavailable"), { code: "catalog_disabled" });
+      }
       const saved = await client.saveVersion(supplier, id, body);
       if (saved.revision !== body.expectedRevision + 1) throw new Error("Unconfirmed save");
       return saved;

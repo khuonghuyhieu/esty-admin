@@ -30,8 +30,8 @@ export function ItemPickerPanel<T extends Item>({ items, source, review, paginat
       <label className={styles.field}>Sale date to{api && " (UTC)"}<Input type="date" value={to} min={from || undefined} onChange={event => { setTo(event.target.value); setLimit(50); }} /></label>
       {review}
     </div>
-    {invalidRange ? <p role="alert">The end date must be on or after the start date.</p> : !filtered.length &&
-      <p>{items.length ? "No items match these filters. Your selections are unchanged." : "No items on this page."}</p>}
+    {invalidRange ? <p role="alert">The end date must be on or after the start date.</p> : items.length > 0 && !filtered.length &&
+      <p>No items match these filters. Your selections are unchanged.</p>}
     </>} pagination={more ? <Button onClick={() => setLimit(value => value + 50)}>Show more file items</Button> : pagination}>
       {!!filtered.length && <>
         <thead><tr><th scope="col">Item</th><th scope="col">SKU</th><th scope="col">Qty</th>

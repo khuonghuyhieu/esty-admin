@@ -1,6 +1,7 @@
 import { createContext, useContext, useId } from "react";
 import { fieldNames, fieldOrigin, isVariation, resultNames, validField, variationField, variationName } from "./template-lookups";
 import mapping from "./template-mapping.module.css";
+import { fulfillmentEnabled } from "./navigation";
 import { Button, Input, Select, Textarea } from "@/components/ui";
 import { fields, sampleFields, type Field, type Mapping, type Predicate, type SampleField } from "./supplier-setup";
 import styles from "./supplier-setup.module.css";
@@ -9,12 +10,14 @@ function isInput(field: Field): field is SampleField {
   return isVariation(field) || sampleFields.some(input => input === field);
 }
 const operations = {
+  designCatalog: "Design Catalog",
   empty: "Leave blank", source: "Source", fixed: "Fixed text", default: "Source with fallback", lookup: "Lookup", split: "Split", join: "Join", manual: "Manual entry", if: "Conditional",
 };
 export const condition: Predicate = { field: "quantity", op: "present" };
 function initial(op: Mapping["op"]): Mapping {
   switch (op) {
     case "source": return { op, field: "sku" };
+    case "designCatalog": return { op, field: "designUrl" };
     case "default": return { op, field: "sku", value: "" };
     case "fixed": return { op, value: "" };
     case "lookup": return { op, table: "sizes", keys: ["sku"], return: "variantId" };
@@ -65,9 +68,16 @@ export function Rule({ map, change, label, branch = false, choices }: {
   const grouped = branch || map?.op === "lookup" || map?.op === "if";
   return <div className={grouped ? mapping.rule : `${mapping.rule} ${mapping.simple}`}>
     <label>{branch ? <span aria-hidden="true">Mapping</span> : label}<Select aria-label={branch ? label : undefined} value={map?.op ?? "empty"} onChange={e => change(initial(e.target.value as Mapping["op"]))}>
-      {Object.entries(operations).map(([op, name]) => branch && op === "if" ? null : <option key={op} value={op}>{name}</option>)}
+      {Object.entries(operations).map(([op, name]) => {
+        if (branch && (op === "if" || op === "designCatalog")) return null;
+        if (op === "designCatalog" && map?.op !== op && !fulfillmentEnabled("/design-catalog")) return null;
+        return <option key={op} value={op}>{name}</option>;
+      })}
     </Select></label>
-    {map && "field" in map && <Source all={!branch && map.op === "source"} value={map.field} change={field => {
+    {map?.op === "designCatalog" ? <label>Field<Select value={map.field}
+      onChange={event => change({ ...map, field: event.target.value === "mockupUrl" ? "mockupUrl" : "designUrl" })}>
+      <option value="designUrl">Design URL</option><option value="mockupUrl">Mockup URL</option>
+    </Select></label> : map && "field" in map && <Source all={!branch && map.op === "source"} value={map.field} change={field => {
       if (map.op === "source" && !branch) change({ op: "source", field });
       else if (isInput(field)) change({ ...map, field });
     }} />}
@@ -108,7 +118,7 @@ export function Rule({ map, change, label, branch = false, choices }: {
         return <div key={key} role="group" aria-label={title} className={mapping.branch}>
           <h3>{title}</h3>
           <Rule label={title} branch choices={choices} map={map[key]} change={next => {
-            if (next.op !== "if") change({ ...map, [key]: next });
+            if (next.op !== "if" && next.op !== "designCatalog") change({ ...map, [key]: next });
           }} />
         </div>;
       })}

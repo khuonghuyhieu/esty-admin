@@ -1,5 +1,5 @@
-// After building both workspaces, from apps/api/scripts run:
-// sed 's/127.0.0.1::5432/127.0.0.1:55449:5432/;s|build/tests/etsy.test.js|tests/supplier-bff.test.mjs|' etsy-local-check.mjs | node --input-type=module -
+// After building both workspaces, from the repository root:
+// SUPPLIER_BROWSER_E2E=1 CATALOG_BROWSER_E2E=1 node apps/api/scripts/etsy-local-check.mjs --supplier-bff
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -11,6 +11,7 @@ import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { Pool } from 'pg';
 import { migrate } from '../build/scripts/migrations.js';
+import { expectedMigrations } from '../build/src/generated/migrations.js';
 import { AppDatabase } from '../build/src/app-foundation/adapters/postgres.js';
 import { AuthVerifier } from '../build/src/app-foundation/adapters/auth-verifier.js';
 import { AppError } from '../build/src/app-foundation/application/errors.js';
@@ -28,6 +29,7 @@ import { dynamicClient } from '../../web/src/features/fulfillment/dynamic-client
 
 const origin = 'http://127.0.0.1:34931', api = 'http://127.0.0.1:4319';
 const web = new URL('../../web/', import.meta.url);
+const catalogBrowser = process.env.SUPPLIER_BROWSER_E2E === '1' && process.env.CATALOG_BROWSER_E2E === '1';
 
 async function startNext(t, technicalKey, accessToken, userId, workspace) {
   const env = { APP_SESSION_MODE: 'local', APP_ORIGIN: origin, APP_API_ORIGIN: api, APP_AUTH_URL: api,
@@ -111,17 +113,20 @@ async function mixedExport(client, custom, background) {
     assert.equal(file.filename, `${index ? 'ART' : 'BG'}-${id}.csv`);
     assert.equal(await file.blob.text(), `Units\r\n${index ? 3 : 5}\r\n`);
   }
+  return history.items.find(item => item.id === ids[0]);
 }
 
 test('production Next → Nest → PG17 app_runtime: publish and replay mixed originals',
-  { skip: !process.env.ETSY_TEST_FIXTURE_DIRECTORY, timeout: 45000 }, async t => {
+  { skip: !process.env.ETSY_TEST_FIXTURE_DIRECTORY, timeout: catalogBrowser ? 90000 : 45000 }, async t => {
   assert.equal((await readOwnedEtsyFixture()).port, 55449);
   const { database, client: admin } = await strictDatabaseFixture(t);
   assert.match((await admin.query('SHOW server_version')).rows[0].server_version, /^17\./);
   const password = randomUUID(), workspace = randomUUID(), key = randomBytes(32).toString('hex');
   const owner = { userId: randomUUID(), sessionId: randomUUID(), email: 'owner@example.invalid' };
   await admin.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}'; CREATE ROLE app_operator LOGIN NOINHERIT`);
-  assert.equal(await migrate(database), 11);
+  if (catalogBrowser) assert.equal(expectedMigrations.length, 11);
+  else assert.ok([9, 11].includes(expectedMigrations.length), 'Expected schema nine or eleven');
+  assert.equal(await migrate(database), expectedMigrations.length);
   await admin.query(`SET search_path=app_private,public;
     CREATE SCHEMA auth; CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,not_after timestamptz);
     BEGIN;
@@ -156,7 +161,7 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
       const { client, cookie } = await startNext(t, key, owner.sessionId, owner.userId, workspace);
       const version = await publish(client, randomUUID(), 'Studio', 'ART');
       const background = await publish(client, randomUUID(), 'Background Studio', 'BG');
-      await mixedExport(client, version, background);
+      const original = await mixedExport(client, version, background);
       if (process.env.SUPPLIER_BROWSER_E2E === '1') {
         const { withSupplierBrowser, publishBpMapping } = await import('../../web/tests/supplier-preview/live.mjs');
         await t.test('browser replaces the seeded BP layout on its existing template', () =>
@@ -182,6 +187,12 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
             }
           });
         });
+        if (catalogBrowser) {
+          const { exportCatalogFiles } = await import('../../web/tests/order-routing/catalog-live.mjs');
+          await t.test('catalog assets and product policy govern fresh imports, not saved originals', () =>
+            withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, page =>
+              exportCatalogFiles(page, client, background, version, original)));
+        }
       }
     } finally { await app.close(); }
   } finally { await pool.end(); }

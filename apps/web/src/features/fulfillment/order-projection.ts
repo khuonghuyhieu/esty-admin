@@ -1,10 +1,12 @@
 import type { FileItem } from "./etsy-file.ts";
 import { isVariationField, namedVariations, type VariationField } from "./etsy-variations.ts";
 import type { OrderLine } from "./order-routing.ts";
+import type { CatalogMapping } from "./supplier-setup.ts";
+import type { Asset } from "./design-assets.ts";
 
 type Protected = "receiptId" | "transactionId" | "quantity";
 type Field = "sku" | "title" | "product" | "size" | "color" | "recipient" | "address1" | "address2" | "city" | "region" | "postalCode" | "country" | "shipping" | "designFront" | "mockupFront" | VariationField;
-type Facts = Record<Protected, string> & Partial<Record<Field, string>> & { duplicateFields?: VariationField[] };
+type Facts = Record<Protected, string> & Partial<Record<Field, string>> & { duplicateFields?: VariationField[]; nonTextSku?: true };
 type Predicate = { field: Field | Protected } & ({ op: "present" } | { op: "eq"; value: string } | { op: "in"; values: readonly string[] });
 type Leaf = { op: "source"; field: Field } | { op: "fixed"; value: string } | { op: "default"; field: Field; value: string }
   | { op: "lookup"; table: string; keys: readonly Field[]; return: string } | { op: "split"; field: Field; separator: string; index: number }
@@ -12,7 +14,7 @@ type Leaf = { op: "source"; field: Field } | { op: "fixed"; value: string } | { 
 type Column = {
   position: number; label: string; editable?: boolean; required?: boolean; requiredWhen?: Predicate;
   choices?: readonly string[]; maxLength?: number; type?: "url" | "text";
-  map: Leaf | { op: "source"; field: Protected } | { op: "if"; when: Predicate; then: Leaf; else: Leaf };
+  map: Leaf | CatalogMapping | { op: "source"; field: Protected } | { op: "if"; when: Predicate; then: Leaf; else: Leaf };
 };
 export type OrderDefinition = {
   language: 1; format: "csv" | "xlsx"; columns: readonly Column[];
@@ -42,6 +44,7 @@ export function orderFacts(line: OrderLine): Facts {
     size: option(/^sizes?$/i), color: option(/^colou?rs?$/i), shipping: line.shippingMethod ?? undefined,
     recipient: shipping?.name, address1: shipping?.firstLine, address2: shipping?.secondLine,
     city: shipping?.city, region: shipping?.state, postalCode: shipping?.postalCode, country: shipping?.countryCode };
+  if (file.nonTextSku) facts.nonTextSku = true;
   const named = file.namedVariations ?? (variants.length ? namedVariations(variants) : undefined);
   if (named) {
     for (const pair of named.variants) facts[`variation:${pair.option}`] = pair.value;
@@ -59,7 +62,7 @@ function duplicate(facts: Facts, field: Field | Protected) {
   return !!facts.duplicateFields && isVariationField(field) && facts.duplicateFields.includes(field);
 }
 
-function evaluate(map: Exclude<Column["map"], { op: "if" }>, facts: Facts, definition: OrderDefinition) {
+function evaluate(map: Exclude<Column["map"], { op: "if" | "designCatalog" }>, facts: Facts, definition: OrderDefinition) {
   if ("field" in map && duplicate(facts, map.field)) return undefined;
   switch (map.op) {
     case "source": return facts[map.field] ?? "";
@@ -91,14 +94,15 @@ function issue(value: string | undefined, column: Column, facts: Facts, format: 
 }
 
 // Only normalized, published definitions enter this boundary. Edits belong to one destination.
-export function projectOrder(definition: OrderDefinition, facts: Facts, edits: ReadonlyMap<number, string>): Cell[] {
+export function projectOrder(definition: OrderDefinition, facts: Facts, edits: ReadonlyMap<number, string>, assets?: ReadonlyMap<string, Asset>): Cell[] {
+  const asset = !facts.nonTextSku && facts.sku ? assets?.get(facts.sku) : undefined;
   return definition.columns.map(column => {
     const rule = column.map;
     const map = rule.op !== "if" ? rule : duplicate(facts, rule.when.field) ? undefined
       : matches(rule.when, facts) ? rule.then : rule.else;
     const editable = column.editable !== false && map?.op !== "empty" && !(map?.op === "source" && purchased(map.field));
     const override = editable ? edits.get(column.position) : undefined;
-    const value = override ?? (map && evaluate(map, facts, definition));
+    const value = override ?? (map?.op === "designCatalog" ? asset?.[map.field] ?? "" : map && evaluate(map, facts, definition));
     return { value: value ?? "", editable, issue: issue(value, column, facts, definition.format) };
   });
 }

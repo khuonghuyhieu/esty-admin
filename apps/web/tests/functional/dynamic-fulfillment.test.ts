@@ -35,6 +35,120 @@ const submit = { ...manifest, operationId: id };
 const pending = { operationId: id, groups: [{ groupId: group.groupId, state: "pending" }] };
 const saved = { operationId: id, groups: [{ groupId: group.groupId, state: "saved", outputId: other }] };
 
+test("workspace routes reject invalid queries, stale sessions, missing CSRF and policy writes before transport", async () => {
+  const body = { expectedRevision: 0, key: "BG", enabled: true };
+  const product = `product-types/${id}`;
+  let calls = 0;
+  for (const [input, expected] of [
+    [request("product-types/policy", "PUT", body), 405], [request("product-types/not-an-id", "PUT", body), 400],
+    [request(product, "PUT", { ...body, workspaceId: id }), 400], [request(product, "PUT", { ...body, key: "B-G" }), 400],
+    [request(product, "PUT", body, { "x-csrf-token": "" }), 403],
+    [request("design-assets", "GET", undefined, { cookie: "" }), 401],
+    [request("product-types/policy", "GET", undefined, { "x-session-generation": newContext().generation }), 409],
+    [request(`design-catalogs/${id}`, "PUT", JSON.stringify({ name: "Art", archived: false, expectedRevision: 0, generation: newContext().generation })), 409],
+  ] as const) {
+    const result = await handleFulfillmentRequest(input, env, async () => { calls++; return Response.json({}); });
+    assert.equal(result.status, expected);
+    if (expected === 405) assert.equal(result.headers.get("allow"), "GET");
+  }
+  for (const path of ["product-types?limit=101", "product-types?limit=01", "product-types/policy?shopId=1",
+    "product-types?cursor=a&cursor=b", "design-assets?revision=-1", "design-assets?q=BG", "design-assets?limit=51",
+    "design-catalogs?status=disabled", "design-catalogs?q=", `design-catalogs/${id}/designs?revision=1`,
+    `design-assets?cursor=${"x".repeat(2049)}`]) {
+    assert.equal((await handleFulfillmentRequest(request(path), env, async () => { calls++; return Response.json({}); })).status, 400, path);
+  }
+  assert.equal(calls, 0);
+  const denied = await forward(request("design-catalogs"), { code: "forbidden", requestId: id }, 403);
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.get("cache-control"), "private, no-store");
+});
+
+test("product policy distinguishes unconfigured and disabled; malformed snapshots never become a bypass", async () => {
+  const path = "product-types/policy";
+  const empty = { items: [], revision: 0, configured: false, nextCursor: null };
+  const current = { ...empty, configured: true, revision: 3 };
+  for (const page of [empty, current, { ...current, items: ["bg", "café"] }])
+    assert.deepEqual(await (await forward(request(path), page)).json(), page);
+  for (const page of [{ ...empty, items: ["bg"] }, { ...current, configured: false }, { ...current, items: ["BG"] },
+    { ...current, items: ["bg", "bg"] }, { ...current, items: ["a-b"] }, { ...current, nextCursor: "next" },
+    { ...current, workspaceId: id }, { ...current, items: ["a", "b"] }])
+    assert.equal((await forward(request(path + "?limit=1"), page)).status, 503);
+  const record = { id, key: "BG", enabled: false, revision: 1 };
+  const page = { items: [record], revision: 2, nextCursor: "next" };
+  assert.deepEqual(await (await forward(request("product-types?limit=100"), page)).json(), page);
+  assert.equal((await forward(request("product-types?cursor=next"), page)).status, 503);
+  assert.equal((await forward(request("product-types"), { ...page, items: [record, { ...record, id: other, key: "bg" }] })).status, 503);
+  const put = () => request(`product-types/${id}`, "PUT", { key: " BG ", enabled: false, expectedRevision: 0 });
+  assert.deepEqual(await (await forward(put(), record)).json(), record);
+  for (const bad of [{ id: other }, { revision: 2 }, { enabled: true }, { key: "Other" }])
+    assert.equal((await forward(put(), { ...record, ...bad })).status, 503);
+});
+
+test("catalog records bind parent and row identity; assets preserve literal codes and snapshot revision", async () => {
+  const catalog = { id, name: "Art", archived: false, revision: 1, activeDesignCount: 0 };
+  const page = { revision: 4, nextCursor: null };
+  assert.deepEqual(await (await forward(request(`design-catalogs/${id}`, "PUT",
+    { expectedRevision: 0, name: "Art", archived: false }), catalog)).json(), catalog);
+  assert.equal((await forward(request("design-catalogs?status=archived"), { ...page, items: [catalog] })).status, 503);
+  const pair = { code: " BG-e\u0301 ", designUrl: "https://assets.example/art.png", mockupUrl: null };
+  const fields = { ...pair, name: null, archived: false };
+  const row = { ...fields, id: other, catalogId: id, revision: 1 };
+  const path = `design-catalogs/${id}/designs`;
+  const put = (values = {}) => request(`${path}/${other}`, "PUT", { ...fields, expectedRevision: 0, expectedCatalogRevision: 1, ...values });
+  assert.deepEqual(await (await forward(put(), row)).json(), row);
+  for (const invalid of [{ expectedCatalogRevision: 0 }, { code: "" }, { mockupUrl: "http://example.org" },
+    { designUrl: "https://user:pass@assets.example/art" }, { catalogId: id }])
+    assert.equal((await forward(put(invalid), row)).status, 400);
+  for (const mismatch of [{ catalogId: other }, { id }, { code: pair.code.trim() }, { revision: 2 }])
+    assert.equal((await forward(put(), { ...row, ...mismatch })).status, 503);
+  assert.equal((await forward(request(path + "?q=BG&status=active"), { ...page, items: [row] })).status, 200);
+  assert.equal((await forward(request(path), { ...page, items: [{ ...row, catalogId: other }] })).status, 503);
+  const assets = { ...page, items: [pair] };
+  assert.deepEqual(await (await forward(request("design-assets?revision=4&limit=50"), assets)).json(), assets);
+  for (const bad of [{ ...assets, revision: 5 }, { ...assets, items: [pair, pair] }, { ...assets, items: [row] },
+    { ...assets, items: [{ ...pair, designUrl: "javascript:alert(1)" }] }, { ...assets, nextCursor: "again" }])
+    assert.equal((await forward(request("design-assets?revision=4&cursor=again"), bad)).status, 503);
+});
+
+test("workspace client preserves opaque query data and rejects stale and malformed reads", async t => {
+  const client = dynamicClient(auth.generation, t.signal);
+  const page = { items: [], revision: 0, nextCursor: null };
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
+    assert.equal(new Headers(init.headers).get("x-session-generation"), auth.generation);
+    assert.equal(init.cache, "no-store");
+    calls.push(input);
+    if (input.endsWith("policy")) return Response.json({ code: "session_changed", requestId: id }, { status: 409 });
+    return Response.json(page);
+  });
+  assert.deepEqual(await client.designCatalogs({ status: "all", q: "BG & +" }), page);
+  assert.deepEqual(await client.designAssets({ revision: 0, limit: 1 }), page);
+  await assert.rejects(client.productTypePolicy(), { code: "session_changed" });
+  await assert.rejects(client.productTypes("a+b/c="), { code: "upstream_unavailable" });
+  await assert.rejects(client.designs(id, { limit: 51 }), { code: "invalid_request" });
+  assert.deepEqual(calls, ["/api/app/fulfillment/design-catalogs?status=all&q=BG+%26+%2B",
+    "/api/app/fulfillment/design-assets?revision=0&limit=1", "/api/app/fulfillment/product-types/policy",
+    "/api/app/fulfillment/product-types?cursor=a%2Bb%2Fc%3D"]);
+});
+
+test("catalog mappings survive save, read and example validation only as exact top-level fields", async () => {
+  const mapped = (map: unknown) => ({ ...definition, columns: [{ position: 1, label: "Asset", map }] });
+  const path = `directory/${id}/templates/${other}/version`;
+  const save = (map: unknown) => request(path, "PUT", { expectedRevision: 0, baseVersionId: null, definition: mapped(map) });
+  const published = { versionId: id, revision: 1, digest: gridDigest };
+  for (const field of ["designUrl", "mockupUrl"]) {
+    const map = { op: "designCatalog", field };
+    const version = { versionId: id, templateId: other, supplierId: id, supplierRevision: 1, templateRevision: 1,
+      configurationRevision: 1, digest: gridDigest, definition: mapped(map) };
+    assert.equal((await forward(save(map), published)).status, 200);
+    assert.deepEqual(await (await forward(request(`versions/${id}`), version)).json(), version);
+    assert.equal((await forward(request("templates/example", "POST", { definition: mapped(map) }),
+      file(Buffer.from("Asset\r\n"), "sample.csv", csv))).status, 200);
+    for (const bad of [{ ...map, field: "sku" }, { ...map, catalogId: id }, { ...definition.columns[0].map, then: map }])
+      assert.equal((await forward(save(bad), published)).status, 400);
+  }
+});
+
 test("directory separates management data, checks scope and never forwards browser credentials", async () => {
   const supplier = { id, name: "Studio", code: "ART", active: true, revision: 1, builtinBp: false, assignment: { enabled: true, revision: 1 } };
   const template = { id: other, name: "Sheet", active: true, revision: 1, currentVersionId: id, format: "csv" };
@@ -158,6 +272,15 @@ test("run preview verifies ordered grid hash and status; pending close cannot cl
   assert.equal((await forward(input(), { remaining: 1 }, 202)).status, 202);
   assert.equal((await forward(input(), { remaining: 1 })).status, 503);
   assert.equal((await forward(input(), preview)).status, 200);
+  for (const catalogRevision of [0, 7, -1, null]) {
+    const valid = catalogRevision !== null && catalogRevision >= 0;
+    const mapped = { ...preview, groups: [{ ...preview.groups[0], catalogRevision }] };
+    assert.equal((await forward(input(), mapped)).status, valid ? 200 : 503);
+    const fileSubmit = { ...submit, groups: [{ ...submit.groups[0], catalogRevision }] };
+    assert.equal((await forward(request("operations", "POST", fileSubmit), pending, 202)).status, valid ? 202 : 400);
+  }
+  assert.equal((await forward(request("operations", "POST", { source: "etsy", shopId, operationId: id, connectionRevision: 1,
+    runId: id, expectedRevision: 3, groups: [{ groupId: group.groupId, gridDigest, catalogRevision: 1 }] }), pending, 202)).status, 400);
   assert.equal((await forward(input(), { ...preview, groups: [{ ...preview.groups[0], grid: [["B"]] }] })).status, 503);
   assert.equal((await forward(request("operations", "POST", submit), pending, 202)).status, 202);
   assert.equal((await forward(request("operations", "POST", submit), pending)).status, 503);

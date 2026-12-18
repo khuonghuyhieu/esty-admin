@@ -12,6 +12,8 @@ import { loadOrderDirectory, OrderSettingsChanged, settingsFailure, type OrderDi
 import { OrderRoutingPanel } from "./order-routing-panel";
 import { useOrderHistory, type SavedHistory } from "./order-history";
 import type { ItemPage } from "./model";
+import { FileAccessLost } from "./file-picker";
+import { productAccessLost, readProductPolicy, visibleProducts, type ProductPolicy } from "./product-types";
 import { Notice, useUnsavedWarning } from "./shared";
 import styles from "./fulfillment.module.css";
 import layout from "./order-routing.module.css";
@@ -41,7 +43,10 @@ function Editor({ scope, onBack, resume, reconnect, notice }: {
   const [selectedShop, setSelectedShop] = useState(shopId);
   const [pending, setPending] = useState(false);
   const [snapshot, setSnapshot] = useState<OrderDirectory>();
-  const [page, setPage] = useState<ItemPage>();
+  const [page, setPage] = useState<ItemPage & { policy: ProductPolicy; orderCount: number }>();
+  const [selection, resetSelection] = useState(0);
+  const [denied, deny] = useState(false);
+  const [retryPolicy, setRetryPolicy] = useState(false);
   const [message, setMessage] = useState(notice);
   const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -65,6 +70,7 @@ function Editor({ scope, onBack, resume, reconnect, notice }: {
     void load().catch(error => {
       if (lifetime.aborted) return;
       controller.abort();
+      if (productAccessLost(error)) deny(true);
       setStale(true);
       setMessage(settingsFailure(error));
       setLoading(false);
@@ -74,21 +80,35 @@ function Editor({ scope, onBack, resume, reconnect, notice }: {
   useEffect(() => () => request.current?.abort(), []);
 
   async function loadItems(nextPage: boolean) {
-    if (request.current) return;
+    if (request.current || (!nextPage && !leave())) return;
+    if (!nextPage) {
+      setPage(undefined);
+      if (page) resetSelection(value => value + 1);
+      setDirty(false);
+      setRetryPolicy(false);
+    }
     const controller = new AbortController();
     request.current = controller;
     const lifetime = AbortSignal.any([signal, controller.signal]);
     setLoading(true);
+    let policy = nextPage ? page?.policy : undefined;
     try {
+      policy ??= await readProductPolicy(dynamicClient(generation, lifetime).productTypePolicy, lifetime);
+      lifetime.throwIfAborted();
       const next = await fulfillmentClient(generation, lifetime).items(shopId, connectionRevision,
         nextPage ? page?.nextCursor ?? undefined : undefined, nextPage ? page?.maxCreated : undefined);
       if (!lifetime.aborted) {
-        setPage(next);
+        setPage({ ...next, ...visibleProducts(next.items, policy), policy });
         setMessage("");
       }
     } catch (error) {
       if (lifetime.aborted) return;
-      if (error instanceof FulfillmentFailure && error.code === "connection_changed") reconnect();
+      if (productAccessLost(error)) deny(true);
+      else if (!policy) {
+        setRetryPolicy(true);
+        setMessage("Product settings are unavailable. Retry to load items.");
+      }
+      else if (error instanceof FulfillmentFailure && error.code === "connection_changed") reconnect();
       else setMessage(failureMessage(error));
     } finally {
       if (!lifetime.aborted) setLoading(false);
@@ -96,11 +116,13 @@ function Editor({ scope, onBack, resume, reconnect, notice }: {
     }
   }
   function leave() { return !dirty || window.confirm("Discard the current selection and corrections?"); }
+  if (denied) return <p role="alert">Access changed. Reload to check your session.</p>;
   const controls = <div className={layout.source}>
     <label className={styles.field}>Shop
       <Select value={selectedShop} disabled={locked || pending || loading || stale} onChange={event => {
         if (!leave()) return;
         setSelectedShop(event.target.value);
+        setRetryPolicy(false);
         setPage(undefined);
         setDirty(false);
         setMessage("");
@@ -111,7 +133,7 @@ function Editor({ scope, onBack, resume, reconnect, notice }: {
     </label>
     <fieldset className={styles.sourceChoices} disabled={!selectedShop || locked || pending || loading || stale}><legend>Item source</legend>
       {(["api", "file"] as const).map(value => <label key={value}><Input type="radio" name="supplier-source" checked={source === value}
-        onChange={() => { if (leave()) { setSource(value); setPage(undefined); setDirty(false); setMessage(""); } }} />{value === "api" ? "Load from Etsy" : "Import Etsy file"}</label>)}
+        onChange={() => { if (leave()) { setSource(value); setPage(undefined); setRetryPolicy(false); setDirty(false); setMessage(""); } }} />{value === "api" ? "Load from Etsy" : "Import Etsy file"}</label>)}
     </fieldset>
   </div>;
   return <div className={styles.root}>
@@ -124,15 +146,21 @@ function Editor({ scope, onBack, resume, reconnect, notice }: {
     {!snapshot && stale && resume}
     {snapshot && !selectedShop && controls}
     {snapshot && selectedShop && <>
-      <OrderRoutingPanel generation={generation} runId="orders" shopId={shopId} connectionRevision={connectionRevision}
+      <FileAccessLost value={deny}>
+      <OrderRoutingPanel generation={generation} runId={`orders:${selection}`} shopId={shopId} connectionRevision={connectionRevision}
         onPending={setPending} controls={<>{!dirty && !locked && !loading && resume}{controls}</>}
         directory={snapshot.directory} versions={snapshot.versions} client={client}
         onLocked={setLocked} onDirty={setDirty} refreshing={loading} unavailable={stale}
         {...(source === "file" ? { source } : { source, items: page?.items ?? [], pagination:
           <div className={styles.actions}>
-            <Button disabled={loading || locked || stale} onClick={() => loadItems(false)}>Load items</Button>
-            {page?.nextCursor && <Button disabled={loading || locked || stale} onClick={() => loadItems(true)}>Next page of items</Button>}
+            <Button disabled={loading || locked || stale} onClick={() => loadItems(false)}>{retryPolicy ? "Retry product settings" : "Load items"}</Button>
+            {page && <span role="status">{page.policy.configured && !page.policy.keys.size
+              ? "No product types are enabled. Enable a type and load items again."
+              : !page.items.length ? (page.nextCursor ? "No matching items on this page. Try the next page." : "No matching items on this page.")
+              : `${page.items.length} items · ${page.orderCount} orders on this page`}</span>}
+            {page?.nextCursor && (!page.policy.configured || page.policy.keys.size > 0) && <Button disabled={loading || locked || stale} onClick={() => loadItems(true)}>Next page of items</Button>}
           </div> })} />
+      </FileAccessLost>
     </>}
     {!snapshot && stale && <SavedOrders {...scope} />}
   </div>;

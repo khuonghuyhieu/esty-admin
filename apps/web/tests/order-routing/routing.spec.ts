@@ -87,8 +87,17 @@ for (const width of [1440, 390, 360]) {
     await expect(page.getByRole("searchbox")).toHaveValue("Mug");
     await expect(items.getByRole("checkbox", { name: /Mug/ })).not.toBeChecked();
     await button("Import file").click();
-    const requests: string[] = [];
-    page.on("request", request => { if (request.method() !== "GET" || request.url().includes("/api/")) requests.push(request.url()); });
+    const origin = new URL(page.url()).origin;
+    const requests: { method: string; url: string; body: Buffer | null }[] = [];
+    page.on("request", request => {
+      const url = new URL(request.url());
+      const method = request.method(), body = request.postDataBuffer();
+      // The local parser loads its worker and chunks on demand.
+      if (method === "GET" && body === null && url.origin === origin && url.pathname.startsWith("/_next/static/")
+        && !url.search && !url.hash && (!["fetch", "xhr"].includes(request.resourceType())
+          || /^\/_next\/static\/webpack\/[a-f0-9]{16}\.webpack\.hot-update\.json$/.test(url.pathname))) return;
+      requests.push({ method, url: request.url(), body });
+    });
     await page.locator('input[type=file]').setInputFiles(width === 390 ? {
       name: "sample.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       buffer: Buffer.from(syntheticWorkbook([
@@ -157,7 +166,7 @@ for (const width of [1440, 390, 360]) {
     await expect(headers.nth(1)).toContainText("A");
     await expect(final.getByRole("cell")).toHaveText(["", "9223372036854775807", "Corrected", "5", "TEE-BP"]);
     await fits();
-    expect(requests).toEqual([]);
+    expect(requests).toEqual([{ method: "GET", url: `${origin}/api/app/fulfillment/product-types/policy?limit=100`, body: null }]);
     if (width < 500) {
       const sheet = page.getByRole("region", { name: "BurgerPrints / Shirts sheet" });
       await sheet.focus();
