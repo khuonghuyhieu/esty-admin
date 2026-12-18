@@ -287,8 +287,11 @@ test('an already applied initial migration cannot hide a pending or failed later
   const directory = await mkdtemp(join(tmpdir(), 'esty-foundation-pending-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await cp(migrationsDirectory, directory, { recursive: true });
-  const laterMigration = join(directory, `${nextMigrationVersion}-later.mjs`);
-  await writeFile(laterMigration, "export function up(pgm) { pgm.sql('SELECT 1 / 0'); }\n");
+  // A two-file batch never ends at the forbidden ten-entry checkpoint on schema nine.
+  const laterMigration = `${nextMigrationVersion}-later.mjs`;
+  const finalMigration = `${Number(nextMigrationVersion) + 1}-final.mjs`;
+  await writeFile(join(directory, laterMigration), "export function up(pgm) { pgm.sql('SELECT 1 / 0'); }\n");
+  await writeFile(join(directory, finalMigration), "export function up(pgm) { pgm.sql('SELECT 2'); }\n");
   const app = await createApplication(parseConfig({ DATABASE_URL: fixture.url }), migrationFiles(directory).map(entry => entry.name));
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
@@ -307,9 +310,9 @@ test('an already applied initial migration cannot hide a pending or failed later
     // A corrected release uses a new path; the v9 loader caches modules per process.
     const corrected = await mkdtemp(join(tmpdir(), 'esty-foundation-corrected-'));
     t.after(() => rm(corrected, { recursive: true, force: true }));
-    await cp(migrationsDirectory, corrected, { recursive: true });
-    await writeFile(join(corrected, `${nextMigrationVersion}-later.mjs`), "export function up(pgm) { pgm.sql('SELECT 1'); }\n");
-    assert.equal(await migrate(fixture.database, corrected), 1);
+    await cp(directory, corrected, { recursive: true });
+    await writeFile(join(corrected, laterMigration), "export function up(pgm) { pgm.sql('SELECT 1'); }\n");
+    assert.equal(await migrate(fixture.database, corrected), 2);
     assert.equal((await get(origin, '/health/ready')).status, 200);
   } finally { await app.close(); }
 });
