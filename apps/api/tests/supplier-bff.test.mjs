@@ -192,6 +192,10 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
           await t.test('catalog assets and product policy govern fresh imports, not saved originals', () =>
             withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, page =>
               exportCatalogFiles(page, client, background, version, original)));
+          const { importCatalogSheet } = await import('../../web/tests/order-routing/import-live.mjs');
+          await t.test('catalog sheet imports create groups and merge links without partial writes', () =>
+            withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, page =>
+              importCatalogSheet(page, client)));
         }
       }
     } finally { await app.close(); }

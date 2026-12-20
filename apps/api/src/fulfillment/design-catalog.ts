@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { AppError } from '../app-foundation/application/errors.js';
@@ -7,6 +7,7 @@ import { AppAuthGuard, requestContext, type AppRequest } from '../app-foundation
 import type { Schema } from './configuration.js';
 import { FulfillmentRepository } from './repository.js';
 import { catalogRevision, extraName, snapshotNumber } from './design-snapshot.js';
+import { importDesigns } from './design-import.js';
 
 type Catalog = Schema['FulfillmentDesignCatalog'];
 type Design = Schema['FulfillmentDesign'];
@@ -38,6 +39,30 @@ function extraLinks(value: unknown) {
     names.add(name);
     return {name,url:link(item.url)};
   });
+}
+export function designImportInput(body: unknown): Schema['FulfillmentDesignImport'] {
+  const input = record(body,['mode','rows','expectedRevision'],['mode','rows']);
+  const { mode,rows } = input;
+  check(mode === 'preview' || mode === 'apply');
+  check(Object.hasOwn(input,'expectedRevision') === (mode === 'apply'));
+  check(Array.isArray(rows) && rows.length >= 1 && rows.length <= 500);
+  const seen = new Set<number>();
+  return {
+    mode,expectedRevision:mode === 'apply' ? snapshotNumber(input.expectedRevision) : undefined,
+    rows:rows.map(item => {
+      const fields = record(item,['row','catalog','code','name','designUrl','mockupUrl','extraUrls'],['row','catalog','code']);
+      const { row,catalog,code,designUrl,mockupUrl,extraUrls } = fields;
+      check(typeof row === 'number' && Number.isInteger(row) && row >= 2 && row <= 5001 && !seen.has(row));
+      seen.add(row);
+      return {
+        row,catalog:name(catalog),code:literal(code),
+        name:fields.name === undefined ? undefined : name(fields.name),
+        designUrl:designUrl === undefined ? undefined : link(designUrl),
+        mockupUrl:mockupUrl === undefined ? undefined : link(mockupUrl),
+        extraUrls:extraUrls === undefined ? undefined : extraLinks(extraUrls),
+      };
+    }),
+  };
 }
 function omitEmptyExtras(row: Design) {
   if (!row.extraUrls?.length) delete row.extraUrls;
@@ -118,6 +143,21 @@ export class DesignCatalogController {
         items.push(item);
       }
       return { items,revision,nextCursor:items.length < rows.length ? token(rows[items.length-1]!.id,revision) : null };
+    });
+  }
+
+  @Post('design-catalogs/import')
+  @HttpCode(200)
+  importDesigns(@Req() req: AppRequest,@Body() body: unknown) {
+    const { identity,signal } = requestContext(req), workspace = this.repo.workspaceId;
+    const input = designImportInput(body);
+    return this.repo.transaction(identity,signal,async client => {
+      const result = await importDesigns(client,workspace,input);
+      if (result.applied && (result.created || result.updated)) {
+        await advance(client,workspace);
+        result.revision++;
+      }
+      return result;
     });
   }
 
