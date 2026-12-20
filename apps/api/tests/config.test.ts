@@ -12,7 +12,7 @@ import { activationBaseKeys, activationAppKeys, etsyRuntimeKeys, runtimeConfigDi
 import { prepareEtsyConfiguration, saveEtsyConfiguration, saveEtsyKeyring } from '../scripts/etsy-setup.js';
 import { prepareTeamProvisioningConfiguration, saveTeamProvisioningConfiguration, TeamProvisioningSetupError } from '../scripts/team-provisioning-setup.js';
 import { assertAppManifest, assertTeamTransitionManifest, assertProvisioningManifest, readyHistory } from '../src/config/schema-transition.js';
-import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, extraUrlsTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 import { exactApplicationGrants, expectedGrants } from '../src/config/application-grants.js';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { createHash } from 'node:crypto';
@@ -62,7 +62,7 @@ test('Etsy configuration is opt-in and enabled settings fail closed without leak
 });
 
 test('strict application supports later versions only above the immutable activated prefix and still requires complete history', () => {
-  const registered = [...migrationManifest.slice(0, 9), ...catalog911Transition.migrations];
+  const registered = [...migrationManifest, extraUrlsTransition.migration];
   const next = { name: `${Number(registered.at(-1)!.name.slice(0, 13)) + 1}-routine-extension`,
     sha256: createHash('sha256').update('reviewed fixture').digest('hex') };
   const target = [...registered, next], names = target.map(item => item.name);
@@ -390,7 +390,7 @@ test('catalog bridge binds protected nine to exact nine or eleven, never partial
   }
   const seven = await historicalTeamRuntime(t, false, 7);
   assert.throws(() => seven.parseConfig(bound), /exact nine-entry/);
-  if (Number(migrationManifest.length) === 11) assert.throws(() => parseConfig(bound), /exact nine-entry/);
+  assert.throws(() => parseConfig(bound), /exact nine-entry/);
   assertProvisioningManifest(target);
   assert.equal(nine.readyHistory(before, nine.names, mode), true);
   assert.equal(nine.readyHistory(target, nine.names, mode), true);
@@ -410,16 +410,44 @@ test('catalog bridge binds protected nine to exact nine or eleven, never partial
   assert.throws(() => assertProvisioningManifest([...target.slice(0, 10), { ...target[10]!, sha256: 'a'.repeat(64) }]));
 });
 
+test('extra URL bridge accepts only exact eleven and twelve; strict requires its packaged history', async t => {
+  const twelve = await historicalTeamRuntime(t, false, 12);
+  const mode = extraUrlsTransition.mode;
+  const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
+    APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_extra_fixture' };
+  const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
+  assert.equal(parseConfig(bound).schemaMode, mode);
+  assert.throws(() => twelve.parseConfig(bound), /exact eleven-entry/);
+  const before = migrationManifest, names = before.map(row => row.name);
+  const target = [...before, extraUrlsTransition.migration];
+  assertProvisioningManifest(before);
+  assertProvisioningManifest(target);
+  assert.equal(readyHistory(before, names, mode), true);
+  assert.equal(readyHistory(target, names, mode), true);
+  assert.equal(readyHistory(before, names, 'strict'), true);
+  assert.equal(readyHistory(target, names, 'strict'), false);
+  assert.equal(twelve.readyHistory(before, twelve.names, 'strict'), false);
+  assert.equal(twelve.readyHistory(target, twelve.names, 'strict'), true);
+  assert.equal(readyHistory(target, twelve.names, mode), false);
+  for (const invalid of [before.slice(0, 9), before.slice(0, 10), [...before, before[10]!],
+    [...target, extraUrlsTransition.migration], [...before, { name: 'unknown' }]]) {
+    assert.equal(readyHistory(invalid, names, mode), false);
+  }
+  const drift = [...before, { ...extraUrlsTransition.migration, sha256: 'f'.repeat(64) }];
+  assert.throws(() => assertAppManifest(drift));
+  assert.throws(() => assertProvisioningManifest(drift));
+});
+
 test('catalog readiness requires complete nondelegable ACLs and denies new writes on immutable records', () => {
   const seed = 'bp_seed_123';
-  for (const version of [9, 11] as const) {
+  for (const version of [9, 11, 12] as const) {
     const rows = [...expectedGrants(version, seed)].map(value => {
       const [role, object, privilege_type, col] = JSON.parse(value);
       return { seed, role, object, privilege_type, col, is_grantable: false };
     });
-    assert.equal(rows.length, version === 9 ? 309 : 375);
+    assert.equal(rows.length, version === 9 ? 309 : version === 11 ? 375 : 378);
     assert.equal(exactApplicationGrants(rows, version), true);
-    assert.equal(exactApplicationGrants(rows, version === 9 ? 11 : 9), false);
+    assert.equal(exactApplicationGrants(rows, version === 11 ? 12 : 11), false);
     assert.equal(exactApplicationGrants(rows.slice(1), version), false);
     assert.equal(exactApplicationGrants([{ ...rows[0]!, is_grantable: true }, ...rows.slice(1)], version), false);
     for (const [object, privilege_type, col] of [['supplier_groups', 'UPDATE', 'catalog_revision'],

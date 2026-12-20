@@ -57,4 +57,15 @@ export const catalog911Transition = Object.freeze({
   ]),
 });
 
-export const transitions = Object.freeze([fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition, catalog911Transition]);
+export const extraUrlsTransition = Object.freeze({
+  compatibility: 'extra-urls-11-to-12',
+  mode: 'extra-urls-11-to-12-bridge',
+  beforeDigest: catalog911Transition.targetDigest,
+  targetDigest: 'b2ca90f51bd8be3e144e17541e6d77f02652ad5c2e5b128053cdc8e49c4ff1ec',
+  migration: Object.freeze({
+    name: '1796860800006-design-extra-urls',
+    sha256: '8dae026edca792b061226f7344c9783cfb34c859410e8d37166865557b3241e0',
+  }),
+});
+
+export const transitions = Object.freeze([fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition, catalog911Transition, extraUrlsTransition]);

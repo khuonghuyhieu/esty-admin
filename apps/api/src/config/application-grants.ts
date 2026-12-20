@@ -1,5 +1,5 @@
 // The runtime and maintenance operator must agree on every non-owner ACL entry.
-export function expectedGrants(checkpoint: 7 | 8 | 9 | 11, seed: string): Set<string> {
+export function expectedGrants(checkpoint: 7 | 8 | 9 | 11 | 12, seed: string): Set<string> {
   const runtime = 'app_runtime', operator = 'app_operator', installed = checkpoint !== 7;
   const expected = new Set<string>();
   function grant(role: string, objects: string, privileges: string, columns = '') {
@@ -67,7 +67,7 @@ export function expectedGrants(checkpoint: 7 | 8 | 9 | 11, seed: string): Set<st
     grant(runtime,'supplier_outputs','INSERT','workspace_id id shop_id operation_id group_id supplier_name supplier_code layout final_rows filename content_type bytes');
     grant(runtime,'bp_export_memberships','INSERT','output_id quantity');
   }
-  if (checkpoint === 11) {
+  if (checkpoint >= 11) {
     for (const [table, keys, mutable] of [
       ['product_types', 'workspace_id id', 'key comparison_key enabled revision'],
       ['product_type_state', 'workspace_id', 'revision'],
@@ -81,6 +81,7 @@ export function expectedGrants(checkpoint: 7 | 8 | 9 | 11, seed: string): Set<st
     grant(runtime, 'supplier_groups', 'SELECT INSERT', 'catalog_revision');
     grant(runtime, 'design_code_digest(text)', 'EXECUTE');
   }
+  if (checkpoint === 12) grant(runtime, 'designs', 'SELECT INSERT UPDATE', 'extra_urls');
   return expected;
 }
 
@@ -101,7 +102,7 @@ export const applicationAclQuery = `WITH relations AS (
 interface Grant {
   seed: string; role: string; object: string; privilege_type: string; col: string; is_grantable: boolean;
 }
-export function exactApplicationGrants(rows: readonly Grant[], checkpoint: 7 | 8 | 9 | 11): boolean {
+export function exactApplicationGrants(rows: readonly Grant[], checkpoint: 7 | 8 | 9 | 11 | 12): boolean {
   if (!rows.length) return false;
   const expected = expectedGrants(checkpoint, rows[0]!.seed);
   for (const row of rows) {

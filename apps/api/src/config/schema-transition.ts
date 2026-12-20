@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expectedMigrations, migrationManifest } from '../generated/migrations.js';
-import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from './fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, extraUrlsTransition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from './fulfillment-transition.mjs';
 
 export type AppSchemaMode = 'strict' | 'activation-bridge' | 'team-schema-bridge'
   | typeof transitions[number]['mode'];
@@ -21,9 +21,10 @@ export function assertAppManifest(manifest: readonly { name: string; sha256: str
   }
   if (manifest.length >= 9) {
     if (manifest.length === 10) throw new Error('The intermediate catalog schema cannot serve application traffic.');
-    const checkpoint = manifest.length === 9 ? 9 : 11;
+    const checkpoint = manifest.length === 9 ? 9 : manifest.length === 11 ? 11 : 12;
     const digest = createHash('sha256').update(JSON.stringify(manifest.slice(0, checkpoint))).digest('hex');
-    if (digest !== (checkpoint === 9 ? catalog911Transition.beforeDigest : catalog911Transition.targetDigest)) {
+    if (digest !== (checkpoint === 9 ? catalog911Transition.beforeDigest
+      : checkpoint === 11 ? catalog911Transition.targetDigest : extraUrlsTransition.targetDigest)) {
       throw new Error('The registered catalog migration prefix differs.');
     }
   }
@@ -60,9 +61,17 @@ export function assertProvisioningManifest(manifest: readonly { name: string; sh
   const digest = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
   if (digest !== fulfillmentTransition.beforeDigest && digest !== fulfillmentTransition.targetDigest
     && digest !== supplierTransition.targetDigest && digest !== supplier79Transition.targetDigest
-    && digest !== catalog911Transition.targetDigest) {
+    && digest !== catalog911Transition.targetDigest && digest !== extraUrlsTransition.targetDigest) {
     throw new Error('The exact provisioning migration identity differs.');
   }
+}
+const extraUrlsTargetNames = Object.freeze([...expectedMigrations, extraUrlsTransition.migration.name]);
+const validExtraUrlsManifest = Number(migrationManifest.length) === 11
+  && createHash('sha256').update(JSON.stringify(migrationManifest)).digest('hex') === extraUrlsTransition.beforeDigest
+  && createHash('sha256').update(JSON.stringify([...migrationManifest, extraUrlsTransition.migration])).digest('hex')
+    === extraUrlsTransition.targetDigest;
+export function assertExtraUrlsBridgeManifest(): void {
+  if (!validExtraUrlsManifest) throw new Error('The extra URLs bridge requires the exact eleven-entry packaged manifest.');
 }
 const catalogTargetNames = [...expectedMigrations, ...catalog911Transition.migrations.map(entry => entry.name)];
 const validCatalogManifest = Number(migrationManifest.length) === 9
@@ -110,6 +119,11 @@ export function exactHistory(history: readonly { name: string }[], expected: rea
 }
 export function readyHistory(history: readonly { name: string }[], expected: readonly string[], mode: AppSchemaMode): boolean {
   if (mode === 'strict') return expected.length !== 10 && exactHistory(history, expected);
+  if (mode === extraUrlsTransition.mode) {
+    return validExtraUrlsManifest && expected.length === expectedMigrations.length
+      && expected.every((name, index) => name === expectedMigrations[index])
+      && (exactHistory(history, expectedMigrations) || exactHistory(history, extraUrlsTargetNames));
+  }
   if (mode === catalog911Transition.mode) {
     return validCatalogManifest && expected.length === expectedMigrations.length
       && expected.every((name, index) => name === expectedMigrations[index])

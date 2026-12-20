@@ -5,7 +5,7 @@ import type { DatabaseProbe, DatabaseState } from '../application/readiness.js';
 import { expectedMigrations } from '../../generated/migrations.js';
 import { acquisitionDiagnostic, DiagnosticClient, ReadinessDiagnostic } from './postgres-diagnostics.js';
 import { readyHistory } from '../../config/schema-transition.js';
-import { catalog911Transition } from '../../config/fulfillment-transition.mjs';
+import { catalog911Transition, extraUrlsTransition } from '../../config/fulfillment-transition.mjs';
 import { applicationAclQuery, exactApplicationGrants } from '../../config/application-grants.js';
 import type { AppSchemaMode } from '../../config/schema-transition.js';
 
@@ -75,10 +75,10 @@ export class PostgresProbe implements DatabaseProbe, OnModuleDestroy {
           'SELECT name FROM public.foundation_migrations ORDER BY id',
         );
         let current = readyHistory(history.rows, this.requiredMigrations, this.schemaMode);
-        if (!finished && current && (this.schemaMode === catalog911Transition.mode
-          || (this.provisioning && this.schemaMode === 'strict' && history.rows.length === 11))) {
+        if (!finished && current && (this.schemaMode === catalog911Transition.mode || this.schemaMode === extraUrlsTransition.mode
+          || (this.provisioning && this.schemaMode === 'strict' && history.rows.length >= 11))) {
           const acl = await client.query(applicationAclQuery);
-          current = exactApplicationGrants(acl.rows, history.rows.length === 9 ? 9 : 11);
+          current = exactApplicationGrants(acl.rows, history.rows.length === 9 ? 9 : history.rows.length === 11 ? 11 : 12);
         }
         if (!finished) finish(current ? 'current' : 'migrations_pending');
       } catch (error) {

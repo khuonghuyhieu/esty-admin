@@ -26,7 +26,7 @@ import { bridgeProposal, bridgeHttpAuthority, bridgeWitness, assertBridgeRuntime
 import { approvedRoutineRequest } from '../scripts/ci-delivery.js';
 import type { BridgeProposal } from '../scripts/team-bridge-install.js';
 import bridgeRuntimeSnapshot from './team-bridge-runtime-fixture.json' with { type: 'json' };
-import { bpReaderTransition, catalog911Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, extraUrlsTransition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 export function tar(entries: Array<{ path: string; content: Buffer; mode: number; type?: string }>): Buffer {
   const chunks: Buffer[] = [];
   for (const entry of entries) {
@@ -241,7 +241,7 @@ function assertFixturePath(path: string, records: Record<string, unknown>): void
   if (!Object.hasOwn(records, path)) throw new Error('Unexpected synthetic GitHub request; no network fallback.');
 }
 
-async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six' | 'seven' | 'nine') {
+async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six' | 'seven' | 'nine' | 'eleven') {
   const currentSource = fileURLToPath(new URL('../../../../', import.meta.url));
   let sourceRoot = currentSource;
   const migration = await readFile(new URL('../../migrations/1792972800000-foundation.mjs', import.meta.url), 'utf8');
@@ -249,6 +249,7 @@ async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six' | 'seve
   // These retained modes exercise the archived Team4→5 approval, not the current application schema.
   const migrations = strict === 'bridge' || strict === 'team' ? migrationManifest.slice(0, 5)
     : strict === 'six' ? migrationManifest.slice(0, 6) : strict === 'seven' ? migrationManifest.slice(0, 7)
+    : strict === 'eleven' ? [...migrationManifest]
     : strict === 'nine' ? migrationManifest.slice(0, 9)
     : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations;
   if (strict === 'bridge' || strict === 'team') assertTeamTransitionManifest(migrations);
@@ -324,7 +325,8 @@ export async function dispatchMainFixture(provisioning: boolean | 'seven' | 'nin
   const runtime = provisioning ? { ...routineRuntime, APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1',
     APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_owned_release_fixture',
     APP_SCHEMA_MODE: transition?.mode ?? 'strict' } : routineRuntime;
-  const f = { ...routineMetadataFixture(), ...await routineBundle(provisioning === 'nine' || transition === catalog911Transition ? 'nine'
+  const f = { ...routineMetadataFixture(), ...await routineBundle(transition === extraUrlsTransition ? 'eleven'
+    : provisioning === 'nine' || transition === catalog911Transition ? 'nine'
     : provisioning === 'seven' || transition?.beforeDigest === bpReaderTransition.beforeDigest ? 'seven'
     : transition === supplierTransition ? 'six' : provisioning ? 'team' : false) };
   Object.assign(f.env, { BE_DELIVERY_CONFIG_SHA256: runtimeConfigDigest(runtime),
@@ -482,7 +484,7 @@ export async function artifactFixture(mode: SourceIdentity['mode'] = 'release', 
   return { artifact, root, raw, operator, config, dispose: () => removeArtifactTree(root) };
 }
 export async function routineMigrationFixture(extra = 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer PRIMARY KEY)"); }\n',
-  previous: readonly (typeof migrationManifest)[number][] = migrationManifest) {
+  previous: readonly (typeof migrationManifest)[number][] = migrationManifest.slice(0, 7)) {
   const base = await artifactFixture();
   const files = base.artifact.manifest.source.files.filter(file => !file.path.startsWith('apps/api/migrations/'));
   const next = `${Number(previous.at(-1)!.name.slice(0, 13)) + 1}-routine-delivery`;

@@ -5,12 +5,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { TestContext } from 'node:test';
 import { NestFactory } from '@nestjs/core';
 import { migrationManifest } from '../src/generated/migrations.js';
+import { extraUrlsTransition } from '../src/config/fulfillment-transition.mjs';
 import { assertTeamTransitionManifest } from '../src/config/schema-transition.js';
 import type * as ConfigModule from '../src/config/config.js';
 import type * as SchemaModule from '../src/config/schema-transition.js';
 
-export async function historicalTeamRuntime(t: TestContext, application = false, count: 5 | 6 | 7 | 9 = 5) {
-  const manifest=migrationManifest.slice(0,count);
+export async function historicalTeamRuntime(t: TestContext, application = false, count: 5 | 6 | 7 | 9 | 12 = 5) {
+  const manifest = count === 12 ? [...migrationManifest, extraUrlsTransition.migration] : migrationManifest.slice(0, count);
   assertTeamTransitionManifest(manifest.slice(0,5));
   const root=await mkdtemp(join(tmpdir(),'esty-historical-team-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
