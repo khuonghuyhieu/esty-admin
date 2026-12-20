@@ -79,6 +79,7 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       const paths = [a,b].map(path => `${path}/designs/${randomUUID()}`);
       for (const bad of ['http://example.invalid/a','https://user@example.invalid/a','https://','https://example.invalid/a b']) {
         await json(paths[0]!,'PUT',{...input,mockupUrl:bad},400);
+        await json(paths[0]!,'PUT',{...input,extraUrls:[{name:'Back',url:bad}]},400);
       }
       const results = await Promise.all(paths.map(path => request(path,'PUT',input)));
       assert.deepEqual(results.map(result => result.status).sort(),[200,409]);
@@ -105,6 +106,42 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       await json(own,'PUT',{...input,expectedRevision:2},409);
       await json(own,'PUT',{...input,expectedRevision:2,expectedCatalogRevision:3});
       assert.equal((await json(assets)).items.length,2);
+      const update = {...input,expectedRevision:3,expectedCatalogRevision:3};
+      const entry = (name:string) => ({name,url:designUrl});
+      for (const extraUrls of [null,{},[entry(' ')],[entry('x\n')],[entry('x'.repeat(61))],
+        [entry('é'),entry(' e\u0301 ')],[{...entry('Back'),other:true}],Array.from({length:51},(_,i)=>entry(String(i)))]) {
+        await json(own,'PUT',{...update,extraUrls},400);
+      }
+      const extraUrls = [entry('É'),entry('é'),entry('𐐀'.repeat(60))];
+      assert.deepEqual((await json(own,'PUT',{...update,extraUrls:[entry(' E\u0301 '),...extraUrls.slice(1)]})).extraUrls,extraUrls);
+      assert.deepEqual((await json(own,'PUT',{...update,expectedRevision:4})).extraUrls,extraUrls);
+      assert.deepEqual((await json(`${catalog}/designs`)).items[0].extraUrls,extraUrls);
+      assert.deepEqual((await json(assets)).items.find((item:{code:string})=>item.code===code).extraUrls,extraUrls);
+      const cleared = await json(own,'PUT',{...update,expectedRevision:5,extraUrls:[]});
+      assert.equal(Object.hasOwn(cleared,'extraUrls'),false);
+      const prefix = 'https://a/';
+      const url = prefix+'𐐀'.repeat(2048-prefix.length);
+      const large = Array.from({length:50},(_,i)=>({name:'𐐀'.repeat(59)+String.fromCodePoint(0x10400+i),url}));
+      const codes = ['𐐀'.repeat(2048),'𐐁'.repeat(2048)];
+      for (const code of codes) {
+        const path = `${catalog}/designs/${randomUUID()}`;
+        const legacy = {...input,expectedCatalogRevision:3,code,name:'𐐀'.repeat(120),designUrl:url,mockupUrl:url};
+        const body = {...legacy,extraUrls:large};
+        assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 512*1024);
+        assert.deepEqual((await json(path,'PUT',body)).extraUrls,large);
+        assert.deepEqual((await json(path,'PUT',{...legacy,expectedRevision:1})).extraUrls,large);
+      }
+      for (const path of [assets,`${catalog}/designs`]) {
+        const page = await json(`${path}?limit=50`);
+        assert.ok(page.nextCursor);
+        const rest = await json(`${path}?limit=50&cursor=${page.nextCursor}`);
+        assert.equal(rest.nextCursor,null);
+        for (const part of [page,rest]) assert.ok(Buffer.byteLength(JSON.stringify(part)) <= 512*1024);
+        const rows = [...page.items,...rest.items];
+        assert.deepEqual(rows.map(row=>row.code).sort(),[code,...codes,...(path===assets ? [code.normalize('NFC')] : [])].sort());
+        assert.equal(Object.hasOwn(rows.find(row=>row.code===code),'extraUrls'),false);
+        for (const key of codes) assert.deepEqual(rows.find(row=>row.code===key).extraUrls,large);
+      }
     });
     const directory = 'directory?shopId=71', management = directory+'&view=management';
     const workspaceView = 'directory?view=management', neutral = {enabled:false,revision:0};

@@ -40,6 +40,22 @@ test('catalog lookup preserves exact SKU, isolates mockups and respects locks an
   }
 });
 
+test('named catalog fields resolve by exact name independent of array order', () => {
+  const map = {op:'designCatalog',field:'extra:Back'} as const;
+  const layout = definition({map,required:true},{map:{...map,field:'extra:back'}});
+  const {project} = normalizedDefinition(layout,'v1');
+  const back = 'https://example.invalid/back', other = 'https://example.invalid/other';
+  const asset = {code:'001',designUrl:other,mockupUrl:null,extraUrls:[{name:'back',url:other},{name:'Back',url:back}]};
+  const facts = {...line,sku:asset.code};
+  assert.deepEqual(project([facts],[],new Map([[asset.code,asset]])).grid,[[back,other]]);
+  assert.deepEqual(project([facts],[],new Map([[asset.code,{...asset,extraUrls:asset.extraUrls.slice(0,1)}]])),
+    {grid:[['',other]],issues:[{transactionId:line.transactionId,position:1,code:'required'}]});
+  assert.match(renderExample(layout).bytes.toString(),/extra\/Back.png,https:\/\/example.invalid\/extra\/back.png/);
+  for (const field of ['extra:','extra: x','extra:x ','extra:e\u0301','extra:x\u0085y','extra:'+'𐐀'.repeat(61)]) {
+    assert.throws(()=>normalizedDefinition({...layout,columns:[{position:1,label:'Art',map:{...map,field}}]},'v1'),{code:'invalid_request'});
+  }
+});
+
 test('preserves positional blanks, exact IDs, zero, empty split parts and ordered nonempty joins', () => {
   const project = compileProjection('v1', definition(
     { map: blank }, { map: { op: 'source', field: 'transactionId' } }, { map: { op: 'source', field: 'quantity' } },

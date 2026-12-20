@@ -253,6 +253,36 @@
       }
     }
   },
+  "FulfillmentDesignExtraUrls": {
+    "type": "array",
+    "maxItems": 50,
+    "description": "Unique case-sensitive names after trimming and NFC normalization. Omitted on empty reads. On PUT, omit to preserve or send [] to clear.",
+    "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+          "description": "Trimmed NFC name, 1–60 Unicode code points, no control characters."
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "format": "uri",
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+          "description": "Absolute HTTPS URL without embedded credentials. Never fetched during validation."
+        }
+      }
+    }
+  },
   "FulfillmentDesign": {
     "type": "object",
     "additionalProperties": false,
@@ -323,6 +353,9 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 2147483647
+      },
+      "extraUrls": {
+        "$ref": "#/components/schemas/FulfillmentDesignExtraUrls"
       }
     }
   },
@@ -392,6 +425,9 @@
       },
       "archived": {
         "type": "boolean"
+      },
+      "extraUrls": {
+        "$ref": "#/components/schemas/FulfillmentDesignExtraUrls"
       }
     }
   },
@@ -467,6 +503,9 @@
             "type": "null"
           }
         ]
+      },
+      "extraUrls": {
+        "$ref": "#/components/schemas/FulfillmentDesignExtraUrls"
       }
     }
   },
@@ -1193,9 +1232,21 @@
           },
           "field": {
             "type": "string",
-            "enum": [
-              "designUrl",
-              "mockupUrl"
+            "oneOf": [
+              {
+                "enum": [
+                  "designUrl",
+                  "mockupUrl"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 66,
+                "pattern": "^extra:[^\\u0000-\\u001f\\u007f-\\u009f]+$",
+                "description": "Match the exact trimmed NFC name, never the list position."
+              }
             ]
           }
         }

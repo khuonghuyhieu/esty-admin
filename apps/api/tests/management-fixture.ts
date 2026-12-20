@@ -61,7 +61,7 @@ export async function managementFixture(t: TestContext, connected = true,
   const repo = new FulfillmentRepository(workspace,new AppDatabase(pool));
   if (beforeUpgrade) {
     await beforeUpgrade(repo,owner);
-    applied.push(...await migrate(3), ...await migrate(2));
+    applied.push(...await migrate(3), ...await migrate(2), ...await migrate(1));
   }
   assert.deepEqual(applied.map(entry => entry.name),expectedMigrations);
   await admin.query('SET search_path=app_private,public');

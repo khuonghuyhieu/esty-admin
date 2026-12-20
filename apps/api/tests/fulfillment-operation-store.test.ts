@@ -34,6 +34,10 @@ test('file asset constraints use only nonempty locked URLs and a literal locked 
   assert.throws(()=>lockedAsset(definition,[designUrl,'','',code,mockupUrl]),{code:'invalid_export'});
   const editable = {...definition,columns:definition.columns.map(col=>col.position === 4 ? {...col,editable:true} : col)};
   assert.deepEqual(lockedAsset(editable,[designUrl,'','manual',code,'']),{designUrl});
+  const named = {...definition,columns:definition.columns.map(col=>col.map.op === 'designCatalog'
+    ? {...col,map:{op:'designCatalog',field:'extra:Back'} as const} : col)};
+  assert.deepEqual(lockedAsset(named,[designUrl,'','manual',code,designUrl]),{code,extraUrls:[{name:'Back',url:designUrl}]});
+  assert.throws(()=>lockedAsset(named,[designUrl,'','manual',code,mockupUrl]),{code:'invalid_export'});
 });
 
 test('catalog revision binds reserve, commit, retry and completed replay, including revision zero', () => {

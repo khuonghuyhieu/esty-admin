@@ -1,6 +1,6 @@
 import { AppError } from '../app-foundation/application/errors.js';
 import { httpsAsset } from './configuration.js';
-import type { Asset } from './design-snapshot.js';
+import { extraName, type Asset } from './design-snapshot.js';
 import { isSourceField, type Column, type Definition, type Edit, type Facts, type Mapping,
   type Predicate, type SourceField } from './definitions.js';
 
@@ -48,12 +48,19 @@ function predicate(rule: Predicate) {
 
 function compileMap(map: Mapping, tables: Definition['lookups'], branch = false): Evaluate {
   switch (map.op) {
-    case 'designCatalog':
-      check(!branch && (map.field === 'designUrl' || map.field === 'mockupUrl') && Object.keys(map).length === 2);
+    case 'designCatalog': {
+      const { field } = map;
+      check(!branch && typeof field === 'string' && Object.keys(map).length === 2);
+      const name = field.slice(6);
+      check(field === 'designUrl' || field === 'mockupUrl' || (field.startsWith('extra:') && extraName(name) === name));
       return (facts, assets) => {
         if (!assets) throw new AppError('stale_preview');
-        return typeof facts.sku === 'string' && facts.sku ? assets.get(facts.sku)?.[map.field] ?? '' : '';
+        const asset = facts.sku ? assets.get(facts.sku) : undefined;
+        if (!asset) return '';
+        return field === 'designUrl' || field === 'mockupUrl' ? asset[field] ?? ''
+          : asset.extraUrls?.find(entry => entry.name === name)?.url ?? '';
       };
+    }
     case 'source':
       check(isSourceField(map.field) && !(branch && purchased(map.field)));
       return facts => ambiguous(facts, map.field) ? undefined : facts[map.field] ?? '';

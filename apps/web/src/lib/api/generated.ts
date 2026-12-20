@@ -1267,6 +1267,16 @@ export interface components {
             revision: number;
             nextCursor: string | null;
         };
+        /** @description Unique case-sensitive names after trimming and NFC normalization. Omitted on empty reads. On PUT, omit to preserve or send [] to clear. */
+        FulfillmentDesignExtraUrls: {
+            /** @description Trimmed NFC name, 1–60 Unicode code points, no control characters. */
+            name: string;
+            /**
+             * Format: uri
+             * @description Absolute HTTPS URL without embedded credentials. Never fetched during validation.
+             */
+            url: string;
+        }[];
         FulfillmentDesign: {
             /** Format: uuid */
             id: string;
@@ -1283,6 +1293,7 @@ export interface components {
             name: string | null;
             archived: boolean;
             revision: number;
+            extraUrls?: components["schemas"]["FulfillmentDesignExtraUrls"];
         };
         FulfillmentDesignUpdate: {
             expectedRevision: number;
@@ -1297,6 +1308,7 @@ export interface components {
             mockupUrl: string | null;
             name: string | null;
             archived: boolean;
+            extraUrls?: components["schemas"]["FulfillmentDesignExtraUrls"];
         };
         FulfillmentDesignPage: {
             items: components["schemas"]["FulfillmentDesign"][];
@@ -1312,6 +1324,7 @@ export interface components {
              */
             designUrl: string;
             mockupUrl: string | null;
+            extraUrls?: components["schemas"]["FulfillmentDesignExtraUrls"];
         };
         FulfillmentDesignAssetPage: {
             items: components["schemas"]["FulfillmentDesignAsset"][];
@@ -1450,8 +1463,7 @@ export interface components {
         } | {
             /** @constant */
             op: "designCatalog";
-            /** @enum {string} */
-            field: "designUrl" | "mockupUrl";
+            field: string & (("designUrl" | "mockupUrl") | string);
         };
         FulfillmentColumn: {
             position: number;
