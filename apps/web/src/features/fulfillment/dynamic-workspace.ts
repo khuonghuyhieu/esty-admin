@@ -38,12 +38,58 @@ const productType = object({ ...record, ...product });
 const designCatalog = object({ ...record, ...catalog, activeDesignCount: counter });
 const optionalLinks = { extraUrls: validExtraUrls };
 const designRow = object({ ...record, ...design, catalogId: uuid }, optionalLinks);
+const sheetRow = integer(2, 5001);
+const importUrl = (v: unknown): v is string => https(v) && !/\p{Cc}/u.test(v);
+const importRow = object({ row: sheetRow, catalog: name, code: opaque },
+  { name: (v: unknown): v is string => short(v) && !!v.trim(), designUrl: importUrl, mockupUrl: importUrl, ...optionalLinks });
+const rows = list(importRow, 500, 1);
+const importBody = union(object({ mode: literal("preview"), rows }), object({ mode: literal("apply"), expectedRevision: counter, rows }));
+function importInput(value: unknown): value is Value<typeof importBody> {
+  if (!importBody(value)) return false;
+  const seen = new Set<number>();
+  for (const row of value.rows) {
+    if (!row || seen.has(row.row)) return false;
+    seen.add(row.row);
+  }
+  return true;
+}
+const issue = object({ row: sheetRow, code: literal("duplicate_code", "ambiguous_catalog", "archived", "different_catalog", "missing_design_url", "too_many_urls") });
+const importOutput = object({ revision: counter, applied: flag, catalogsCreated: counter, created: counter,
+  updated: counter, unchanged: counter, issues: list(issue, 500) });
+
+function matchesImport(body: unknown, result: Value<typeof importOutput>) {
+  if (!importInput(body)) return false;
+  const { created, updated, unchanged, catalogsCreated, issues, applied } = result;
+  if (applied !== (body.mode === "apply" && !issues.length)
+    || created + updated + unchanged + issues.length !== body.rows.length
+    || catalogsCreated > created) return false;
+  if (body.mode === "apply" && result.revision !== body.expectedRevision + Number(applied && created + updated > 0)) return false;
+  const codes = new Set<string>(), duplicates = new Set<string>();
+  for (const { code } of body.rows) {
+    if (codes.has(code)) duplicates.add(code);
+    codes.add(code);
+  }
+  const catalogs = new Set<string>();
+  let index = 0, possibleCreates = 0;
+  for (const row of body.rows) {
+    const problem = issues[index]?.row === row.row ? issues[index++] : undefined;
+    if (duplicates.has(row.code) !== (problem?.code === "duplicate_code")) return false;
+    if (problem) {
+      if (problem.code === "missing_design_url" && row.designUrl) return false;
+    } else if (row.designUrl) {
+      possibleCreates++;
+      catalogs.add(row.catalog);
+    }
+  }
+  return index === issues.length && created <= possibleCreates && catalogsCreated <= catalogs.size;
+}
 const page = { revision: counter, nextCursor: union(opaque, literal(null)) };
 export const workspace = {
   productTypes: { method: "GET", path: "product-types", output: object({ ...page, items: list(productType, 100) }) },
   productTypePolicy: { method: "GET", path: "product-types/policy", output: object({ ...page, configured: flag, items: list(normalizedKey, 100) }) },
   putProductType: { method: "PUT", path: "product-types/:id", input: object({ key: inputKey, enabled: flag, expectedRevision: counter }), output: productType },
   designCatalogs: { method: "GET", path: "design-catalogs", output: object({ ...page, items: list(designCatalog, 50) }) },
+  importDesigns: { method: "POST", path: "design-catalogs/import", input: importInput, output: importOutput },
   putDesignCatalog: { method: "PUT", path: "design-catalogs/:id", input: object({ name: inputName, archived: flag, expectedRevision: counter }), output: designCatalog },
   designs: { method: "GET", path: "design-catalogs/:id/designs", output: object({ ...page, items: list(designRow, 50) }) },
   putDesign: { method: "PUT", path: "design-catalogs/:id/designs/:id", input: object({ ...design, name: union(inputName, literal(null)), expectedRevision: counter, expectedCatalogRevision: revision }, optionalLinks), output: designRow },
@@ -69,6 +115,7 @@ export function workspaceQuery(name: Name, url: URL) {
 
 type WorkspaceResult = Value<(typeof workspace)[Name]["output"]>;
 export function workspaceResult(name: string, url: URL, body: unknown, value: WorkspaceResult, id: string, child: string) {
+  if ("catalogsCreated" in value) return name === "importDesigns" && matchesImport(body, value);
   if (!("items" in value)) {
     if ("catalogId" in value ? value.catalogId !== id || value.id !== child : value.id !== id) return false;
     if (!body || typeof body !== "object" || !("expectedRevision" in body) || typeof body.expectedRevision !== "number") return false;

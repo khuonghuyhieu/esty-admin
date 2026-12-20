@@ -5,6 +5,7 @@ Extend the canonical Feature 001 OpenAPI document during implementation. Nest pr
 | Method and relative path | Request | 200 response |
 | --- | --- | --- |
 | GET design-catalogs | status, q, cursor, limit | Catalog page including activeDesignCount |
+| POST design-catalogs/import | FulfillmentDesignImport | FulfillmentDesignImportResult |
 | PUT design-catalogs/{id} | expectedRevision, name, archived | Saved catalog |
 | GET design-catalogs/{id}/designs | status, q, cursor, limit | Design page for this catalog |
 | PUT design-catalogs/{id}/designs/{designId} | expectedRevision, expectedCatalogRevision (parent row), code, name or null, designUrl, mockupUrl or null, optional extraUrls, archived | Saved design |
@@ -15,6 +16,12 @@ Extend the canonical Feature 001 OpenAPI document during implementation. Nest pr
 Record responses include UUID, fields and revision. Create uses client UUID and expectedRevision zero. Reuse the same identity after uncertain outcomes and read back before any explicit retry. Archive and restore use the same PUT. No file endpoints. Management search is scoped to names and codes. Suppress search terms and asset URLs in logs.
 
 Pages carry items, nextCursor or null and workspace revision. Default 25, maximum 50. Scope opaque cursors to workspace, collection, filter, stable UUID order and revision. Bound pages by encoded bytes. Reject repeated cursors and changed snapshots. Never interpret an incomplete download as no match. A revision-only freshness probe may use limit 1.
+
+## Sheet import
+
+`mode` is `preview` or `apply`. Include `expectedRevision` only and always on apply. Send 1–500 rows within 512 KiB, each with a distinct source `row` (2–5001), trimmed exact `catalog` (1–120 characters), literal `code` and optional `name`, `designUrl`, `mockupUrl`, `extraUrls`. Omit blank cells. Unlike PUT, import merges named URLs without clearing omitted links.
+
+Return `revision`, `applied`, `catalogsCreated` (distinct missing groups), `created`, `updated`, `unchanged` and `issues`. Count valid rows only. Report at most one `{row, code}` per invalid row in request order: `duplicate_code` (all occurrences), `ambiguous_catalog`, `archived`, `different_catalog`, `missing_design_url` or `too_many_urls`. Preview and any issues return `applied: false` with no writes. Stale apply returns 409 `revision_conflict`. Successful apply returns `applied: true`; advance the workspace revision once if anything changed.
 
 ## Template and export changes
 

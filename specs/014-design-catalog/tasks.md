@@ -2,6 +2,13 @@
 
 [Plan](plan.md) · [Spec](spec.md) · [Acceptance](quickstart.md). Paths relative to integrated main. The shared D2 release applies 015 before 014 in one transaction. Verify the next exact migration rather than assuming a schema count.
 
+## Sheet import follow-up (FR-02a)
+
+- [x] T023 Define the Owner import endpoint and regenerate API types, web types and runtime schemas.
+- [x] T024 Locally verified CSV and first-sheet XLSX parsing, literal codes, headers, blank preservation, link validation and request limits. Fixed and rechecked the review finding about formulas on ignored sheets.
+- [x] T025 Locally verified Owner-only transport and transactional preview/apply, issue reporting, no-op imports, rollback and stale revisions.
+- [x] T026 Locally verified the import dialog and live BFF → Nest → PostgreSQL journey after catalog export, including reload and retained links.
+
 ## Named URL follow-up
 
 - [x] T019 Extend OpenAPI and regenerate API and web clients for optional named links and `extra:<name>` mappings.
@@ -39,7 +46,7 @@ Goal and independent check — Create a catalog and unnamed design, reopen, edit
 
 - [ ] T006 [P] [US1] Cover concurrent creation, authorization, archive code reservation and exact text in apps/api/tests/supplier-http.test.ts. FR-01, FR-03.
 - [ ] T007 [P] [US1] Add apps/web/src/app/(protected)/design-catalog/page.tsx and navigation in apps/web/src/features/application-preview/application-shell.tsx and apps/web/src/features/fulfillment/navigation.ts. Build the two-level manual editor, search, URL checks and Cancel in apps/web/src/features/fulfillment/design-catalog-screen.tsx. FR-01, FR-02, FR-03.
-- [ ] T008 [US1] Extend apps/web/tests/supplier-preview/setup.spec.ts and probe.ts for disconnected management, optional fields, keyboard access and absence of bulk controls. FR-01, FR-02, FR-03.
+- [ ] T008 [US1] Extend apps/web/tests/supplier-preview/setup.spec.ts and probe.ts for disconnected management, optional fields, keyboard access and absence of catalog export. FR-01, FR-02, FR-03.
 
 ## Phase 4 — US2 Populate supplier cells (P1)
 

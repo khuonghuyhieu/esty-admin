@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { Button, Input, Select, Table, TableActions, Textarea } from "@/components/ui";
 import { useAppSession } from "../app-session/session-provider";
 import { Icon } from "../application-preview/icon";
@@ -11,6 +12,7 @@ import { setupFailure } from "./supplier-setup-adapter";
 import styles from "./supplier-setup.module.css";
 import catalogStyles from "./design-catalog.module.css";
 
+const DesignImportDialog = dynamic(() => import("./design-import-dialog"));
 type Edit = { id: string; row?: RecordRow; toggle: boolean };
 
 export function DesignCatalogScreen() {
@@ -29,6 +31,7 @@ function Workspace({ generation, deny }: { generation: string; deny: (value: boo
   const [query, setQuery] = useState("");
   const [attempt, reload] = useState(0);
   const [edit, setEdit] = useState<Edit>();
+  const [importing, setImporting] = useState(false);
   const [message, notify] = useState("");
   const [page, setPage] = useState<{ rows: RecordRow[]; more: boolean; next: () => void; client: DynamicClient }>();
   const [failure, fail] = useState(false);
@@ -75,6 +78,10 @@ function Workspace({ generation, deny }: { generation: string; deny: (value: boo
         <Input type="search" autoComplete="off" aria-label={`Search ${label}s`} placeholder={parent ? "Name or code…" : "Catalog name…"} value={search} onChange={event => setSearch(event.target.value)} />
         <Button type="submit" aria-label="Search" title="Search"><Icon name="search" size={17} /></Button>
       </form>
+      {!parent && <Button type="button" className={catalogStyles.importSheet} aria-label="Import sheet" title="Import sheet"
+        disabled={busy || !page || failure} onClick={event => {
+          trigger.current = event.currentTarget; notify(""); setImporting(true);
+        }}><Icon name="upload" size={17} /><span>Import sheet</span></Button>}
       <Select aria-label="Status" value={status} onChange={event => { filter(event.target.value as Status); refresh(); }}>
         <option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option>
       </Select>
@@ -93,6 +100,11 @@ function Workspace({ generation, deny }: { generation: string; deny: (value: boo
         <td>{row.archived ? "Archived" : "Active"}</td><td><TableActions>{action("Edit", row)}{action(row.archived ? "Restore" : "Archive", row, true)}</TableActions></td>
       </tr>)}{!page?.rows.length && !failure && <tr><td colSpan={parent ? 6 : 4} role="status">{!page ? "Loading…" : `No ${label}s found.`}</td></tr>}</tbody>
     </Table>
+    {importing && <DesignImportDialog generation={generation} trigger={trigger} deny={() => deny(true)}
+      close={() => setImporting(false)} reload={saved => {
+        setImporting(false); navigate();
+        if (saved) notify("Import saved.");
+      }} />}
     {edit && page && <Editor {...{ edit, parent, trigger }} client={page.client} deny={() => deny(true)} close={() => setEdit(undefined)}
       locate={(catalog, code) => navigate(catalog, code, "all")} saved={archived => { navigate(parent, "", archived ? "archived" : "active"); notify("Changes saved."); }} />}
   </section>;

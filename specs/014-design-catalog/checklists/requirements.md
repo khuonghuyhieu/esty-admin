@@ -28,4 +28,4 @@ Validate the draft before implementation planning.
 
 ## Notes
 
-The owner confirmed workspace-wide uniqueness, optional Design Name, manual entry without catalog file import or export, URL-only images and reversible removal. Check exact SKU equality across active catalogs. This checklist evaluates the specification only. No runtime acceptance is claimed.
+The owner confirmed workspace-wide uniqueness, optional Design Name, manual entry, CSV/XLSX import, URL-only images and reversible removal. Check exact SKU equality across active catalogs and all-or-nothing import. Catalog export remains excluded. This checklist evaluates the specification only. No runtime acceptance is claimed.

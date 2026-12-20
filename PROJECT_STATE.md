@@ -1,5 +1,14 @@
 # Current handoff
 
+## 014 · Design sheet import
+
+2026-12-20 · The Owner-only CSV/XLSX import follow-up supersedes manual-only entry. The canonical OpenAPI contract and generated API/web schemas cover bounded JSON preview and revision-checked apply. Raw sheets stay local.
+
+Coordinator-reported local verification on Node 24: code generation and the API build passed. The focused API suites (`design-import`, `supplier-http`, `fulfillment-management`, `catalog-upgrade`, `fulfillment-projection`) passed 19/19, including Nest and PostgreSQL 17. Web typecheck, build, lint and 321/321 functional tests passed. After mobile alignment and singular wording fixes, Chromium supplier-preview tests (`design-catalog`, `design-extra-urls`, `design-import`) passed 19/19. The isolated Next → Nest → PostgreSQL 17 supplier BFF suite passed 6/6.
+
+Local preview showed two new catalogs and three new designs for CSV, three unchanged designs for the equivalent XLSX, then one update for a Back-only change. The P2 review finding about formulas on ignored sheets was fixed and rechecked. No hosted actions.
+The rebuilt local Nest/PostgreSQL 17 `supplier-http` suite passed 5/5: a full reimport expanded Green from two to five designs, an identical repeat changed nothing, and a four-row partial import updated one URL while preserving the omitted SKU and all IDs.
+
 ## 014 · Up to 50 named URLs plus two built-ins
 
 Direct Design Catalog → Field selection and manual Other URL name entry both preserve `extra:<name>`. Local contract checks passed: 24 schema cases including 50/51 across all three design shapes, eight design catalog tests, scoped web ESLint and fixture syntax.

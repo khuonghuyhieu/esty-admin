@@ -44,13 +44,50 @@ export function boundedWorkbookParts(buffer: ArrayBuffer): Record<string, Uint8A
   return checked;
 }
 
-export async function readEtsyWorkbookRows(buffer: ArrayBuffer) {
+// Workbook order, sheet IDs and worksheet filenames are independent. Resolve the
+// first sheet's relationship, including absolute targets emitted by some editors.
+function firstWorksheet(parts: Record<string, Uint8Array>) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  function* tags(path: string) {
+    const xml = decoder.decode(parts[path]).replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+    for (const match of xml.matchAll(/<(?:[\w.-]+:)?(sheet|Relationship)\s+((?:[^<>"']|"[^"]*"|'[^']*')*)>/g)) {
+      const attrs: Record<string, string> = Object.create(null);
+      for (const attr of match[2].matchAll(/(?:[\w.-]+:)?([\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        attrs[attr[1]] = attr[2] ?? attr[3];
+      }
+      yield { tag: match[1], attrs };
+    }
+  }
+  let id: string | undefined;
+  for (const { tag, attrs } of tags("xl/workbook.xml")) {
+    if (tag === "sheet" && attrs.name) { id = attrs.id; break; }
+  }
+  if (!id || id.includes("&")) reject();
+  let path: string | undefined;
+  for (const { tag, attrs } of tags("xl/_rels/workbook.xml.rels")) {
+    if (tag !== "Relationship" || attrs.Id !== id || !attrs.Type?.endsWith("/worksheet")) continue;
+    if (path || !attrs.Target) reject();
+    path = attrs.Target.startsWith("/") ? attrs.Target.slice(1) : `xl/${attrs.Target}`;
+  }
+  if (!path || !/^xl\/worksheets\/.*\.xml$/.test(path) || !parts[path]) reject();
+  return path;
+}
+
+export async function readEtsyWorkbookRows(buffer: ArrayBuffer, rejectFormulas = false) {
   const checked = boundedWorkbookParts(buffer);
+  const selected = rejectFormulas ? firstWorksheet(checked) : undefined;
   for (const [path, content] of Object.entries(checked)) {
     if (!path.endsWith(".xml") && !path.endsWith(".rels")) continue;
     const xml = new TextDecoder("utf-8", { fatal: true }).decode(content);
     if (/<!DOCTYPE|<!ENTITY/i.test(xml)) reject();
     if (/^xl\/worksheets\/.*\.xml$/.test(path)) {
+      if (path === selected) {
+        const formula = /<(?:[\w.-]+:)?f(?=[\s/>])/i.exec(xml);
+        if (formula) {
+          const cell = xml.slice(0, formula.index).match(/<(?:[\w.-]+:)?c\b[^>]*\sr\s*=\s*["']([A-Z]{1,3}\d{1,4})["'][^>]*>[^<]*$/i);
+          throw new EtsyFileError(`${cell ? `Cell ${cell[1]}: ` : ""}Replace workbook formulas with plain text.`);
+        }
+      }
       // Refuse sparse rows/cells before a parser can expand their empty coordinates.
       for (const match of xml.matchAll(/\s(?:r|ref)\s*=\s*["']([^"']+)["']/g)) {
         for (const reference of match[1].split(":")) {

@@ -1,6 +1,6 @@
 # Feature Specification — Design Catalog
 
-**014 · Draft for owner review · Updated 2026-12-18**
+**014 · Design sheet import follow-up · Updated 2026-12-20**
 
 The owner wants a dedicated place to manage designs alongside Orders and Suppliers. Within **Fulfillments**, the proposed navigation is **Orders · Suppliers · Design Catalog · Product Types**. Each entry opens its own page.
 
@@ -18,7 +18,7 @@ The owner wants a dedicated place to manage designs alongside Orders and Supplie
 
 An Owner needs to find and replace artwork without opening every supplier template. The catalog is useful before a shop is connected.
 
-**Independent test** — Open Design Catalog in an empty workspace, create a Christmas catalog, enter a design row manually, then find and edit it after reopening the page. Verify that neither catalog lists nor design rows offer file import or export.
+**Independent test** — Open Design Catalog in an empty workspace, create a Christmas catalog, enter a design row manually, then find and edit it after reopening the page. Preview a sheet containing a Christmas update and a new catalog. Cancel without changes, then preview again, save and verify both after reload.
 
 1. When I open Christmas and enter the design code `Handbag-XMAS_01-BG`, a Design URL and a Mockup URL while leaving Design Name blank, the list shows one active design.
 2. When I search by name or code and open that row, I see both links and the code. The catalog list shows Christmas with one active design. The code alone supplies the lookup key. Cancel discards changes. Save persists changes.
@@ -60,7 +60,8 @@ An Owner needs each order item to use its own design. This avoids copying asset 
 ### Functional Requirements
 
 - **FR-01** Provide Owner-only navigation, direct access and editing within the current workspace. Deny access after role loss. Support keyboard access and readable lists at 360 and 1440 pixels.
-- **FR-02** List catalogs by name, active design count and status. Open a catalog to manage its rows by Design Code, name, Design URL, Mockup URL and status. In V1, create and edit design rows manually on screen only. CSV and XLSX import and export are excluded from Design Catalog. Orders continues to accept Etsy files and export supplier files. Support search, active/archived filtering, create, edit, cancel, soft deletion (archive) with confirmation and restore for both catalogs and design rows.
+- **FR-02** List catalogs by name, active design count and status. Open a catalog to manage its rows by Design Code, name, Design URL, Mockup URL and status. Support manual entry, search, active/archived filtering, create, edit, cancel, soft deletion (archive) with confirmation and restore for both catalogs and design rows. Catalog export remains excluded.
+- **FR-02a** Owners can preview and save a CSV or the first XLSX sheet. Require `Catalog` and `Design Code` (alias `SKU`); accept `Design Name`, `Design URL`, `Mockup URL` and named columns such as `URL: Back` and `URL: Sleeve`. Keep codes as literal text. Create missing catalogs by trimmed exact name. Require Design URL for new codes. For existing codes in the same active catalog, preserve blank or omitted fields and merge links by exact name. Never move, delete or restore records through import. Show counts and row issues before saving; any issue or stale preview prevents the entire write.
 - **FR-03** Accept Design code as one free-text string. Preserve the text as entered, reject empty strings and exact duplicates, and require a valid HTTPS Design URL. Design Name and Mockup URL are optional. Validate a supplied Mockup URL the same way. Accept image links only. Reserve each exact code across all catalogs and statuses in the workspace. Show errors beside the offending fields.
 - **FR-04** Search all active catalogs in the current workspace automatically. Match an active design only when the SKU string from the Etsy file or API equals the stored Design Code character for character. Preserve the source text before any trimming for other purposes. Do not trim, fold case, normalize Unicode, convert numbers, split the string, match substrings or substitute a supplier SKU. Missing, archived or ambiguous results leave mapped values blank and obey template requirements. Catalog misses never filter items out of Orders.
 - **FR-05** Under Mapping → Design Catalog, offer Design URL, Mockup URL and available extra URL names directly in **Field**. Choose **Other URL name** to enter an unlisted name manually. Both paths resolve the exact name on the same matching design, never a list position. Each design supports up to 50 extra HTTPS links in addition to the two built-ins, with the same URL checks. Names must be unique per design after trimming and NFC normalization, case-sensitive, 1–60 Unicode code points without control characters (Cc). Reordering preserves mappings; a renamed or missing name leaves the old mapping unresolved. The template stores no catalog choice. Preserve existing mappings, validation, edit locks, intentional blanks and supplier routing. Never substitute another asset for a missing link.
@@ -82,4 +83,4 @@ An Owner needs each order item to use its own design. This avoids copying asset 
 
 ## Assumptions
 
-The owner confirmed workspace-wide code uniqueness, optional Design Name, manual entry, URL-only assets and reversible soft deletion. Owner access and timing targets are proposals. The SKU example comes from the owner. Existing Feature 013 template and Orders behavior on main supplies the integration boundary. Design Catalog works independently of Product Types. Image hosting, file uploads, generated artwork, automatic conversion of lookup lists and bulk import are outside this draft.
+The owner confirmed workspace-wide code uniqueness, optional Design Name, manual entry, sheet import, URL-only assets and reversible soft deletion. Timing targets are proposals. The SKU example comes from the owner. Existing Feature 013 template and Orders behavior on main supplies the integration boundary. Design Catalog works independently of Product Types. Image hosting, raw file uploads, generated artwork and automatic conversion of lookup lists are outside scope.

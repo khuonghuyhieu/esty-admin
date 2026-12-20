@@ -4,7 +4,9 @@ Proposed 2026-12-18 · [Requirements](spec.md) · [Decisions](research.md) · [R
 
 ## Summary
 
-Deliver manual catalog management independently, then activate built-in and named URL sources in supplier templates. Preserve the three Orders steps. No catalog selector, spreadsheet transfer for designs or image hosting. A missing design is a cell-level result. Product eligibility belongs to [015](../015-product-types/plan.md).
+Keep manual catalog management and built-in and named URL sources in supplier templates. Preserve the three Orders steps. No template catalog selector, catalog export or image hosting. A missing design is a cell-level result. Product eligibility belongs to [015](../015-product-types/plan.md).
+
+Parse CSV or the first XLSX sheet locally. Send only bounded JSON rows via `DynamicClient.importDesigns` to the Owner-only BFF and Nest endpoint. Preview against one workspace snapshot; save the same rows with its revision. Recheck the revision and all rows in one workspace transaction before writing. Reuse existing catalogs, designs, named links and revision storage. Refresh after success; require a new preview on conflict.
 
 **Named URL follow-up** — Append migration twelve without changing the historical nine-to-eleven rehearsal below. Preserve both built-in fields and old request shapes. Roll out compatible readers before saving named mappings. Generated types represent the patterned field as a string; validate the prefix and canonical name at runtime. Enforce per-design name uniqueness after normalization in addition to schema validation. Reuse catalog revision checks, export locks and historical replay.
 
