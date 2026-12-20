@@ -20,7 +20,7 @@ import type { ChecksDiagnostics } from './checks-diagnostics.js';
 import { verifyCompletedEtsyRecovery } from './etsy-release.js';
 import completedRecoveryReceipt from '../config/completed-etsy-recovery-receipt.json' with { type: 'json' };
 import { bridgeBeforeDigest, bridgePackagedDigest } from './team-bridge-policy.mjs';
-import { bpReaderTransition, catalog911Transition, supplier79Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, extraUrlsTransition, supplier79Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 export const historicalHandoffDigest = sha256(canonical({ evidence, retention: retainedHistoricalArchive }));
 export interface HistoricalItem { entry: Record<string, unknown>; status: Record<string, unknown> }
@@ -229,10 +229,11 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
     'fulfillment-complete-provisioning-lineage');
     if (request.schemaCompatibility) {
       requireProof((consumed.request.mode === 'current-schema-only'
-        || ((transition === supplierTransition || transition === bpReaderTransition || transition === supplier79Transition || transition === catalog911Transition)
+        || ((transition === supplierTransition || transition === bpReaderTransition || transition === supplier79Transition || transition === catalog911Transition || transition === extraUrlsTransition)
           && consumed.request.mode === 'versioned-migration'))
         && !consumed.request.schemaCompatibility && consumed.request.schema.targetDigest === transition.beforeDigest,
-      transition === catalog911Transition ? 'catalog-strict-nine-predecessor'
+      transition === extraUrlsTransition ? 'extra-urls-strict-eleven-predecessor'
+        : transition === catalog911Transition ? 'catalog-strict-nine-predecessor'
         : transition === supplier79Transition ? 'supplier-79-strict-seven-predecessor'
         : transition === bpReaderTransition ? 'bp-reader-strict-seven-predecessor'
         : transition === supplierTransition ? 'supplier-strict-six-predecessor' : 'fulfillment-strict-five-predecessor');
@@ -242,7 +243,8 @@ export async function proveHistoricalHandoff(items: readonly HistoricalItem[], r
     } else {
       requireProof(!consumed.request.schemaCompatibility
         && consumed.request.schema.targetDigest === transition.targetDigest,
-      transition === catalog911Transition ? 'catalog-strict-eleven-successor'
+      transition === extraUrlsTransition ? 'extra-urls-strict-twelve-successor'
+        : transition === catalog911Transition ? 'catalog-strict-eleven-successor'
         : transition === supplier79Transition ? 'supplier-strict-nine-successor'
         : transition === bpReaderTransition ? 'bp-reader-strict-eight-successor'
         : transition === supplierTransition ? 'supplier-strict-seven-successor' : 'fulfillment-strict-six-successor');
@@ -367,7 +369,7 @@ export async function proveSupplierStop(items: HistoricalItem[], request: Releas
     // independently; proveHistoricalHandoff still binds its immediate predecessor.
     validateReleaseRequest(request, { version: 1, requestDigest: sha256(canonical(request)) });
     const currentNine = request.mode === 'current-schema-only' && equal(request.schema.target, old.schema.target);
-    const catalog = request.schema.targetDigest === catalog911Transition.targetDigest
+    const catalog = (request.schema.targetDigest === catalog911Transition.targetDigest || request.schema.targetDigest === extraUrlsTransition.targetDigest)
       && (request.mode === 'current-schema-only' || request.mode === 'versioned-migration');
     requireProof(equal(payload.supplierStop, pin) && equal(payload.historicalHandoff, p.historicalHandoff)
       && carrier.status.state === 'success' && positive(carrier.entry.id)

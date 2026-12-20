@@ -35,7 +35,7 @@ import { bridgeBeforeDigest, bridgePackagedDigest, bridgeProposal, bridgeHash, b
   validateBridgeProposal, assertBridgeWindow, authenticateBridgeExecution, assertBridgeRuntimeSource } from './team-bridge-policy.mjs';
 import { runBridgePhase, bridgePhaseContext } from './team-bridge-install.js';
 import type { BridgeProposal } from './team-bridge-install.js';
-import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, extraUrlsTransition, fulfillmentTransition, supplier79Transition, supplierTransition, transitions } from '../src/config/fulfillment-transition.mjs';
 
 export interface ReleaseRequest {
   version: 1;
@@ -151,7 +151,7 @@ function releaseRequestShape(value: unknown): asserts value is ReleaseRequest {
   if (data.target === retainedActivation.target && schema.target.length >= 7
     && schema.targetDigest !== supplierTransition.targetDigest
     && schema.targetDigest !== supplier79Transition.targetDigest
-    && schema.targetDigest !== catalog911Transition.targetDigest) releaseRefusal();
+    && schema.targetDigest !== catalog911Transition.targetDigest && schema.targetDigest !== extraUrlsTransition.targetDigest) releaseRefusal();
   if (compatibility && (!provisioning || !currentProvisioning || !transitions.some(entry =>
     entry.compatibility === data.schemaCompatibility && entry.beforeDigest === schema.targetDigest))) releaseRefusal();
   if (bridge !== (data.mode === 'team-bridge-install')) releaseRefusal();
@@ -677,7 +677,8 @@ export async function deliver(input: { artifact: VerifiedArtifact; run: RunIdent
   const { artifact, run, provider, cli, signal, diagnostics } = input;
   if (input.schema.digest === bpReaderTransition.targetDigest
     || input.schema.digest === catalog911Transition.deniedIntermediateDigest) releaseRefusal();
-  if (input.schema.digest === supplier79Transition.targetDigest || input.schema.digest === catalog911Transition.targetDigest) {
+  if (input.schema.digest === supplier79Transition.targetDigest || input.schema.digest === catalog911Transition.targetDigest
+    || input.schema.digest === extraUrlsTransition.targetDigest) {
     const request = input.schema.request;
     if (!request || request.accountProvisioning !== 'hosted-v1'
       || request.schema.targetDigest !== input.schema.digest || request.configDigest !== input.schema.configDigest

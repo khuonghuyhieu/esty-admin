@@ -78,7 +78,7 @@ import { observeBridgeHttpHistory, validateBridgeHttpObservation } from '../scri
 import type { BridgeHttpObservation } from '../scripts/bridge-history-proof.js';
 import type { HistoricalItem, HistoricalIo } from '../scripts/historical-release.js';
 import { officialCli } from '../scripts/ci-delivery.js';
-import { bpReaderTransition, catalog911Transition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, extraUrlsTransition, fulfillmentTransition, supplier79Transition, supplierTransition } from '../src/config/fulfillment-transition.mjs';
 
 test('Team bridge automatically selects authenticated CI bytes while retaining packaged five and live four', async t => {
   const f = await bridgeInstallFixture(); t.after(f.dispose);
@@ -1187,7 +1187,11 @@ test('supplier maintenance: only the pinned no-SQL stop admits a fresh successor
   const target = [...routine.schema.target, ...catalog911Transition.migrations];
   const maintenance = { ...next, schema: { ...routine.schema, target, targetDigest: manifestDigest(target) } };
   const strict = { ...routine, schema: { before: target, target, beforeDigest: manifestDigest(target), targetDigest: manifestDigest(target) } };
-  for (const request of [catalogBridge, maintenance, strict]) {
+  const extraBridge = { ...strict, schemaCompatibility: extraUrlsTransition.compatibility };
+  const twelve = [...target, extraUrlsTransition.migration], digest = manifestDigest(twelve);
+  const extraMaintenance = { ...next, schema: { ...strict.schema, target: twelve, targetDigest: digest } };
+  const extraStrict = { ...strict, schema: { before: twelve, target: twelve, beforeDigest: digest, targetDigest: digest } };
+  for (const request of [catalogBridge, maintenance, strict, extraBridge, extraMaintenance, extraStrict]) {
     const retained = await prove([carrier, ...items], request);
     assert.ok(retained && !retained.marker);
     await retained.recheck();
@@ -1735,7 +1739,7 @@ for (const packaged of [true, 'seven', 'nine'] as const) test(`hosted-v1 strict 
     'New privileged runtime source cannot enter the fixed historical bridge route');
 });
 
-for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition, catalog911Transition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
+for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTransition, supplier79Transition, catalog911Transition, extraUrlsTransition]) test(`${transition.compatibility} survives authenticated relay only for its own packaged predecessor`, async t => {
   const f = await dispatchMainFixture(true, transition.compatibility); t.after(f.dispose);
   const request = await approvedRoutineRequest(f.artifact, f.selection, f.approval, f.context, undefined);
   const bytes = canonical(request) + '\n';
@@ -1759,6 +1763,19 @@ for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTra
   assert.throws(() => routineContext({ ...legacy.env, BE_SCHEMA_COMPATIBILITY: transition.compatibility }, legacy.event));
 });
 
+test('extra URL maintenance requires exactly eleven to twelve, never a skipped or drifted migration', () => {
+  const before = migrationManifest, target = [...before, extraUrlsTransition.migration];
+  const schema = { before, target, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(target) };
+  const request = { ...releaseRequest('versioned-migration'), schema };
+  assert.equal(validateReleaseRequest(request, releaseApproval(request)).schema.targetDigest, extraUrlsTransition.targetDigest);
+  for (const previous of [before.slice(0, 9), before.slice(0, 10)]) {
+    const changed = { ...request, schema: { ...schema, before: previous, beforeDigest: manifestDigest(previous) } };
+    assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+  }
+  const drift = [...before, { ...extraUrlsTransition.migration, sha256: 'f'.repeat(64) }];
+  const changed = { ...request, schema: { ...schema, target: drift, targetDigest: manifestDigest(drift) } };
+  assert.throws(() => validateReleaseRequest(changed, releaseApproval(changed)));
+});
 test('catalog maintenance admits only the ordered nine to eleven pair and never ten', () => {
   const before = migrationManifest.slice(0, 9), target = [...before, ...catalog911Transition.migrations];
   const schema = { before, target, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(target) };
@@ -2260,7 +2277,7 @@ test('current-only refuses unapproved history and accepts an explicitly approved
 });
 
 function migrationPacketFor(artifact: VerifiedArtifact): RoutineMigrationPacket {
-  return { version: 1, revision: run.revision, tree: run.tree, target: 'local', previous: migrationManifest,
+  return { version: 1, revision: run.revision, tree: run.tree, target: 'local', previous: artifact.manifest.migrations.slice(0, -1),
     migrations: artifact.manifest.migrations, migrationInputDigest: sha256('synthetic-input'),
     predecessor: { id: 'dpl_previous', revision: 'e'.repeat(40), artifact: sha256('prior'), configDigest: sha256('config') },
     compatibilityApproval: sha256('reviewed-compatible-predecessor'), recoveryApproval: sha256('reviewed-recovery') };

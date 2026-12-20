@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { migrationManifest } from '../src/generated/migrations.js';
 import { migrationFiles, verifyMigrationFiles } from './migration-files.mjs';
 import { bounded } from './bounded.js';
-import { bpReaderTransition, catalog911Transition, supplier79Transition } from '../src/config/fulfillment-transition.mjs';
+import { bpReaderTransition, catalog911Transition, extraUrlsTransition, supplier79Transition } from '../src/config/fulfillment-transition.mjs';
 import { verifyReaderRoles, verifySupplierPostflight, verifySupplierPreflight } from './reader-roles.js';
 
 
@@ -113,11 +113,15 @@ export async function runMigrations(database: ClientConfig, options: {
       && report.manifest_digest === bpReaderTransition.targetDigest;
     const maintenance = hosted || options.expectedBefore !== undefined;
     const catalogUpgrade = maintenance && (manifest.length > 9 || (options.expectedBefore?.length ?? 0) >= 9);
-    if (catalogUpgrade && (manifest.length !== 11 || report.manifest_digest !== catalog911Transition.targetDigest
-      || manifestDigest(manifest.slice(0, 9)) !== catalog911Transition.beforeDigest
-      || options.expectedBefore?.length !== 9
+    const extraUrlsUpgrade = catalogUpgrade && manifest.length === 12;
+    const catalogTarget = extraUrlsUpgrade ? 12 : 11;
+    const catalogBefore = extraUrlsUpgrade ? 11 : 9;
+    const transition = extraUrlsUpgrade ? extraUrlsTransition : catalog911Transition;
+    if (catalogUpgrade && (manifest.length !== catalogTarget || report.manifest_digest !== transition.targetDigest
+      || manifestDigest(manifest.slice(0, catalogBefore)) !== transition.beforeDigest
+      || options.expectedBefore?.length !== catalogBefore
       || options.expectedBefore.some((name, index) => name !== manifest[index]!.name))) {
-      throw new Error('Catalog maintenance requires the exact nine-to-eleven transition.');
+      throw new Error('Catalog maintenance requires the exact registered predecessor and target.');
     }
     const supplierUpgrade = !readerUpgrade && !catalogUpgrade && maintenance
       && (manifest.length >= 8 || options.expectedBefore?.length === 7);
@@ -137,7 +141,7 @@ export async function runMigrations(database: ClientConfig, options: {
     report.stage = 'lock/order';
     const db = client;
     let managedSeed: string | undefined;
-    const checkpoint = async (connection: Client, version: 8 | 9 | 11) => {
+    const checkpoint = async (connection: Client, version: 8 | 9 | 11 | 12) => {
       const status = await history(connection, manifest);
       if (!status.ordered || status.applied.length !== version) throw new Error('Supplier history checkpoint differs.');
       await verifySupplierPostflight(connection, version);
@@ -153,8 +157,8 @@ export async function runMigrations(database: ClientConfig, options: {
         if (command === 'BEGIN') active = true;
         if (readerUpgrade && command === 'COMMIT') await verifyReaderRoles(db, true);
         if ((supplierUpgrade || catalogUpgrade) && command === 'COMMIT') {
-          if (!active || report.attempted.length !== 2) throw new Error('Incomplete supplier transaction.');
-          await checkpoint(db, catalogUpgrade ? 11 : 9);
+          if (!active || report.attempted.length !== (extraUrlsUpgrade ? 1 : 2)) throw new Error('Incomplete supplier transaction.');
+          await checkpoint(db, catalogUpgrade ? catalogTarget : 9);
         }
         if (command === 'COMMIT') { commitAttempted = true; report.stage = 'commit'; current = null; }
         const result = await db.query(query, values);
@@ -170,7 +174,7 @@ export async function runMigrations(database: ClientConfig, options: {
           }
           if (readerUpgrade) await verifyReaderRoles(db, false);
           if (supplierUpgrade) managedSeed = await verifySupplierPreflight(db);
-          if (catalogUpgrade) await verifySupplierPostflight(db, 9);
+          if (catalogUpgrade) await verifySupplierPostflight(db, catalogBefore);
         }
         return result;
       };
@@ -227,7 +231,7 @@ export async function runMigrations(database: ClientConfig, options: {
       client = connection(database);
       await client.connect();
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      report.after = await checkpoint(client, catalogUpgrade ? 11 : 9);
+      report.after = await checkpoint(client, catalogUpgrade ? catalogTarget : 9);
       await client.query('COMMIT');
     } else {
       const after = await history(db, manifest);

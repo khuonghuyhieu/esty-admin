@@ -10,14 +10,14 @@ export function verifySupplierPreflight(db: Client): Promise<string | undefined>
   return verifyRoles(db, 7);
 }
 
-export async function verifySupplierPostflight(db: Client, checkpoint: 8 | 9 | 11): Promise<void> {
-  if (checkpoint !== 8 && checkpoint !== 9 && checkpoint !== 11) throw new Error('Invalid supplier ACL checkpoint.');
+export async function verifySupplierPostflight(db: Client, checkpoint: 8 | 9 | 11 | 12): Promise<void> {
+  if (checkpoint !== 8 && checkpoint !== 9 && checkpoint !== 11 && checkpoint !== 12) throw new Error('Invalid supplier ACL checkpoint.');
   await verifyRoles(db, checkpoint);
 }
 
 // Compare the complete application ACL, not a sample of queries that happen to work.
 // The only permitted membership is PG17's non-inheriting, non-SET creator administration.
-async function verifyRoles(db: Client, checkpoint: 7 | 8 | 9 | 11): Promise<string | undefined> {
+async function verifyRoles(db: Client, checkpoint: 7 | 8 | 9 | 11 | 12): Promise<string | undefined> {
   const installed = checkpoint !== 7;
   const refuse = (): never => { throw new Error('BP reader role contract differs.'); };
   const runtime = 'app_runtime', operator = 'app_operator';
