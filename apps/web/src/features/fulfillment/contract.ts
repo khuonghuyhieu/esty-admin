@@ -1,6 +1,7 @@
 import schemas from "../../lib/api/fulfillment.generated.json" with { type: "json" };
 import type { components } from "../../lib/api/generated.ts";
 import { isVariationField } from "./etsy-variations.ts";
+import { validExtraUrlName, validExtraUrls } from "./design-catalog.ts";
 
 export type FulfillmentSchema = Extract<keyof typeof schemas, keyof components["schemas"]>;
 type Definition = { $ref?: string; type?: string; required?: string[]; properties?: Partial<Record<string, Definition>>;
@@ -8,6 +9,8 @@ type Definition = { $ref?: string; type?: string; required?: string[]; propertie
   items?: Definition; prefixItems?: Definition[]; anyOf?: Definition[]; oneOf?: Definition[]; enum?: unknown[]; const?: unknown;
   minItems?: number; maxItems?: number; minimum?: number; maximum?: number; minLength?: number; maxLength?: number; pattern?: string; format?: string };
 const definitions: Record<string, Definition> = schemas;
+const catalogField = definitions.FulfillmentMapping.oneOf?.find(branch =>
+  branch.properties?.op?.const === "designCatalog")?.properties?.field;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const fulfillmentId = (value: unknown): value is string => typeof value === "string" && uuid.test(value);
 
@@ -18,9 +21,13 @@ function matches(value: unknown, schema: Definition, depth = 0): boolean {
     if (!Object.hasOwn(definitions, name)) return false;
     // The wire limit counts Unicode code points, not JavaScript UTF-16 units.
     if (name === "FulfillmentVariationField") return typeof value === "string" && isVariationField(value);
+    if (name === "FulfillmentDesignExtraUrls") return validExtraUrls(value);
     if ((name === "EtsyPositiveInt64" || name === "EtsyNonnegativeInt64") &&
       (typeof value !== "string" || !/^\d{1,19}$/.test(value) || (value.length === 19 && value > "9223372036854775807"))) return false;
     return matches(value, definitions[name], depth + 1);
+  }
+  if (schema === catalogField && typeof value === "string" && value.startsWith("extra:")) {
+    return validExtraUrlName(value.slice(6));
   }
   if (schema.anyOf) return schema.anyOf.some(item => matches(value, item, depth + 1));
   if (schema.oneOf) return schema.oneOf.filter(item => matches(value, item, depth + 1)).length === 1;

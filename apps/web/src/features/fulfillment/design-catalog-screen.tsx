@@ -5,7 +5,7 @@ import { Button, Input, Select, Table, TableActions, Textarea } from "@/componen
 import { useAppSession } from "../app-session/session-provider";
 import { Icon } from "../application-preview/icon";
 import { dynamicClient, type DynamicClient } from "./dynamic-client";
-import { catalogIssues, findDesign, recordPages, type Catalog, type Fields, type RecordRow, type Status } from "./design-catalog";
+import { catalogIssues, extraUrlLimit, findDesign, prepareExtraUrls, recordPages, type Catalog, type Fields, type RecordRow, type Status } from "./design-catalog";
 import { Modal } from "./shared";
 import { setupFailure } from "./supplier-setup-adapter";
 import styles from "./supplier-setup.module.css";
@@ -83,7 +83,12 @@ function Workspace({ generation, deny }: { generation: string; deny: (value: boo
       <thead><tr>{parent ? <><th scope="col">Design Code</th><th scope="col">Design Name</th><th scope="col">Design URL</th><th scope="col">Mockup URL</th></>
         : <><th scope="col">Catalog name</th><th scope="col">Active designs</th></>}<th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
       <tbody>{page?.rows.map(row => <tr key={row.id}>
-        {"code" in row ? <><th scope="row">{row.code}</th><td>{row.name || "—"}</td><td>{row.designUrl}</td><td>{row.mockupUrl || "—"}</td></>
+        {"code" in row ? <><th scope="row">{row.code}</th><td>{row.name || "—"}</td><td>{row.designUrl}
+          {!!row.extraUrls?.length && <details className={catalogStyles.links}>
+            <summary>More URLs ({row.extraUrls.length})</summary>
+            {row.extraUrls.map(({ name, url }) => <a key={name} href={url} target="_blank" rel="noopener noreferrer">{name}</a>)}
+          </details>}
+        </td><td>{row.mockupUrl || "—"}</td></>
           : <><th scope="row"><Button className={styles.link} onClick={() => navigate(row)}>{row.name}</Button></th><td>{row.activeDesignCount}</td></>}
         <td>{row.archived ? "Archived" : "Active"}</td><td><TableActions>{action("Edit", row)}{action(row.archived ? "Restore" : "Archive", row, true)}</TableActions></td>
       </tr>)}{!page?.rows.length && !failure && <tr><td colSpan={parent ? 6 : 4} role="status">{!page ? "Loading…" : `No ${label}s found.`}</td></tr>}</tbody>
@@ -101,6 +106,11 @@ function Editor({ edit, parent, client, deny, close, saved, locate, trigger }: {
   const design = row && "code" in row ? row : undefined;
   const [fields, update] = useState<Fields>({ name: row?.name ?? "", code: design?.code ?? "", designUrl: design?.designUrl ?? "", mockupUrl: design?.mockupUrl ?? "" });
   const [issues, setIssues] = useState<Partial<Fields>>({});
+  const [links, setLinks] = useState(() => (design?.extraUrls ?? []).map((pair, key) => ({ ...pair, key })));
+  const nextKey = useRef(links.length);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const [validateLinks, setValidateLinks] = useState(false);
+  const prepared = validateLinks ? prepareExtraUrls(links) : undefined;
   const [busy, pending] = useState(false);
   const [error, fail] = useState("");
   const [uncertain, check] = useState(false);
@@ -111,7 +121,14 @@ function Editor({ edit, parent, client, deny, close, saved, locate, trigger }: {
   async function submit() {
     const errors = catalogIssues(fields, !!parent);
     setIssues(errors);
+    const { extraUrls, errors: linkErrors } = prepared ?? prepareExtraUrls(links);
+    setValidateLinks(true);
     if (Object.keys(errors).length) return;
+    const invalid = linkErrors.findIndex(error => error.name || error.url);
+    if (invalid !== -1) {
+      document.getElementById(`extra-${links[invalid].key}-${linkErrors[invalid].name ? "name" : "url"}`)?.focus();
+      return;
+    }
     pending(true); fail(""); setConflict(false);
     try {
       if (uncertain) {
@@ -124,7 +141,8 @@ function Editor({ edit, parent, client, deny, close, saved, locate, trigger }: {
         check(false); fail("No newer revision found. Review the fields before saving again."); return;
       }
       const name = fields.name.trim();
-      if (parent) await client.putDesign(parent.id, id, { ...fields, expectedRevision, expectedCatalogRevision: parent.revision, archived, name: name || null, mockupUrl: fields.mockupUrl || null });
+      if (parent) await client.putDesign(parent.id, id, { ...fields, ...(!toggle && (extraUrls.length || design?.extraUrls?.length) ? { extraUrls } : {}),
+        expectedRevision, expectedCatalogRevision: parent.revision, archived, name: name || null, mockupUrl: fields.mockupUrl || null });
       else await client.putDesignCatalog(id, { expectedRevision, name, archived });
       saved(archived);
     } catch (error) {
@@ -159,10 +177,39 @@ function Editor({ edit, parent, client, deny, close, saved, locate, trigger }: {
     <form className={styles.setup} onSubmit={event => { event.preventDefault(); void submit(); }}>
       {toggle ? <p className={catalogStyles.identity}><strong>{design?.code ?? row?.name}</strong> · {archived
         ? parent ? "New matches for this code will stop." : "New matches for every design in this catalog will stop."
-        : parent ? "Allow new matches for this code." : "Only active designs will match again."}</p> : <div className={styles.inputs}>
+        : parent ? "Allow new matches for this code." : "Only active designs will match again."}</p> : <>
+        <div className={parent ? `${styles.inputs} ${catalogStyles.scrollFields}` : styles.inputs}>
         {parent && field("code", "Design Code")}{field("name", parent ? "Design Name (optional)" : "Catalog name")}
-        {parent && <>{field("designUrl", "Design URL")}{field("mockupUrl", "Mockup URL (optional)")}</>}
-      </div>}
+        {parent && <>{field("designUrl", "Design URL")}{field("mockupUrl", "Mockup URL (optional)")}
+          {links.map((link, index) => <div className={catalogStyles.pair} key={link.key}>
+            {(["name", "url"] as const).map(key => {
+              const inputId = `extra-${link.key}-${key}`;
+              const issue = prepared?.errors[index][key];
+              return <label className={catalogStyles.field} key={key}>{key === "name" ? "URL name" : "Extra URL"} {index + 1}
+                <Input id={inputId} autoComplete="off" spellCheck={false} value={link[key]} disabled={busy || uncertain}
+                  aria-invalid={!!issue} aria-describedby={issue ? `${inputId}-error` : undefined}
+                  onChange={event => setLinks(links.map(item => item === link ? { ...item, [key]: event.target.value } : item))} />
+                {issue && <span role="alert" id={`${inputId}-error`}>{issue}</span>}
+              </label>;
+            })}
+            <Button type="button" aria-label={`Remove URL ${index + 1}`} disabled={busy || uncertain} onClick={() => {
+              const neighbor = links[index + 1] ?? links[index - 1];
+              setLinks(links.filter(item => item !== link));
+              if (neighbor) document.getElementById(`extra-${neighbor.key}-name`)?.focus();
+              else addButton.current?.focus();
+            }}>Remove</Button>
+          </div>)}
+        </>}
+        </div>
+        {parent && <div className={catalogStyles.add}>
+            <Button ref={addButton} type="button" disabled={busy || uncertain || links.length >= extraUrlLimit} onClick={() => {
+              const key = nextKey.current++;
+              setLinks([...links, { key, name: "", url: "" }]);
+              requestAnimationFrame(() => document.getElementById(`extra-${key}-name`)?.focus());
+            }}>Add URL</Button>
+            <span>{links.length} of {extraUrlLimit} extra URLs</span>
+        </div>}
+      </>}
       {error && <p role="alert">{error}</p>}
       <TableActions><Button type="button" disabled={busy} onClick={close}>Cancel</Button>
         {conflict && <Button type="button" disabled={busy} onClick={find}>Find existing design</Button>}

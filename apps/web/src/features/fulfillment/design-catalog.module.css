@@ -8,8 +8,25 @@
 .toolbar > button { margin-inline-start: auto; white-space: nowrap; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-tight); font-weight: 550; }
 .field [role=alert] { font-weight: 400; }
+.scrollFields {
+  max-height: max(10rem, 100dvh - 18rem);
+  overflow-y: auto;
+  scroll-padding-block: var(--ui-space);
+  padding: var(--ui-tight);
+  box-sizing: border-box;
+}
+.pair, .add { display: flex; gap: var(--ui-space); align-items: center; flex-wrap: wrap; }
+.pair { border-top: 1px solid var(--ink); padding-top: var(--ui-space); align-items: flex-start; }
+.pair label { flex: 1 1 8rem; min-width: 0; }
+.pair label:nth-child(2) { flex-grow: 2; }
+.pair button { align-self: end; }
+.links :is(summary, a) { display: flex; align-items: center; min-height: var(--ui-control); text-decoration: underline; cursor: pointer; }
+.links summary { display: list-item; line-height: var(--ui-control); }
+.links :is(summary, a):focus-visible { background: var(--ui-focus); }
 @media (max-width: 600px) {
   .search { flex-basis: 100%; }
+  .pair label { flex-basis: 100%; }
+  .links :is(summary, a) { min-height: 44px; }
 }
 .list :is(th[scope=row], td), .identity { white-space: pre-wrap; overflow-wrap: anywhere; }
 .list th[scope=row] { min-width: 14ch; }

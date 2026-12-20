@@ -58,7 +58,7 @@ export async function installProbe(page: Page, member = false) {
       item.revision++;
     }
   }
-  const probe: Omit<SetupPort, "directory" | "downloadExample" | "version"> & { version(id: string): Promise<Definition> } = {
+  const probe: Omit<SetupPort, "directory" | "downloadExample" | "version" | "assetNames"> & { version(id: string): Promise<Definition> } = {
     async supplier(id, input) {
       const old = suppliers.get(id);
       assert.equal(input.expectedRevision, old?.revision ?? 0, "Stale supplier");

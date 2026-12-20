@@ -1,3 +1,4 @@
+import { validExtraUrls } from "./design-catalog.ts";
 import { integer, list, literal, object, revision, union, uuid, type Guard, type Value } from "./dynamic-shape.ts";
 
 const flag = literal(true, false);
@@ -35,7 +36,8 @@ const product = { key, enabled: flag };
 const record = { id: uuid, revision };
 const productType = object({ ...record, ...product });
 const designCatalog = object({ ...record, ...catalog, activeDesignCount: counter });
-const designRow = object({ ...record, ...design, catalogId: uuid });
+const optionalLinks = { extraUrls: validExtraUrls };
+const designRow = object({ ...record, ...design, catalogId: uuid }, optionalLinks);
 const page = { revision: counter, nextCursor: union(opaque, literal(null)) };
 export const workspace = {
   productTypes: { method: "GET", path: "product-types", output: object({ ...page, items: list(productType, 100) }) },
@@ -44,8 +46,8 @@ export const workspace = {
   designCatalogs: { method: "GET", path: "design-catalogs", output: object({ ...page, items: list(designCatalog, 50) }) },
   putDesignCatalog: { method: "PUT", path: "design-catalogs/:id", input: object({ name: inputName, archived: flag, expectedRevision: counter }), output: designCatalog },
   designs: { method: "GET", path: "design-catalogs/:id/designs", output: object({ ...page, items: list(designRow, 50) }) },
-  putDesign: { method: "PUT", path: "design-catalogs/:id/designs/:id", input: object({ ...design, name: union(inputName, literal(null)), expectedRevision: counter, expectedCatalogRevision: revision }), output: designRow },
-  designAssets: { method: "GET", path: "design-assets", output: object({ ...page, items: list(object(pair), 50) }) },
+  putDesign: { method: "PUT", path: "design-catalogs/:id/designs/:id", input: object({ ...design, name: union(inputName, literal(null)), expectedRevision: counter, expectedCatalogRevision: revision }, optionalLinks), output: designRow },
+  designAssets: { method: "GET", path: "design-assets", output: object({ ...page, items: list(object(pair, optionalLinks), 50) }) },
 } as const;
 
 type Name = keyof typeof workspace;
@@ -70,9 +72,15 @@ export function workspaceResult(name: string, url: URL, body: unknown, value: Wo
   if (!("items" in value)) {
     if ("catalogId" in value ? value.catalogId !== id || value.id !== child : value.id !== id) return false;
     if (!body || typeof body !== "object" || !("expectedRevision" in body) || typeof body.expectedRevision !== "number") return false;
-    return value.revision === body.expectedRevision + 1 && Object.entries(body).every(([key, field]) =>
-      key === "expectedRevision" || key === "expectedCatalogRevision" ||
-      Reflect.get(value, key) === ((key === "name" || key === "key") && typeof field === "string" ? field.trim() : field));
+    return value.revision === body.expectedRevision + 1 && Object.entries(body).every(([key, field]) => {
+      if (key === "expectedRevision" || key === "expectedCatalogRevision") return true;
+      if (key === "extraUrls" && "catalogId" in value) {
+        const saved = value.extraUrls ?? [];
+        return validExtraUrls(field) && field.length === saved.length &&
+          field.every(pair => saved.some(item => item.name === pair.name && item.url === pair.url));
+      }
+      return Reflect.get(value, key) === ((key === "name" || key === "key") && typeof field === "string" ? field.trim() : field);
+    });
   }
   const query = url.searchParams, after = query.get("cursor"), status = query.get("status");
   if (value.items.length > Number(query.get("limit") ?? (products(name) ? 50 : 25))

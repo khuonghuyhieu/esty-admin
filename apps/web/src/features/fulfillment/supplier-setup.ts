@@ -17,7 +17,7 @@ export type Predicate = { field: Field } & ({ op: "present" } | { op: "eq"; valu
 export type Leaf = { op: "empty" } | { op: "manual" } | { op: "source"; field: SampleField } | { op: "fixed"; value: string } |
   { op: "default"; field: SampleField; value: string } | { op: "split"; field: SampleField; separator: string; index: number } |
   { op: "join"; fields: SampleField[]; separator: string } | { op: "lookup"; table: string; keys: SampleField[]; return: string };
-export type CatalogMapping = { op: "designCatalog"; field: "designUrl" | "mockupUrl" };
+export type CatalogMapping = { op: "designCatalog"; field: "designUrl" | "mockupUrl" | `extra:${string}` };
 export type Mapping = Leaf | CatalogMapping | { op: "source"; field: Exclude<Field, SampleField> } | { op: "if"; when: Predicate; then: Leaf; else: Leaf };
 export type Column = { position: number; label: string; choices?: string[]; map: Mapping; required?: boolean; requiredWhen?: Predicate; editable?: boolean; maxLength?: number; type?: "text" | "url" };
 export type Definition = {
@@ -52,6 +52,7 @@ export function ambiguousTemplates(templates: Template[]) {
 
 // Write responses contain only the affected resource, never a directory snapshot.
 export interface SetupPort {
+  assetNames(): Promise<Set<string>>;
   directory(shop?: string): Promise<Supplier[]>;
   supplier(id: string, input: Pick<Supplier, "name" | "code" | "active"> & { expectedRevision: number }): Promise<Omit<Supplier, "templates" | "assignments">>;
   assign(id: string, shop: string, input: { enabled: boolean; expectedRevision: number }): Promise<{ supplierId: string; shopId: string; enabled: boolean; revision: number }>;

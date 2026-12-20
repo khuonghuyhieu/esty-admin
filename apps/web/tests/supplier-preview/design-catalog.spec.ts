@@ -164,8 +164,19 @@ test("member cannot read design records", async ({ page }) => {
   expect(requests).toEqual([]);
 });
 
-test("supplier editor saves and reopens both asset choices without catalog selectors", async ({ page }) => {
+test("supplier editor shares saved fields, retries and preserves manual and missing names", async ({ page }) => {
   await installProbe(page);
+  let reads = 0;
+  const { promise: loading, resolve: release } = Promise.withResolvers<void>();
+  await page.route("**/api/app/fulfillment/design-assets**", async route => {
+    reads++;
+    if (reads === 1) return route.fulfill({ status: 503, json: { code: "dependency_unavailable", requestId: randomUUID() } });
+    if (reads === 2) await loading;
+    const names = reads === 2 ? ["Back", "Sleeve", "back"] : ["Back", "back"];
+    return route.fulfill({ json: { revision: reads, nextCursor: null, items: [
+      { code, designUrl, mockupUrl, extraUrls: names.map(name => ({ name, url: designUrl })) },
+    ] } });
+  });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await page.goto("/suppliers");
   await button("Add supplier").click();
@@ -173,17 +184,44 @@ test("supplier editor saves and reopens both asset choices without catalog selec
   await page.getByLabel("Supplier code").fill("BG");
   await button("Create supplier").click();
   await button("New template").click();
-  await page.getByLabel("Template file").setInputFiles({ name: "bg.csv", mimeType: "text/csv", buffer: Buffer.from("Artwork,Mockup\nsample,example") });
-  for (const position of [1, 2]) {
-    const mapping = page.getByRole("combobox", { name: `Mapping ${position}`, exact: true });
-    await mapping.selectOption({ label: "Design Catalog" });
-    const field = page.getByRole("row").filter({ has: mapping }).getByRole("combobox", { name: "Field", exact: true });
-    await expect(field.getByRole("option")).toHaveText(["Design URL", "Mockup URL"]);
-    await field.selectOption(position === 1 ? "designUrl" : "mockupUrl");
+  await page.getByLabel("Template file").setInputFiles({ name: "bg.csv", mimeType: "text/csv",
+    buffer: Buffer.from("Artwork,Mockup,Back,Sleeve,New\nsample,example,reverse,left,right") });
+  const mapping = (position: number) => page.getByRole("combobox", { name: `Mapping ${position}`, exact: true });
+  const row = (position: number) => page.getByRole("row").filter({ has: mapping(position) });
+  const field = (position: number) => row(position).getByRole("combobox", { name: "Field", exact: true });
+  await expect(mapping(1)).toBeVisible();
+  expect(reads).toBe(0);
+  await mapping(1).selectOption({ label: "Design Catalog" });
+  await expect(page.getByText(/Could not load saved URL names/)).toBeVisible();
+  await mapping(5).selectOption({ label: "Design Catalog" });
+  await field(5).selectOption({ label: "Other URL name…" });
+  const custom = row(5).getByLabel("Custom URL name");
+  await custom.fill("  Cuff:E\u0301  ");
+  await button("Retry URL names").click();
+  await expect(page.getByText("Loading saved URL names…")).toBeVisible();
+  await expect(custom).toHaveValue("Cuff:É");
+  await custom.fill("Back");
+  release();
+  await expect(field(1).getByRole("option")).toHaveText(["Design URL", "Mockup URL", "Back", "Sleeve", "back", "Other URL name…"]);
+  await expect(custom).toHaveValue("Back");
+  await custom.fill("Cuff:É");
+  for (const position of [2, 3, 4]) {
+    await mapping(position).selectOption({ label: "Design Catalog" });
+    await field(position).selectOption({ label: ["Mockup URL", "Back", "Sleeve"][position - 2] });
   }
+  await expect(row(3).getByLabel("Custom URL name")).toHaveCount(0);
+  await field(5).selectOption({ label: "back" });
+  await field(5).selectOption({ label: "Other URL name…" });
+  await expect(custom).toHaveValue("Cuff:É");
+  expect(reads).toBe(2);
   await button("Save").click();
   await button("Template 1 · CSV").click();
-  await expect(page.getByRole("combobox", { name: "Field", exact: true }).nth(1)).toHaveValue("mockupUrl");
+  await expect(field(3)).toHaveValue("extra:Back");
+  await expect(field(1)).toHaveValue("designUrl");
+  await expect(field(2)).toHaveValue("mockupUrl");
+  await expect(row(4).getByLabel("Custom URL name")).toHaveValue("Sleeve");
+  await expect(custom).toHaveValue("Cuff:É");
+  expect(reads).toBe(3);
 });
 
 for (const source of ["etsy", "csv", "xlsx"] as const) test(`${source}: review BG artwork, reject stale consent and replay the original`, async ({ page }) => {
@@ -196,14 +234,18 @@ for (const source of ["etsy", "csv", "xlsx"] as const) test(`${source}: review B
   const columns = Array.from({ length: 17 }, (_, index) => {
     const position = index + 1;
     if (position === 6) return { position, label: "Reference SKU", map: { op: "source", field: "sku" }, editable: false };
+    if (position === 16) return { position, label: "Back", map: { op: "designCatalog", field: "extra:Back" }, editable: true };
     if (position === 15 || position === 17) return { position, label: position === 15 ? "Design" : "Mockup",
       map: { op: "designCatalog", field: position === 15 ? "designUrl" : "mockupUrl" }, editable: true };
     return { position, label: "", map: { op: "empty" }, editable: false };
   });
   const definition = { language: 1, format: "csv", headerRow: 1, dataStart: 2, dataEnd: 21, excludeRows: [], omissions: [], lookups: {}, columns };
   const headers = columns.map(column => column.label);
-  const assets = [{ code, designUrl, mockupUrl }, { code: second, designUrl: "https://assets.example.test/new.png", mockupUrl: null }];
-  const grid = assets.map(asset => columns.map(({ position }) => position === 6 ? asset.code : position === 15 ? asset.designUrl : position === 17 ? asset.mockupUrl ?? "" : ""));
+  const backUrl = "https://assets.example.test/back.png";
+  const assets = [{ code, designUrl, mockupUrl, extraUrls: [{ name: "back", url: designUrl }, { name: "Back", url: backUrl }] },
+    { code: second, designUrl: "https://assets.example.test/new.png", mockupUrl: null }];
+  const grid = assets.map(asset => columns.map(({ position }) => position === 6 ? asset.code : position === 15 ? asset.designUrl
+    : position === 16 && asset.code === code ? backUrl : position === 17 ? asset.mockupUrl ?? "" : ""));
   const bytes = [headers, ...grid].map(row => row.join(",") + "\r\n").join("");
   const rows = items.map(({ transactionId, receiptId, quantity }, index) => ({ transactionId, receiptId, quantity: Number(quantity), cells: grid[index] }));
   const output = { id: outputId, kind: "output", supplier: "BG", exportedAt: "2026-12-01T12:00:00Z", versionId, lineCount: 2, sha256: hash(bytes) };
@@ -281,6 +323,7 @@ for (const source of ["etsy", "csv", "xlsx"] as const) test(`${source}: review B
   await refresh.click();
   for (const [index, item] of items.entries()) {
     await expect(page.getByRole("textbox", { name: `Design column 15 for ${item.transactionId}` })).toHaveValue(assets[index].designUrl);
+    await expect(page.getByRole("textbox", { name: `Back column 16 for ${item.transactionId}` })).toHaveValue(index === 0 ? backUrl : "");
     await expect(page.getByRole("textbox", { name: `Mockup column 17 for ${item.transactionId}` })).toHaveValue(assets[index].mockupUrl ?? "");
   }
   const review = page.getByRole("button", { name: /Review groups/ });

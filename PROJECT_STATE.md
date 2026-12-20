@@ -1,5 +1,21 @@
 # Current handoff
 
+## 014 · Up to 50 named URLs plus two built-ins
+
+Direct Design Catalog → Field selection and manual Other URL name entry both preserve `extra:<name>`. Local contract checks passed: 24 schema cases including 50/51 across all three design shapes, eight design catalog tests, scoped web ESLint and fixture syntax.
+
+Coordinator-reported local verification on Node 24: web lint and 312/312 functional tests passed, along with API typecheck, API build and both codegen checks. Focused API tests passed 39/39, including maximum-size HTTP requests and PostgreSQL 17 acceptance of 50 extra links and rejection of 51. Release tests passed 8/8. The matching staged production web build passed, with Playwright 14/14 across 360, 390 and 1440 px. Integrated Next → Nest → PostgreSQL 17 supplier BFF tests passed 5/5, including locked Back at position 50 and byte-exact CSV replay after archive. Independent scoped review found no actionable P1 or P2 issues. No hosted changes.
+
+### Original named URL increment — local verification complete
+
+2026-12-20 · OpenAPI and both generated clients now support optional `extraUrls` and top-level `extra:<name>` mappings alongside the original two fields. Empty reads omit the list; legacy PUT omission preserves it and `[]` clears it. Generated mapping fields are strings: application validation must enforce canonical names, Unicode code-point bounds and per-design uniqueness. The catalog browser fixture requires migration twelve and checks a locked Back URL, SKU-free save body, exact CSV bytes and historical originals after archive.
+
+Node 24.22.1: API and web OpenAPI generator `--check` passed, as did 26 scoped dynamic fulfillment and design catalog tests, 14 direct generated-schema cases, scoped web ESLint and syntax checks for both integration scripts.
+
+Coordinator-reported local evidence on Node 24.22.1: web lint, typecheck and build passed; web tests 311/311 and Playwright `design-catalog` plus `design-extra-urls` 14/14 at 360, 390 and 1440 px. API build, typecheck and codegen checks passed. Focused API checks passed 39/39, including catalog upgrade, management and supplier HTTP on PostgreSQL 17, plus projection, operations, runs and rendering. `--supplier-release` passed 8/8 including rollback and the eleven-to-twelve upgrade. With `SUPPLIER_BROWSER_E2E=1` and `CATALOG_BROWSER_E2E=1`, `--supplier-bff` passed 5/5 through Next → Nest → PostgreSQL 17, including exact Back URL CSV bytes. Three scoped reviews found no confirmed P1 or P2 issues.
+
+Release order: deploy the previous eleven-migration reader with new eleven/twelve admission before migrating. After migration, deploy the strict twelve-migration backend, then the frontend. Local verification only; no hosted actions.
+
 ## 014 and 015 · Local integration rehearsal
 
 2026-12-18 · [Layer plan](specs/014-design-catalog/plan.md#shared-pr-plan-for-014-and-015). Eight isolated OMP branches use planning commit `6ea31dc` on `8e6534a`. Results below span local source snapshots. Recheck the assembled PR commits before release.

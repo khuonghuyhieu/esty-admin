@@ -1,9 +1,10 @@
-import { createContext, useContext, useId } from "react";
+import { createContext, useContext, useId, useState } from "react";
 import { fieldNames, fieldOrigin, isVariation, resultNames, validField, variationField, variationName } from "./template-lookups";
 import mapping from "./template-mapping.module.css";
 import { fulfillmentEnabled } from "./navigation";
+import { validExtraUrlName } from "./design-catalog";
 import { Button, Input, Select, Textarea } from "@/components/ui";
-import { fields, sampleFields, type Field, type Mapping, type Predicate, type SampleField } from "./supplier-setup";
+import { fields, sampleFields, type CatalogMapping, type Field, type Mapping, type Predicate, type SampleField } from "./supplier-setup";
 import styles from "./supplier-setup.module.css";
 
 function isInput(field: Field): field is SampleField {
@@ -57,8 +58,40 @@ export function Condition({ rule, change }: { rule: Predicate; change: (rule: Pr
     {rule.op === "in" && <label>Values, one per line<Textarea required value={rule.values.join("\n")} onChange={e => change({ ...rule, values: e.target.value.split("\n") })} /></label>}
   </div>;
 }
-export function Rule({ map, change, label, branch = false, choices }: {
-  map?: Mapping; change: (map: Mapping) => void; label: string; branch?: boolean; choices?: string[];
+function CatalogField({ map, names, change }: {
+  map: CatalogMapping; names?: ReadonlySet<string>; change: (map: CatalogMapping) => void;
+}) {
+  const name = map.field.startsWith("extra:") ? map.field.slice(6) : undefined;
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState<string>();
+  const manual = name !== undefined && (typing || !names?.has(name));
+  return <>
+    <label>Field<Select value={manual ? "extra:" : map.field} onChange={event => {
+      const field = event.target.value;
+      if (manual) setDraft(name);
+      setTyping(field === "extra:");
+      if (field === "designUrl" || field === "mockupUrl") change({ ...map, field });
+      else change({ ...map, field: `extra:${field === "extra:" ? draft ?? name ?? "" : field.slice(6)}` });
+    }}>
+      <option value="designUrl">Design URL</option><option value="mockupUrl">Mockup URL</option>
+      {names && names.size > 0 && <optgroup label="Saved URL names">
+        {Array.from(names, value => <option key={value} value={`extra:${value}`}>{value}</option>)}
+      </optgroup>}
+      <option value="extra:">Other URL name…</option>
+    </Select></label>
+    {manual && <label>Custom URL name<Input required defaultValue={name} placeholder="Exact field name"
+      onChange={event => {
+        const raw = event.target.value;
+        const next = /\p{Cc}/u.test(raw) ? raw : raw.trim().normalize("NFC");
+        event.target.setCustomValidity(validExtraUrlName(next) ? "" : "Enter 1–60 characters without control characters.");
+        setTyping(true);
+        change({ ...map, field: `extra:${next}` });
+      }} onBlur={event => { event.target.value = name; }} /></label>}
+  </>;
+}
+
+export function Rule({ map, change, label, branch = false, choices, urlNames }: {
+  map?: Mapping; change: (map: Mapping) => void; label: string; branch?: boolean; choices?: string[]; urlNames?: ReadonlySet<string>;
 }) {
   const list = map?.op === "lookup" ? map.keys : map?.op === "join" ? map.fields : [];
   function changeList(next: SampleField[]) {
@@ -74,10 +107,8 @@ export function Rule({ map, change, label, branch = false, choices }: {
         return <option key={op} value={op}>{name}</option>;
       })}
     </Select></label>
-    {map?.op === "designCatalog" ? <label>Field<Select value={map.field}
-      onChange={event => change({ ...map, field: event.target.value === "mockupUrl" ? "mockupUrl" : "designUrl" })}>
-      <option value="designUrl">Design URL</option><option value="mockupUrl">Mockup URL</option>
-    </Select></label> : map && "field" in map && <Source all={!branch && map.op === "source"} value={map.field} change={field => {
+    {map?.op === "designCatalog" ? <CatalogField map={map} names={urlNames} change={change} />
+      : map && "field" in map && <Source all={!branch && map.op === "source"} value={map.field} change={field => {
       if (map.op === "source" && !branch) change({ op: "source", field });
       else if (isInput(field)) change({ ...map, field });
     }} />}

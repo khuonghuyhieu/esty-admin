@@ -93,6 +93,13 @@ function issue(value: string | undefined, column: Column, facts: Facts, format: 
   }
 }
 
+function catalogValue(asset: Asset | undefined, field: CatalogMapping["field"]) {
+  if (!asset) return "";
+  if (field === "designUrl" || field === "mockupUrl") return asset[field] ?? "";
+  const name = field.slice(6);
+  return asset.extraUrls?.find(entry => entry.name === name)?.url ?? "";
+}
+
 // Only normalized, published definitions enter this boundary. Edits belong to one destination.
 export function projectOrder(definition: OrderDefinition, facts: Facts, edits: ReadonlyMap<number, string>, assets?: ReadonlyMap<string, Asset>): Cell[] {
   const asset = !facts.nonTextSku && facts.sku ? assets?.get(facts.sku) : undefined;
@@ -102,7 +109,7 @@ export function projectOrder(definition: OrderDefinition, facts: Facts, edits: R
       : matches(rule.when, facts) ? rule.then : rule.else;
     const editable = column.editable !== false && map?.op !== "empty" && !(map?.op === "source" && purchased(map.field));
     const override = editable ? edits.get(column.position) : undefined;
-    const value = override ?? (map?.op === "designCatalog" ? asset?.[map.field] ?? "" : map && evaluate(map, facts, definition));
+    const value = override ?? (map?.op === "designCatalog" ? catalogValue(asset, map.field) : map && evaluate(map, facts, definition));
     return { value: value ?? "", editable, issue: issue(value, column, facts, definition.format) };
   });
 }

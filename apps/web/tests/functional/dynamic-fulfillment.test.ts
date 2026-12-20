@@ -136,7 +136,7 @@ test("catalog mappings survive save, read and example validation only as exact t
   const path = `directory/${id}/templates/${other}/version`;
   const save = (map: unknown) => request(path, "PUT", { expectedRevision: 0, baseVersionId: null, definition: mapped(map) });
   const published = { versionId: id, revision: 1, digest: gridDigest };
-  for (const field of ["designUrl", "mockupUrl"]) {
+  for (const field of ["designUrl", "mockupUrl", "extra:Back:É"]) {
     const map = { op: "designCatalog", field };
     const version = { versionId: id, templateId: other, supplierId: id, supplierRevision: 1, templateRevision: 1,
       configurationRevision: 1, digest: gridDigest, definition: mapped(map) };
