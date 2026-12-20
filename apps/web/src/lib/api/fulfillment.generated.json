@@ -283,6 +283,180 @@
       }
     }
   },
+  "FulfillmentDesignImportRow": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "row",
+      "catalog",
+      "code"
+    ],
+    "properties": {
+      "row": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 5001
+      },
+      "catalog": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+      },
+      "code": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048,
+        "description": "Literal full SKU. No trimming, folding or normalization."
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "designUrl": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048,
+        "format": "uri",
+        "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+        "description": "Absolute HTTPS URL without embedded credentials. Never fetched during validation."
+      },
+      "mockupUrl": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048,
+        "format": "uri",
+        "pattern": "^[Hh][Tt][Tt][Pp][Ss]://[^/@?#\\s]+(?:[/?#]|$)",
+        "description": "Absolute HTTPS URL without embedded credentials. Never fetched during validation."
+      },
+      "extraUrls": {
+        "$ref": "#/components/schemas/FulfillmentDesignExtraUrls"
+      }
+    }
+  },
+  "FulfillmentDesignImport": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "mode",
+      "rows"
+    ],
+    "properties": {
+      "mode": {
+        "type": "string",
+        "enum": [
+          "preview",
+          "apply"
+        ]
+      },
+      "expectedRevision": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "rows": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/FulfillmentDesignImportRow"
+        },
+        "maxItems": 500,
+        "minItems": 1
+      }
+    },
+    "if": {
+      "properties": {
+        "mode": {
+          "const": "apply"
+        }
+      }
+    },
+    "then": {
+      "required": [
+        "expectedRevision"
+      ]
+    },
+    "else": {
+      "not": {
+        "required": [
+          "expectedRevision"
+        ]
+      }
+    }
+  },
+  "FulfillmentDesignImportResult": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "revision",
+      "applied",
+      "catalogsCreated",
+      "created",
+      "updated",
+      "unchanged",
+      "issues"
+    ],
+    "properties": {
+      "revision": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "applied": {
+        "type": "boolean"
+      },
+      "catalogsCreated": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 500
+      },
+      "created": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 500
+      },
+      "updated": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 500
+      },
+      "unchanged": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 500
+      },
+      "issues": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "row",
+            "code"
+          ],
+          "properties": {
+            "row": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 5001
+            },
+            "code": {
+              "type": "string",
+              "enum": [
+                "duplicate_code",
+                "ambiguous_catalog",
+                "archived",
+                "different_catalog",
+                "missing_design_url",
+                "too_many_urls"
+              ]
+            }
+          }
+        },
+        "maxItems": 500
+      }
+    }
+  },
   "FulfillmentDesign": {
     "type": "object",
     "additionalProperties": false,
