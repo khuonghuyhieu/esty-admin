@@ -18,7 +18,7 @@ import { FulfillmentHistory } from '../src/fulfillment/history.js';
 import { readOwnedEtsyFixture, strictDatabaseFixture } from './etsy-fixture.js';
 import { ordersApplication, ordersHttp } from './fulfillment-orders-http.js';
 
-test('seven to nine to eleven: setup and Orders share only shipped app_runtime privileges',
+test('seven to nine to eleven to twelve: setup and Orders share only shipped app_runtime privileges',
   { skip: !process.env.BP_TEST_FIXTURE_DIRECTORY }, async t => {
   assert.equal((await readOwnedEtsyFixture()).port, 55446);
   const { client: admin, database } = await strictDatabaseFixture(t);
@@ -274,42 +274,50 @@ test('seven to nine to eleven: setup and Orders share only shipped app_runtime p
     WHERE c.relnamespace='app_private'::regnamespace AND a.attnum>0 AND NOT a.attisdropped
     ORDER BY c.relname,a.attnum`;
   const before = (await admin.query(grantQuery)).rows;
+  const eleven = expectedMigrations.slice(0, 11);
+  for (const name of eleven.slice(9)) {
+    await copyFile(join(migrationsDirectory, `${name}.mjs`), join(directory, `${name}.mjs`));
+  }
   // Fail the second history insert after both files' DDL and grants, without changing pinned bytes.
   await admin.query(`CREATE FUNCTION public.reject_catalog() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN RAISE EXCEPTION 'Injected catalog failure'; END $$;
     CREATE TRIGGER reject_catalog BEFORE INSERT ON public.foundation_migrations
     FOR EACH ROW WHEN (NEW.name='1796860800005-design-catalog') EXECUTE FUNCTION public.reject_catalog()`);
-  const failed = await runMigrations(database, { expectedBefore: nine });
+  const failed = await runMigrations(database, { directory, expectedBefore: nine });
   assert.equal(failed.result, 'failed');
   assert.equal(failed.database_outcome, 'rolled_back', JSON.stringify(failed));
   assert.equal(failed.failed_version, expectedMigrations[10]);
-  assert.deepEqual(failed.attempted, migrationManifest.slice(9).map(entry => ({ ...entry, outcome: 'rolled_back' })));
+  assert.deepEqual(failed.attempted, migrationManifest.slice(9, 11).map(entry => ({ ...entry, outcome: 'rolled_back' })));
   assert.deepEqual(failed.after, nine);
   assert.deepEqual((await admin.query(grantQuery)).rows, before);
   assert.deepEqual(await snapshot(), groups);
   assert.equal((await admin.query(`SELECT to_regprocedure('app_private.design_code_digest(text)') AS digest`)).rows[0].digest, null);
   await admin.query(`DROP TRIGGER reject_catalog ON public.foundation_migrations; DROP FUNCTION public.reject_catalog()`);
 
-  // The bridge validates its own packaged manifest. Passing nine names to the
-  // eleven-entry singleton would not exercise the predecessor runtime.
-  const root = await mkdtemp(join(tmpdir(), 'supplier-bridge-nine-'));
-  t.after(() => rm(root, { recursive: true }));
-  await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
-  await cp(new URL('../src/', import.meta.url), join(root, 'src'), { recursive: true });
-  await mkdir(join(root, 'tests'));
-  await copyFile(new URL('./fulfillment-orders-http.js', import.meta.url), join(root, 'tests/fulfillment-orders-http.js'));
-  await symlink(fileURLToPath(new URL('../../../../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
-  await symlink(fileURLToPath(new URL('../../node_modules', import.meta.url)), join(root, 'src/node_modules'), 'dir');
-  await writeFile(join(root, 'src/generated/migrations.js'),
-    `export const migrationManifest=${JSON.stringify(migrationManifest.slice(0, 9))};export const expectedMigrations=migrationManifest.map(m=>m.name);\n`);
-  const bridgeProbe: { PostgresProbe: typeof PostgresProbe } =
-    await import(pathToFileURL(join(root, 'src/connectivity/adapters/postgres.js')).href);
-  const bridgeHttp: { ordersApplication: typeof ordersApplication } =
-    await import(pathToFileURL(join(root, 'tests/fulfillment-orders-http.js')).href);
-  const bridge = new bridgeProbe.PostgresProbe(runtime, nine, 4, false, 'catalog-9-to-11-bridge');
-  t.after(() => bridge.onModuleDestroy());
-  const recover = async (target: readonly string[], compatible = false) => {
-    const reader = compatible ? bridge : new PostgresProbe(runtime, target);
+  // Each bridge must load its own packaged predecessor, not the current singleton.
+  const packagedBridge = async (count: 9 | 11) => {
+    const root = await mkdtemp(join(tmpdir(), `supplier-bridge-${count}-`));
+    t.after(() => rm(root, { recursive: true }));
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
+    await cp(new URL('../src/', import.meta.url), join(root, 'src'), { recursive: true });
+    await mkdir(join(root, 'tests'));
+    await copyFile(new URL('./fulfillment-orders-http.js', import.meta.url), join(root, 'tests/fulfillment-orders-http.js'));
+    await symlink(fileURLToPath(new URL('../../../../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
+    await symlink(fileURLToPath(new URL('../../node_modules', import.meta.url)), join(root, 'src/node_modules'), 'dir');
+    await writeFile(join(root, 'src/generated/migrations.js'),
+      `export const migrationManifest=${JSON.stringify(migrationManifest.slice(0, count))};export const expectedMigrations=migrationManifest.map(m=>m.name);\n`);
+    const bridgeProbe: { PostgresProbe: typeof PostgresProbe } =
+      await import(pathToFileURL(join(root, 'src/connectivity/adapters/postgres.js')).href);
+    const bridgeHttp: { ordersApplication: typeof ordersApplication } =
+      await import(pathToFileURL(join(root, 'tests/fulfillment-orders-http.js')).href);
+    const bridge = new bridgeProbe.PostgresProbe(runtime, expectedMigrations.slice(0, count), 4, false,
+      count === 9 ? 'catalog-9-to-11-bridge' : 'extra-urls-11-to-12-bridge');
+    t.after(() => bridge.onModuleDestroy());
+    return { bridge, bridgeHttp };
+  };
+  const catalogBridge = await packagedBridge(9);
+  const recover = async (target: readonly string[], compatible?: typeof catalogBridge) => {
+    const reader = compatible ? compatible.bridge : new PostgresProbe(runtime, target);
     const database = new AppDatabase(reader.pool);
     const repo = new FulfillmentRepository(workspace, database);
     const history = new FulfillmentHistory(repo);
@@ -339,7 +347,7 @@ test('seven to nine to eleven: setup and Orders share only shipped app_runtime p
         assert.deepEqual(new Map(claims.rows.map(row => [row.transaction_id, row.parent])), parents);
       });
       if (compatible) {
-        const { app, base, headers } = await bridgeHttp.ordersApplication(workspace, database, recoveryOwner, {});
+        const { app, base, headers } = await compatible.bridgeHttp.ordersApplication(workspace, database, recoveryOwner, {});
         try {
           await app.listen(4316, '127.0.0.1');
           const get = async (path: string) => {
@@ -373,14 +381,42 @@ test('seven to nine to eleven: setup and Orders share only shipped app_runtime p
     }
   };
   await t.test('strict nine recovers all originals and exclusions after rollback', () => recover(nine));
-  await t.test('nine-entry bridge reads Orders, Suppliers and originals on nine', () => recover(nine, true));
-  const upgraded = await runMigrations(database, { expectedBefore: nine });
+  await t.test('nine-entry bridge reads Orders, Suppliers and originals on nine', () => recover(nine, catalogBridge));
+  const upgraded = await runMigrations(database, { directory, expectedBefore: nine });
   assert.equal(upgraded.result, 'success', JSON.stringify(upgraded));
   assert.deepEqual(upgraded.before, nine);
-  assert.deepEqual(upgraded.attempted, migrationManifest.slice(9).map(entry => ({ ...entry, outcome: 'applied_committed' })));
-  assert.deepEqual(upgraded.after, expectedMigrations);
+  assert.deepEqual(upgraded.attempted, migrationManifest.slice(9, 11).map(entry => ({ ...entry, outcome: 'applied_committed' })));
+  assert.deepEqual(upgraded.after, eleven);
   assert.deepEqual(await snapshot(), groups);
   assert.equal((await admin.query('SELECT FROM app_private.supplier_groups WHERE catalog_revision IS NOT NULL')).rowCount, 0);
-  await t.test('same nine-entry bridge retains Orders, Suppliers and originals on eleven', () => recover(expectedMigrations, true));
-  await t.test('strict eleven recovers all originals and exclusions after upgrade', () => recover(expectedMigrations));
+  await t.test('same nine-entry bridge retains Orders, Suppliers and originals on eleven', () => recover(eleven, catalogBridge));
+  await t.test('strict eleven recovers all originals and exclusions after upgrade', () => recover(eleven));
+  const extraBridge = await packagedBridge(11);
+  await t.test('eleven-entry bridge reads the predecessor', () => recover(eleven, extraBridge));
+  const catalogId = randomUUID();
+  await admin.query(`INSERT INTO app_private.design_catalogs(workspace_id,id,name) VALUES ($1,$2,'Existing')`, [workspace, catalogId]);
+  await admin.query(`INSERT INTO app_private.designs(workspace_id,id,catalog_id,code,design_url,mockup_url)
+    VALUES ($1,gen_random_uuid(),$2,'existing','https://example.invalid/art','https://example.invalid/mock')`, [workspace, catalogId]);
+  const elevenGrants = (await admin.query(grantQuery)).rows;
+  await admin.query(`CREATE FUNCTION public.reject_extra() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'Injected extra URL failure'; END $$;
+    CREATE TRIGGER reject_extra BEFORE INSERT ON public.foundation_migrations
+    FOR EACH ROW WHEN (NEW.name='1796860800006-design-extra-urls') EXECUTE FUNCTION public.reject_extra()`);
+  const rollback = await runMigrations(database, { expectedBefore: eleven });
+  assert.equal(rollback.database_outcome, 'rolled_back', JSON.stringify(rollback));
+  assert.deepEqual(rollback.after, eleven);
+  assert.deepEqual(rollback.attempted, [{ ...migrationManifest[11], outcome: 'rolled_back' }]);
+  assert.deepEqual((await admin.query(grantQuery)).rows, elevenGrants);
+  assert.equal(await extraBridge.bridge.check(), 'current');
+  await admin.query('DROP TRIGGER reject_extra ON public.foundation_migrations; DROP FUNCTION public.reject_extra()');
+  const twelve = await runMigrations(database, { expectedBefore: eleven });
+  assert.equal(twelve.result, 'success', JSON.stringify(twelve));
+  assert.deepEqual(twelve.after, expectedMigrations);
+  assert.deepEqual(twelve.attempted, [{ ...migrationManifest[11], outcome: 'applied_committed' }]);
+  assert.deepEqual((await extraBridge.bridge.pool.query(`SELECT design_url,mockup_url,extra_urls FROM app_private.designs
+    WHERE workspace_id=$1 AND catalog_id=$2`, [workspace, catalogId])).rows,
+  [{ design_url: 'https://example.invalid/art', mockup_url: 'https://example.invalid/mock', extra_urls: [] }]);
+  assert.deepEqual(await snapshot(), groups);
+  await t.test('same eleven-entry bridge retains originals on twelve', () => recover(expectedMigrations, extraBridge));
+  await t.test('strict twelve recovers originals and exclusions', () => recover(expectedMigrations));
 });

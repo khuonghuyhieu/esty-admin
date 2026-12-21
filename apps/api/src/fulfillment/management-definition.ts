@@ -29,7 +29,7 @@ function mapping(value: unknown, branch = false) {
   check(value && typeof value === 'object' && 'op' in value && typeof value.op === 'string' && Object.hasOwn(operands,value.op));
   const op = value.op as keyof typeof operands;
   const map = record(value,['op',...operands[op]]);
-  if (op === 'designCatalog') check(!branch && (map.field === 'designUrl' || map.field === 'mockupUrl'));
+  if (op === 'designCatalog') check(!branch);
   if (op === 'if') {
     check(!branch);
     predicate(map.when);
@@ -89,8 +89,15 @@ interface CompiledDefinition {
   project(rows: readonly Facts[], edits: readonly Edit[], assets: ReadonlyMap<string,Asset>): { grid: string[][]; issues: ProjectionIssue[] };
 }
 
-const sampleAssets = new Map([[synthetic.sku!, { code:synthetic.sku!,designUrl:'https://example.invalid/design.png',
-  mockupUrl:'https://example.invalid/mockup.png' }]]);
+function sampleAssets(definition: Definition) {
+  const names = new Set<string>();
+  for (const {map} of definition.columns) {
+    if (map.op === 'designCatalog' && map.field.startsWith('extra:')) names.add(map.field.slice(6));
+  }
+  const extraUrls = Array.from(names,name => ({name,url:`https://example.invalid/extra/${encodeURIComponent(name)}.png`}));
+  return new Map([[synthetic.sku!, { code:synthetic.sku!,designUrl:'https://example.invalid/design.png',
+    mockupUrl:'https://example.invalid/mockup.png',extraUrls }]]);
+}
 
 export function renderSample(draftId: string, compiled: CompiledDefinition, values: unknown, xlsx?: XlsxRenderer) {
   const input = values === undefined ? {} : record(values,['fields','manual'],[]);
@@ -101,14 +108,14 @@ export function renderSample(draftId: string, compiled: CompiledDefinition, valu
     return { versionId:draftId,transactionId:synthetic.transactionId,position:Number(key),value:text(value,2048,true) };
   });
   const facts = { ...synthetic,...fields };
-  const { grid,issues } = compiled.project([facts],edits,sampleAssets);
+  const { grid,issues } = compiled.project([facts],edits,sampleAssets(compiled.definition));
   if (issues.length) throw new AppError('invalid_export');
   return renderAttachment(compiled.definition,grid,xlsx);
 }
 
 export function renderExample(value: unknown, xlsx?: XlsxRenderer) {
   const { definition,project } = normalizedDefinition(value,'example');
-  const { grid,issues } = project([synthetic],[],sampleAssets);
+  const { grid,issues } = project([synthetic],[],sampleAssets(definition));
   // An example is not evidence of a successful order. Never emit invalid cells.
   for (const { position } of issues) grid[0]![position-1] = '';
   return renderAttachment(definition,grid,xlsx);

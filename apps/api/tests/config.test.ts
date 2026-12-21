@@ -62,7 +62,7 @@ test('Etsy configuration is opt-in and enabled settings fail closed without leak
 });
 
 test('strict application supports later versions only above the immutable activated prefix and still requires complete history', () => {
-  const registered = [...migrationManifest, extraUrlsTransition.migration];
+  const registered = migrationManifest;
   const next = { name: `${Number(registered.at(-1)!.name.slice(0, 13)) + 1}-routine-extension`,
     sha256: createHash('sha256').update('reviewed fixture').digest('hex') };
   const target = [...registered, next], names = target.map(item => item.name);
@@ -411,27 +411,24 @@ test('catalog bridge binds protected nine to exact nine or eleven, never partial
 });
 
 test('extra URL bridge accepts only exact eleven and twelve; strict requires its packaged history', async t => {
-  const twelve = await historicalTeamRuntime(t, false, 12);
+  const eleven = await historicalTeamRuntime(t, false, 11);
   const mode = extraUrlsTransition.mode;
   const values = { ...setupInput().runtime, VERCEL: '1', VERCEL_ENV: 'production', APP_SCHEMA_MODE: mode,
     APP_ACCOUNT_PROVISIONING_MODE: 'hosted-v1', APP_ACCOUNT_PROVISIONING_KEY: 'sb_secret_extra_fixture' };
   const bound = { ...values, APP_ACTIVATION_CONFIG_DIGEST: runtimeConfigDigest(values) };
-  assert.equal(parseConfig(bound).schemaMode, mode);
-  assert.throws(() => twelve.parseConfig(bound), /exact eleven-entry/);
-  const before = migrationManifest, names = before.map(row => row.name);
-  const target = [...before, extraUrlsTransition.migration];
-  assertProvisioningManifest(before);
-  assertProvisioningManifest(target);
-  assert.equal(readyHistory(before, names, mode), true);
-  assert.equal(readyHistory(target, names, mode), true);
-  assert.equal(readyHistory(before, names, 'strict'), true);
-  assert.equal(readyHistory(target, names, 'strict'), false);
-  assert.equal(twelve.readyHistory(before, twelve.names, 'strict'), false);
-  assert.equal(twelve.readyHistory(target, twelve.names, 'strict'), true);
-  assert.equal(readyHistory(target, twelve.names, mode), false);
+  assert.equal(eleven.parseConfig(bound).schemaMode, mode);
+  assert.throws(() => parseConfig(bound), /exact eleven-entry/);
+  const before = migrationManifest.slice(0, 11), names = migrationManifest.map(row => row.name);
+  assertProvisioningManifest(migrationManifest);
+  assert.equal(eleven.readyHistory(before, eleven.names, mode), true);
+  assert.equal(eleven.readyHistory(migrationManifest, eleven.names, mode), true);
+  assert.equal(eleven.readyHistory(migrationManifest, eleven.names, 'strict'), false);
+  assert.equal(readyHistory(before, names, 'strict'), false);
+  assert.equal(readyHistory(migrationManifest, names, 'strict'), true);
+  assert.equal(eleven.readyHistory(migrationManifest, names, mode), false);
   for (const invalid of [before.slice(0, 9), before.slice(0, 10), [...before, before[10]!],
-    [...target, extraUrlsTransition.migration], [...before, { name: 'unknown' }]]) {
-    assert.equal(readyHistory(invalid, names, mode), false);
+    [...migrationManifest, extraUrlsTransition.migration], [...before, { name: 'unknown' }]]) {
+    assert.equal(eleven.readyHistory(invalid, eleven.names, mode), false);
   }
   const drift = [...before, { ...extraUrlsTransition.migration, sha256: 'f'.repeat(64) }];
   assert.throws(() => assertAppManifest(drift));

@@ -68,6 +68,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/app/fulfillment/design-catalogs/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Workspace Owner only. Preview or atomically apply a sheet against the workspace catalog revision. Merge named links; omitted fields preserve existing values. Issues prevent all writes. Stale apply returns 409 revision_conflict. */
+        post: operations["importFulfillmentDesigns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/app/fulfillment/design-catalogs/{id}": {
         parameters: {
             query?: never;
@@ -1267,6 +1284,53 @@ export interface components {
             revision: number;
             nextCursor: string | null;
         };
+        /** @description Unique case-sensitive names after trimming and NFC normalization. Omitted on empty reads. On PUT, omit to preserve or send [] to clear. */
+        FulfillmentDesignExtraUrls: {
+            /** @description Trimmed NFC name, 1–60 Unicode code points, no control characters. */
+            name: string;
+            /**
+             * Format: uri
+             * @description Absolute HTTPS URL without embedded credentials. Never fetched during validation.
+             */
+            url: string;
+        }[];
+        FulfillmentDesignImportRow: {
+            row: number;
+            catalog: string;
+            /** @description Literal full SKU. No trimming, folding or normalization. */
+            code: string;
+            name?: string;
+            /**
+             * Format: uri
+             * @description Absolute HTTPS URL without embedded credentials. Never fetched during validation.
+             */
+            designUrl?: string;
+            /**
+             * Format: uri
+             * @description Absolute HTTPS URL without embedded credentials. Never fetched during validation.
+             */
+            mockupUrl?: string;
+            extraUrls?: components["schemas"]["FulfillmentDesignExtraUrls"];
+        };
+        FulfillmentDesignImport: {
+            /** @enum {string} */
+            mode: "preview" | "apply";
+            expectedRevision?: number;
+            rows: components["schemas"]["FulfillmentDesignImportRow"][];
+        };
+        FulfillmentDesignImportResult: {
+            revision: number;
+            applied: boolean;
+            catalogsCreated: number;
+            created: number;
+            updated: number;
+            unchanged: number;
+            issues: {
+                row: number;
+                /** @enum {string} */
+                code: "duplicate_code" | "ambiguous_catalog" | "archived" | "different_catalog" | "missing_design_url" | "too_many_urls";
+            }[];
+        };
         FulfillmentDesign: {
             /** Format: uuid */
             id: string;
@@ -1283,6 +1347,7 @@ export interface components {
             name: string | null;
             archived: boolean;
             revision: number;
+            extraUrls?: components["schemas"]["FulfillmentDesignExtraUrls"];
         };
         FulfillmentDesignUpdate: {
             expectedRevision: number;
@@ -1297,6 +1362,7 @@ export interface components {
             mockupUrl: string | null;
             name: string | null;
             archived: boolean;
+            extraUrls?: components["schemas"]["FulfillmentDesignExtraUrls"];
         };
         FulfillmentDesignPage: {
             items: components["schemas"]["FulfillmentDesign"][];
@@ -1312,6 +1378,7 @@ export interface components {
              */
             designUrl: string;
             mockupUrl: string | null;
+            extraUrls?: components["schemas"]["FulfillmentDesignExtraUrls"];
         };
         FulfillmentDesignAssetPage: {
             items: components["schemas"]["FulfillmentDesignAsset"][];
@@ -1450,8 +1517,7 @@ export interface components {
         } | {
             /** @constant */
             op: "designCatalog";
-            /** @enum {string} */
-            field: "designUrl" | "mockupUrl";
+            field: string & (("designUrl" | "mockupUrl") | string);
         };
         FulfillmentColumn: {
             position: number;
@@ -2991,6 +3057,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FulfillmentDesignCatalogPage"];
+                };
+            };
+            400: components["responses"]["AppBadRequest"];
+            401: components["responses"]["AppUnauthorized"];
+            403: components["responses"]["AppForbidden"];
+            404: components["responses"]["AppNotFound"];
+            409: components["responses"]["AppConflict"];
+            /** @description too_large: reduce the request or response size. JSON requests are capped at 512 KiB; responses at 2 MiB. */
+            413: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppError"];
+                };
+            };
+            503: components["responses"]["AppUnavailable"];
+        };
+    };
+    importFulfillmentDesigns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentDesignImport"];
+            };
+        };
+        responses: {
+            /** @description Import counts and at most one issue per invalid row. */
+            200: {
+                headers: {
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FulfillmentDesignImportResult"];
                 };
             };
             400: components["responses"]["AppBadRequest"];

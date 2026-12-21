@@ -422,12 +422,13 @@ test('hosted strict twelve and distinct provisioning bridges preserve protected 
   const supplier = await historicalTeamRuntime(t, true, 6);
   const reader = await historicalTeamRuntime(t, true, 7);
   const catalog = await historicalTeamRuntime(t, true, 9);
+  const extraUrls = await historicalTeamRuntime(t, true, 11);
   const five = historical.names, six = supplier.names, seven = reader.names, eight = expectedMigrations.slice(0, 8), nine = catalog.names;
-  const eleven = expectedMigrations, twelve = [...eleven, extraUrlsTransition.migration.name];
+  const eleven = [...nine, ...catalog911Transition.migrations.map(row => row.name)];
   for (const mode of ['strict', fulfillmentTransition.mode, supplierTransition.mode, bpReaderTransition.mode, supplier79Transition.mode, catalog911Transition.mode, extraUrlsTransition.mode] as const) await t.test(mode, async t => {
   const runtime = mode === fulfillmentTransition.mode ? historical : mode === supplierTransition.mode ? supplier
     : mode === bpReaderTransition.mode || mode === supplier79Transition.mode ? reader : mode === catalog911Transition.mode ? catalog
-    : undefined;
+    : mode === extraUrlsTransition.mode ? extraUrls : undefined;
   let history: readonly string[] = runtime?.names ?? expectedMigrations;
   let aclDrift = false;
   const peer = await tlsPostgres(t, 'localhost', socket => readinessPeer(socket, 'current', () => history, () => aclDrift));
@@ -470,7 +471,7 @@ test('hosted strict twelve and distinct provisioning bridges preserve protected 
     assert.equal(response.headers.get('cache-control'), 'private, no-store');
     assert.doesNotMatch(JSON.stringify([...response.headers]) + await response.text(), /sb_secret_|owned_health_canary/);
   }
-  for (const next of [five, six, seven, eight, nine, eleven.slice(0, 10), eleven, twelve, [...eleven, eleven[10]!], [...nine, eleven[10]!, eleven[9]!],
+  for (const next of [five, six, seven, eight, nine, eleven.slice(0, 10), eleven, expectedMigrations, [...eleven, eleven[10]!], [...nine, eleven[10]!, eleven[9]!],
     [...seven, nine[8]!, nine[7]!], [...nine, '1796860800004-extra'],
     [...eight, '1796860800003-extra'], [...seven, seven[6]!],
     [...six, eight[7]!, seven[6]!], [...seven, '1796860800002-extra'], [...five, seven[6]!],
@@ -480,7 +481,7 @@ test('hosted strict twelve and distinct provisioning bridges preserve protected 
     history = next;
     const response = await fetch(origin + '/health/ready', { headers });
     const ready = mode === 'strict' ? next === expectedMigrations
-      : mode === extraUrlsTransition.mode ? next === eleven || next === twelve
+      : mode === extraUrlsTransition.mode ? next === eleven || next === expectedMigrations
       : mode === catalog911Transition.mode ? next === nine || next === eleven
       : mode === bpReaderTransition.mode ? next === seven || next === eight
       : mode === supplier79Transition.mode ? next === seven || next === nine

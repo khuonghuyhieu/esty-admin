@@ -249,7 +249,7 @@ async function routineBundle(strict: boolean | 'bridge' | 'team' | 'six' | 'seve
   // These retained modes exercise the archived Team4→5 approval, not the current application schema.
   const migrations = strict === 'bridge' || strict === 'team' ? migrationManifest.slice(0, 5)
     : strict === 'six' ? migrationManifest.slice(0, 6) : strict === 'seven' ? migrationManifest.slice(0, 7)
-    : strict === 'eleven' ? [...migrationManifest]
+    : strict === 'eleven' ? migrationManifest.slice(0, 11)
     : strict === 'nine' ? migrationManifest.slice(0, 9)
     : strict ? [...etsyReleaseManifest] : base.artifact.manifest.migrations;
   if (strict === 'bridge' || strict === 'team') assertTeamTransitionManifest(migrations);
@@ -484,7 +484,7 @@ export async function artifactFixture(mode: SourceIdentity['mode'] = 'release', 
   return { artifact, root, raw, operator, config, dispose: () => removeArtifactTree(root) };
 }
 export async function routineMigrationFixture(extra = 'export function up(pgm) { pgm.sql("CREATE TABLE public.routine_delivery_probe (id integer PRIMARY KEY)"); }\n',
-  previous: readonly (typeof migrationManifest)[number][] = migrationManifest.slice(0, 7)) {
+  previous: readonly (typeof migrationManifest)[number][] = migrationManifest) {
   const base = await artifactFixture();
   const files = base.artifact.manifest.source.files.filter(file => !file.path.startsWith('apps/api/migrations/'));
   const next = `${Number(previous.at(-1)!.name.slice(0, 13)) + 1}-routine-delivery`;

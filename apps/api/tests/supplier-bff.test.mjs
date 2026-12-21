@@ -124,8 +124,8 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
   const password = randomUUID(), workspace = randomUUID(), key = randomBytes(32).toString('hex');
   const owner = { userId: randomUUID(), sessionId: randomUUID(), email: 'owner@example.invalid' };
   await admin.query(`CREATE ROLE app_runtime LOGIN NOINHERIT PASSWORD '${password}'; CREATE ROLE app_operator LOGIN NOINHERIT`);
-  if (catalogBrowser) assert.equal(expectedMigrations.length, 11);
-  else assert.ok([9, 11].includes(expectedMigrations.length), 'Expected schema nine or eleven');
+  if (catalogBrowser) assert.equal(expectedMigrations.length, 12);
+  else assert.ok([9, 11, 12].includes(expectedMigrations.length), 'Expected schema nine, eleven or twelve');
   assert.equal(await migrate(database), expectedMigrations.length);
   await admin.query(`SET search_path=app_private,public;
     CREATE SCHEMA auth; CREATE TABLE auth.sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL,not_after timestamptz);
@@ -192,6 +192,10 @@ test('production Next → Nest → PG17 app_runtime: publish and replay mixed or
           await t.test('catalog assets and product policy govern fresh imports, not saved originals', () =>
             withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, page =>
               exportCatalogFiles(page, client, background, version, original)));
+          const { importCatalogSheet } = await import('../../web/tests/order-routing/import-live.mjs');
+          await t.test('catalog sheet imports create groups and merge links without partial writes', () =>
+            withSupplierBrowser({ origin, api, cookie, userId: owner.userId, workspace }, page =>
+              importCatalogSheet(page, client)));
         }
       }
     } finally { await app.close(); }

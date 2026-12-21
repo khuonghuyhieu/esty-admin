@@ -1764,7 +1764,7 @@ for (const transition of [fulfillmentTransition, supplierTransition, bpReaderTra
 });
 
 test('extra URL maintenance requires exactly eleven to twelve, never a skipped or drifted migration', () => {
-  const before = migrationManifest, target = [...before, extraUrlsTransition.migration];
+  const before = migrationManifest.slice(0, 11), target = migrationManifest;
   const schema = { before, target, beforeDigest: manifestDigest(before), targetDigest: manifestDigest(target) };
   const request = { ...releaseRequest('versioned-migration'), schema };
   assert.equal(validateReleaseRequest(request, releaseApproval(request)).schema.targetDigest, extraUrlsTransition.targetDigest);
@@ -2277,7 +2277,7 @@ test('current-only refuses unapproved history and accepts an explicitly approved
 });
 
 function migrationPacketFor(artifact: VerifiedArtifact): RoutineMigrationPacket {
-  return { version: 1, revision: run.revision, tree: run.tree, target: 'local', previous: artifact.manifest.migrations.slice(0, -1),
+  return { version: 1, revision: run.revision, tree: run.tree, target: 'local', previous: migrationManifest,
     migrations: artifact.manifest.migrations, migrationInputDigest: sha256('synthetic-input'),
     predecessor: { id: 'dpl_previous', revision: 'e'.repeat(40), artifact: sha256('prior'), configDigest: sha256('config') },
     compatibilityApproval: sha256('reviewed-compatible-predecessor'), recoveryApproval: sha256('reviewed-recovery') };

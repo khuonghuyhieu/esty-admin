@@ -10,7 +10,7 @@ test('catalog target starts empty, reserves disabled keys and exact codes, and l
     product_types: ['key', 'comparison_key', 'enabled', 'revision'],
     product_type_state: ['revision'],
     design_catalogs: ['name', 'archived', 'revision'],
-    designs: ['code', 'name', 'design_url', 'mockup_url', 'archived', 'revision'],
+    designs: ['code', 'name', 'design_url', 'mockup_url', 'extra_urls', 'archived', 'revision'],
     design_catalog_state: ['revision'],
   };
   for (const [table, updates] of Object.entries(mutable)) {
@@ -47,6 +47,12 @@ test('catalog target starts empty, reserves disabled keys and exact codes, and l
   for (const [code, link] of [['', url], [long + 'x', url], ['bad', 'https://user:pass@example.invalid/file'], ['bad', 'http://example.invalid']]) {
     await assert.rejects(pool.query(insert, [workspace, second, code, link, false]), { code: '23514' });
   }
+  const extras = Array.from({ length: 50 }, (_, index) => ({ name: `Link ${index}`, url }));
+  const update = 'UPDATE app_private.designs SET extra_urls=$1 WHERE workspace_id=$2 RETURNING extra_urls';
+  assert.deepEqual((await pool.query('SELECT DISTINCT extra_urls FROM app_private.designs')).rows, [{ extra_urls: [] }]);
+  assert.deepEqual((await pool.query(update, [JSON.stringify(extras), workspace])).rows[0].extra_urls, extras);
+  await assert.rejects(pool.query(update, [JSON.stringify([...extras, { name: 'Overflow', url }]), workspace]), { code: '23514' });
+  await assert.rejects(pool.query(update, [null, workspace]), { code: '23502' });
   await assert.rejects(pool.query(insert, [randomUUID(), first, 'foreign', url, false]), { code: '23503' });
   await assert.rejects(admin.query('DELETE FROM design_catalogs WHERE id=$1', [first]), { code: '23503' });
 });

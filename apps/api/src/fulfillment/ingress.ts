@@ -16,7 +16,9 @@ export function fulfillmentIngress(request: IncomingMessage & {body?:unknown}, r
   if (/^\/v1\/app\/fulfillment\/suppliers\/bp\/layout\/?$/.test(parts[0]!) && request.method !== 'GET') {fail();return;}
   const path = parts[0]!.slice('/v1/app/fulfillment/'.length);
   const catalog = /^(product-types|design-catalogs|design-assets)(\/|$)/.test(path);
-  if (catalog) {
+  if (path === 'design-catalogs/import') {
+    if (request.method !== 'POST' || parts.length !== 1) {fail();return;}
+  } else if (catalog) {
     const valid = request.method === 'GET'
       ? /^(product-types(\/policy)?|design-assets|design-catalogs(\/[a-f0-9-]+\/designs)?)$/.test(path)
       : request.method === 'PUT' && parts.length === 1 && /^(product-types\/[a-f0-9-]+|design-catalogs\/[a-f0-9-]+(\/designs\/[a-f0-9-]+)?)$/.test(path);

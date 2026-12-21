@@ -79,6 +79,7 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       const paths = [a,b].map(path => `${path}/designs/${randomUUID()}`);
       for (const bad of ['http://example.invalid/a','https://user@example.invalid/a','https://','https://example.invalid/a b']) {
         await json(paths[0]!,'PUT',{...input,mockupUrl:bad},400);
+        await json(paths[0]!,'PUT',{...input,extraUrls:[{name:'Back',url:bad}]},400);
       }
       const results = await Promise.all(paths.map(path => request(path,'PUT',input)));
       assert.deepEqual(results.map(result => result.status).sort(),[200,409]);
@@ -105,6 +106,123 @@ test('Owner supplier HTTP lifecycle with strict-nine runtime rights on disposabl
       await json(own,'PUT',{...input,expectedRevision:2},409);
       await json(own,'PUT',{...input,expectedRevision:2,expectedCatalogRevision:3});
       assert.equal((await json(assets)).items.length,2);
+      const update = {...input,expectedRevision:3,expectedCatalogRevision:3};
+      const entry = (name:string) => ({name,url:designUrl});
+      for (const extraUrls of [null,{},[entry(' ')],[entry('x\n')],[entry('x'.repeat(61))],
+        [entry('é'),entry(' e\u0301 ')],[{...entry('Back'),other:true}],Array.from({length:51},(_,i)=>entry(String(i)))]) {
+        await json(own,'PUT',{...update,extraUrls},400);
+      }
+      const extraUrls = [entry('É'),entry('é'),entry('𐐀'.repeat(60))];
+      assert.deepEqual((await json(own,'PUT',{...update,extraUrls:[entry(' E\u0301 '),...extraUrls.slice(1)]})).extraUrls,extraUrls);
+      assert.deepEqual((await json(own,'PUT',{...update,expectedRevision:4})).extraUrls,extraUrls);
+      assert.deepEqual((await json(`${catalog}/designs`)).items[0].extraUrls,extraUrls);
+      assert.deepEqual((await json(assets)).items.find((item:{code:string})=>item.code===code).extraUrls,extraUrls);
+      const cleared = await json(own,'PUT',{...update,expectedRevision:5,extraUrls:[]});
+      assert.equal(Object.hasOwn(cleared,'extraUrls'),false);
+      const prefix = 'https://a/';
+      const url = prefix+'𐐀'.repeat(2048-prefix.length);
+      const large = Array.from({length:50},(_,i)=>({name:'𐐀'.repeat(59)+String.fromCodePoint(0x10400+i),url}));
+      const codes = ['𐐀'.repeat(2048),'𐐁'.repeat(2048)];
+      for (const code of codes) {
+        const path = `${catalog}/designs/${randomUUID()}`;
+        const legacy = {...input,expectedCatalogRevision:3,code,name:'𐐀'.repeat(120),designUrl:url,mockupUrl:url};
+        const body = {...legacy,extraUrls:large};
+        assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 512*1024);
+        assert.deepEqual((await json(path,'PUT',body)).extraUrls,large);
+        assert.deepEqual((await json(path,'PUT',{...legacy,expectedRevision:1})).extraUrls,large);
+      }
+      for (const path of [assets,`${catalog}/designs`]) {
+        const page = await json(`${path}?limit=50`);
+        assert.ok(page.nextCursor);
+        const rest = await json(`${path}?limit=50&cursor=${page.nextCursor}`);
+        assert.equal(rest.nextCursor,null);
+        for (const part of [page,rest]) assert.ok(Buffer.byteLength(JSON.stringify(part)) <= 512*1024);
+        const rows = [...page.items,...rest.items];
+        assert.deepEqual(rows.map(row=>row.code).sort(),[code,...codes,...(path===assets ? [code.normalize('NFC')] : [])].sort());
+        assert.equal(Object.hasOwn(rows.find(row=>row.code===code),'extraUrls'),false);
+        for (const key of codes) assert.deepEqual(rows.find(row=>row.code===key).extraUrls,large);
+      }
+    });
+    await t.test('Owner sheet preview and atomic apply preserve literal codes, galleries and revisions',async () => {
+      const path = 'design-catalogs/import', catalog = 'Sheet A', designUrl = 'https://example.invalid/a';
+      const code = ' 001é ', back = {name:'Back',url:designUrl}, sleeve = {name:'Sleeve',url:designUrl};
+      const row = {row:2,catalog,code,designUrl,name:'One',mockupUrl:designUrl,extraUrls:[back,sleeve]};
+      const rows = [row,{row:5001,catalog,code:code.normalize('NFD'),designUrl}];
+      const preview = {mode:'preview',rows};
+      const list = () => json('design-catalogs?q=Sheet');
+      const before = (await list()).revision;
+      await json(path,'POST',preview,403,member);
+      await json(path,'POST',{mode:'apply',expectedRevision:before,rows},403,member);
+      await json(path,'GET',undefined,400);
+      await json(path+'?limit=1','POST',preview,400);
+      await json(path,'POST',{...preview,padding:'x'.repeat(512*1024)},413);
+      assert.deepEqual(await json(path,'POST',preview),{revision:before,applied:false,catalogsCreated:1,created:2,updated:0,unchanged:0,issues:[]});
+      assert.deepEqual((await list()).items,[]);
+      const apply = (expectedRevision:number,items:unknown[],status=200) => json(path,'POST',{mode:'apply',expectedRevision,rows:items},status);
+      const race = await Promise.all([1,2].map(()=>request(path,'POST',{mode:'apply',expectedRevision:before,rows})));
+      assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+      assert.partialDeepStrictEqual(await race.find(r=>r.status===409)!.json(),{code:'revision_conflict'});
+      assert.deepEqual(await race.find(r=>r.ok)!.json(),{revision:before+1,applied:true,catalogsCreated:1,created:2,updated:0,unchanged:0,issues:[]});
+      const group = (await list()).items[0], designs = `design-catalogs/${group.id}/designs`;
+      const read = async () => (await json(designs)).items.find((item:{code:string})=>item.code===code);
+      const changed = {...back,url:designUrl+'2'}, extraUrls = Array.from({length:48},(_,i)=>({name:`Side${i}`,url:designUrl}));
+      const patch = [{row:3,catalog,code,extraUrls:[changed,...extraUrls]},rows[1],{...row,row:4,code:'new'}];
+      const revision = before+2;
+      assert.deepEqual(await apply(before+1,patch),{revision,applied:true,catalogsCreated:0,created:1,updated:1,unchanged:1,issues:[]});
+      assert.deepEqual(await apply(revision,patch),{revision,applied:true,catalogsCreated:0,created:0,updated:0,unchanged:3,issues:[]});
+      const saved = await read();
+      assert.deepEqual(saved,{id:saved.id,catalogId:group.id,code,name:'One',designUrl,mockupUrl:designUrl,extraUrls:[changed,sleeve,...extraUrls],revision:2,archived:false});
+      const rejected = await apply(revision,[{...row,catalog:'Sheet B',code:'valid'}, {row:3,catalog,code:'missing'},
+        {...row,row:4,extraUrls:[{name:'Overflow',url:designUrl}]},{...row,row:5,code:'dup'},
+        {...row,row:6,code:'dup',catalog:'Sheet B'},{...row,row:7,code:'new',catalog:'Sheet B'}]);
+      assert.deepEqual(rejected,{revision,applied:false,catalogsCreated:1,created:1,updated:0,unchanged:0,issues:[
+        {row:3,code:'missing_design_url'},{row:4,code:'too_many_urls'},{row:5,code:'duplicate_code'},
+        {row:6,code:'duplicate_code'},{row:7,code:'different_catalog'}]});
+      assert.equal((await list()).items.length,1);
+      assert.deepEqual(await read(),saved);
+      await json(`${designs}/${saved.id}`,'PUT',{expectedRevision:2,expectedCatalogRevision:1,archived:true,code,designUrl,name:null,mockupUrl:null});
+      assert.deepEqual((await apply(revision+1,[row])).issues,[{row:2,code:'archived'}]);
+      await json(`design-catalogs/${group.id}`,'PUT',{expectedRevision:1,name:catalog,archived:true});
+      assert.deepEqual((await apply(revision+2,[rows[1]])).issues,[{row:5001,code:'archived'}]);
+      await json(`design-catalogs/${randomUUID()}`,'PUT',{expectedRevision:0,name:catalog,archived:false});
+      assert.deepEqual((await apply(revision+3,[row])).issues,[{row:2,code:'ambiguous_catalog'}]);
+      // Force the final snapshot update to fail after the catalog and design inserts.
+      const setRevision = (value:number) => admin.query('UPDATE app_private.design_catalog_state SET revision=$2 WHERE workspace_id=$1',[workspace,value]);
+      await setRevision(2147483647);
+      try {
+        assert.equal((await apply(2147483647,[{...row,catalog:'Sheet rollback',code:'rollback'}],409)).code,'revision_conflict');
+        assert.equal((await list()).items.length,2);
+      } finally { await setRevision(revision+3); }
+    });
+    await t.test('Green reimports append designs and preserve omitted SKUs and IDs',async () => {
+      const path = 'design-catalogs/import', catalogs = 'design-catalogs?q=Green';
+      const rows = Array.from({length:5},(_,i)=>({
+        row:i+2,catalog:'Green',code:`Green-${i+1}`,designUrl:`https://example.invalid/green/${i+1}`,
+      }));
+      const first = rows.slice(0,2);
+      const preview = await json(path,'POST',{mode:'preview',rows:first});
+      assert.deepEqual(preview,{revision:(await json(catalogs)).revision,applied:false,catalogsCreated:1,created:2,updated:0,unchanged:0,issues:[]});
+      const apply = (expectedRevision:number,items:typeof rows) => json(path,'POST',{mode:'apply',expectedRevision,rows:items});
+      const initial = await apply(preview.revision,first);
+      assert.deepEqual(initial,{...preview,revision:preview.revision+1,applied:true});
+      const group = (await json(catalogs)).items[0], designs = `design-catalogs/${group.id}/designs`;
+      const original = (await json(designs)).items;
+      assert.equal(original.length,2);
+      const expanded = await apply(initial.revision,rows);
+      assert.deepEqual(expanded,{revision:initial.revision+1,applied:true,catalogsCreated:0,created:3,updated:0,unchanged:2,issues:[]});
+      const full = await json(designs);
+      assert.equal(full.items.length,5);
+      assert.deepEqual(full.items.map((item:{code:string})=>item.code).sort(),rows.map(row=>row.code));
+      for (const item of original) assert.deepEqual(full.items.find((entry:{id:string})=>entry.id===item.id),item);
+      assert.deepEqual((await json(catalogs)).items,[{...group,activeDesignCount:5}]);
+      assert.deepEqual(await apply(expanded.revision,rows),{...expanded,created:0,unchanged:5});
+      assert.deepEqual(await json(designs),full);
+      const retained = rows.slice(1), changed = {...retained[0]!,designUrl:'https://example.invalid/green/revised'};
+      retained[0] = changed;
+      assert.deepEqual(await apply(expanded.revision,retained),{...expanded,revision:expanded.revision+1,created:0,updated:1,unchanged:3});
+      assert.deepEqual((await json(catalogs)).items,[{...group,activeDesignCount:5}]);
+      assert.deepEqual((await json(designs)).items,full.items.map((item:{code:string;revision:number}) =>
+        item.code === changed.code ? {...item,designUrl:changed.designUrl,revision:item.revision+1} : item));
     });
     const directory = 'directory?shopId=71', management = directory+'&view=management';
     const workspaceView = 'directory?view=management', neutral = {enabled:false,revision:0};
