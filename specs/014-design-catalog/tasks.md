@@ -2,6 +2,20 @@
 
 [Plan](plan.md) · [Spec](spec.md) · [Acceptance](quickstart.md). Paths relative to integrated main. The shared D2 release applies 015 before 014 in one transaction. Verify the next exact migration rather than assuming a schema count.
 
+## Sheet import follow-up (FR-02a)
+
+- [x] T023 Define the Owner import endpoint and regenerate API types, web types and runtime schemas.
+- [x] T024 Locally verified CSV and first-sheet XLSX parsing, literal codes, headers, blank preservation, link validation and request limits. Fixed and rechecked the review finding about formulas on ignored sheets.
+- [x] T025 Locally verified Owner-only transport and transactional preview/apply, issue reporting, no-op imports, rollback and stale revisions.
+- [x] T026 Locally verified the import dialog and live BFF → Nest → PostgreSQL journey after catalog export, including reload and retained links.
+
+## Named URL follow-up
+
+- [x] T019 Extend OpenAPI and regenerate API and web clients for optional named links and `extra:<name>` mappings.
+- [x] T020 Locally verified migration twelve, legacy PUT preservation, explicit clear, canonical name limits and URL validation through the API and editor.
+- [x] T021 Locally verified reordered and missing names, locked Back URL review, SKU-free save payload, exact CSV bytes and immutable downloads after archive.
+- [x] T022 Locally verified 50 extra links plus both built-ins, rejection of 51 extras, direct Field selection, manual Other URL name entry and exact locked Back export from the last entry.
+
 ## PR ownership
 
 Follow the [shared release order](plan.md#shared-pr-plan-for-014-and-015). Phase headings below group acceptance cases. They do not prescribe task execution order. Close split tasks only after every listed part passes.
@@ -32,7 +46,7 @@ Goal and independent check — Create a catalog and unnamed design, reopen, edit
 
 - [ ] T006 [P] [US1] Cover concurrent creation, authorization, archive code reservation and exact text in apps/api/tests/supplier-http.test.ts. FR-01, FR-03.
 - [ ] T007 [P] [US1] Add apps/web/src/app/(protected)/design-catalog/page.tsx and navigation in apps/web/src/features/application-preview/application-shell.tsx and apps/web/src/features/fulfillment/navigation.ts. Build the two-level manual editor, search, URL checks and Cancel in apps/web/src/features/fulfillment/design-catalog-screen.tsx. FR-01, FR-02, FR-03.
-- [ ] T008 [US1] Extend apps/web/tests/supplier-preview/setup.spec.ts and probe.ts for disconnected management, optional fields, keyboard access and absence of bulk controls. FR-01, FR-02, FR-03.
+- [ ] T008 [US1] Extend apps/web/tests/supplier-preview/setup.spec.ts and probe.ts for disconnected management, optional fields, keyboard access and absence of catalog export. FR-01, FR-02, FR-03.
 
 ## Phase 4 — US2 Populate supplier cells (P1)
 
@@ -40,7 +54,7 @@ Goal and independent check — Map O and Q once. Use seeded designs from two cat
 
 - [ ] T009 [P] [US2] Test exact string, Unicode, numeric XLSX, blank, locked, editable, mockup isolation and lookup failure cases in apps/web/tests/functional/design-catalog.test.ts and apps/api/tests/fulfillment-projection.test.ts. FR-04, FR-05.
 - [ ] T010 [P] [US2] Extend apps/api/src/fulfillment/definitions.ts, projection.ts, management-definition.ts and order-runs.ts with explicit operator validation, fictitious examples, fresh SKU matching and bound preview revision. FR-04, FR-05, FR-06.
-- [ ] T011 [P] [US2] Add the two-choice mapping in apps/web/src/features/fulfillment/template-rules.tsx, supplier-setup.ts and dynamic-setup.ts. Verify validation, preset JSON, example and reopen in apps/web/tests/functional/template-json.test.ts. FR-05.
+- [ ] T011 [P] [US2] Add built-in and named URL mapping in apps/web/src/features/fulfillment/template-rules.tsx, supplier-setup.ts and dynamic-setup.ts. Verify validation, preset JSON, example and reopen in apps/web/tests/functional/template-json.test.ts. FR-05.
 - [ ] T012 [US2] Verify unmodified API text through apps/api/src/fulfillment/service.ts and apps/web/src/features/fulfillment/client.ts. Preserve literal text in apps/web/src/features/fulfillment/etsy-file.ts, distinguish conflicting duplicates, and resolve paged assets in order-projection.ts and order-routing-panel.tsx. Handle pending, retry and stale state. Carry the revision in order-operations.ts and dynamic-orders.ts. FR-04, FR-05, FR-06.
 - [ ] T013 [US2] Extend apps/web/tests/order-routing/production.test.ts and apps/web/tests/supplier-preview/setup.spec.ts for BG mapping, newly added catalogs, field validation and privacy. FR-04, FR-05, FR-06.
 

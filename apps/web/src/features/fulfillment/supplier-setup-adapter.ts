@@ -2,9 +2,9 @@ import type { DynamicClient } from "./dynamic-client.ts";
 import type { SetupPort, Supplier } from "./supplier-setup.ts";
 import { editableVersion, isOrdinaryVersion } from "./template-bp.ts";
 import { fulfillmentEnabled } from "./navigation.ts";
-import { usesCatalog } from "./design-assets.ts";
+import { readAssetNames, usesCatalog } from "./design-assets.ts";
 
-export type SetupClient = Pick<DynamicClient, "directory" | "version" | "putSupplier" | "putAssignment" | "putTemplate" | "saveVersion" | "downloadExample">;
+export type SetupClient = Pick<DynamicClient, "directory" | "version" | "putSupplier" | "putAssignment" | "putTemplate" | "saveVersion" | "downloadExample" | "designAssets">;
 
 const messages: Record<string, string> = {
   catalog_disabled: "Design Catalog mappings are not available yet. Remove those mappings before saving.",
@@ -32,6 +32,7 @@ export function setupAdapter(client: SetupClient): SetupPort {
     return version.definition;
   }
   return {
+    assetNames: () => readAssetNames(client.designAssets),
     async directory(shop) {
       const rows: Supplier[] = [];
       const seen = new Set<string>();

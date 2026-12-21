@@ -4,7 +4,11 @@ Proposed 2026-12-18 · [Requirements](spec.md) · [Decisions](research.md) · [R
 
 ## Summary
 
-Deliver manual catalog management independently, then activate the two URL sources in supplier templates. Preserve the three Orders steps. No catalog selector, spreadsheet transfer for designs or image hosting. A missing design is a cell-level result. Product eligibility belongs to [015](../015-product-types/plan.md).
+Keep manual catalog management and built-in and named URL sources in supplier templates. Preserve the three Orders steps. No template catalog selector, catalog export or image hosting. A missing design is a cell-level result. Product eligibility belongs to [015](../015-product-types/plan.md).
+
+Parse CSV or the first XLSX sheet locally. Send only bounded JSON rows via `DynamicClient.importDesigns` to the Owner-only BFF and Nest endpoint. Preview against one workspace snapshot; save the same rows with its revision. Recheck the revision and all rows in one workspace transaction before writing. Reuse existing catalogs, designs, named links and revision storage. Refresh after success; require a new preview on conflict.
+
+**Named URL follow-up** — Append migration twelve without changing the historical nine-to-eleven rehearsal below. Preserve both built-in fields and old request shapes. Roll out compatible readers before saving named mappings. Generated types represent the patterned field as a string; validate the prefix and canonical name at runtime. Enforce per-design name uniqueness after normalization in addition to schema validation. Reuse catalog revision checks, export locks and historical replay.
 
 ## Technical context and project structure
 
@@ -12,7 +16,7 @@ Target main at `8e6534a` or a reviewed successor. Follow ARCH-001 with the exist
 
 1. Add a protected /design-catalog peer page in apps/web/src/app/(protected) and the existing application shell. Reuse the workspace Owner admission, keyboard navigation, readable tables and compact form controls. A catalog opens its rows. Keep name optional, URLs explicit and preserve input on validation failure. Confirm archive and return focus after cancel. Verify reference layouts at 360, 390 and 1440 pixels.
 2. Extend apps/api/src/fulfillment using FulfillmentRepository.transaction, existing lock order and generated contract. Mirror every route in apps/web/src/features/fulfillment via the allowlisted dynamic client and BFF. Use POST-free reads, bounded queries and abort-aware scheduling. Keep session and URL data out of persistent caches and logs.
-3. Extend template validation, projection, saved versions, JSON import/edit, examples and editor together. Only the new top-level operator reads the catalog. Save and reopen both fields. Existing Source, Lookup, CSV and XLSX semantics stay unchanged. Reject unsupported mapping shapes before writes.
+3. Extend template validation, projection, saved versions, JSON import/edit, examples and editor together. Only the top-level operator reads the catalog. List available names in Design Catalog → Field alongside the two built-ins. Direct selection and manual Other URL name entry save the same `extra:<name>` field. Preserve unlisted names on reopen. Existing Source, Lookup, CSV and XLSX semantics stay unchanged. Reject unsupported mapping shapes before writes.
 4. After item selection and routing, load matching assets only for templates using the operator. Walk active asset pages at one revision using the existing request budget. Match in memory against at most 20 selected original strings, keep only matched entries, discard each page and stop on stale scope. Never stream file SKUs to lookup endpoints. Do not show missing-value errors until loading completes. Show a retry on failed reads. Clear results on selection, shop, template or session changes.
 5. Project file cells locally. For connected Etsy orders rebuild facts under the existing authorized preview using fresh transaction SKUs and a consistent catalog snapshot. Reconcile with the displayed revision before consent. Explicit editable overrides take precedence and pass ordinary validation. On revision drift, invalidate confirmation, preserve edits as references and request fresh review. Compare the mapped revision under lock at reservation and each commit. Completed groups retain exact replay. Unaffected legacy operations require no new field.
 

@@ -1,4 +1,5 @@
 import type { DynamicClient, DynamicResult } from "./dynamic-client.ts";
+import { list, object } from "./dynamic-shape.ts";
 
 type Reader = Pick<DynamicClient, "designCatalogs" | "designs">;
 export type Catalog = DynamicResult<"putDesignCatalog">;
@@ -11,6 +12,40 @@ function validLink(value: string) {
   const url = URL.parse(value);
   return /^https:\/\/[^/\\?#]/i.test(value) && !/[\s\\\p{Cc}]/u.test(value) && !value.slice(8).split(/[/?#]/, 1)[0].includes("@") && url && !url.username && !url.password &&
     value.isWellFormed() && [...value].length <= 2048;
+}
+
+export const extraUrlLimit = 50;
+type ExtraUrl = { name: string; url: string };
+const canonicalName = (name: string) => name.trim().normalize("NFC");
+
+export function validExtraUrlName(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 120 && value.isWellFormed()
+    && !/\p{Cc}/u.test(value) && value === canonicalName(value) && [...value].length <= 60;
+}
+
+const pairs = list(object({
+  name: validExtraUrlName,
+  url: (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !!validLink(v),
+}), extraUrlLimit);
+
+export function validExtraUrls(value: unknown): value is ExtraUrl[] {
+  return pairs(value) && new Set(value.map(pair => pair.name)).size === value.length;
+}
+
+export function prepareExtraUrls(rows: ExtraUrl[]) {
+  const names = new Set<string>();
+  const errors: Partial<ExtraUrl>[] = [];
+  const extraUrls = rows.map(row => {
+    const name = canonicalName(row.name);
+    const error: Partial<ExtraUrl> = {};
+    if (/\p{Cc}/u.test(row.name) || !validExtraUrlName(name)) error.name = "Enter a name of 1–60 characters without control characters.";
+    else if (names.has(name)) error.name = "Use a different name for each URL.";
+    names.add(name);
+    if (!validLink(row.url)) error.url = "Enter an HTTPS link without spaces or credentials (up to 2,048 characters).";
+    errors.push(error);
+    return { name, url: row.url };
+  });
+  return { extraUrls, errors };
 }
 
 export function catalogIssues(fields: Fields, design: boolean) {

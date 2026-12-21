@@ -16,7 +16,7 @@ type Args<K extends Name> = K extends "directory" ? [shopId: string | undefined,
   : K extends "file" ? [id: string, expectedSha256?: string]
   : K extends "putAssignment" | "putTemplate" | "saveVersion" ? [supplierId: string, targetId: string, body: Input<K>]
   : K extends "closeGroup" | "closeUnseen" ? [id: string, targetId: string]
-  : K extends "createRun" | "submit" | "downloadExample" ? [body: Input<K>]
+  : K extends "createRun" | "submit" | "downloadExample" | "importDesigns" ? [body: Input<K>]
   : K extends "issueKey" ? [shopId: string]
   : Input<K> extends never ? [id: string] : [id: string, body: Input<K>];
 export type DynamicClient = { [K in Name]: (...args: Args<K>) => Promise<DynamicResult<K>> } & {
@@ -100,6 +100,7 @@ export function dynamicClient(generation: string, lifetime: AbortSignal): Dynami
     productTypePolicy: (cursor, limit) => request("productTypePolicy", [], undefined, page(undefined, cursor, limit)),
     putProductType: (id, body) => request("putProductType", [id], body),
     designCatalogs: query => request("designCatalogs", [], undefined, designQuery(query)),
+    importDesigns: body => request("importDesigns", [], body),
     designs: (id, query) => request("designs", [id], undefined, designQuery(query)),
     designAssets: query => request("designAssets", [], undefined, designQuery(query)),
     putDesignCatalog: (id, body) => request("putDesignCatalog", [id], body),

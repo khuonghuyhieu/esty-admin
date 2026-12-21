@@ -10,6 +10,28 @@ import { normalizeEtsyRows, parseEtsyCsv } from "../../src/features/fulfillment/
 import { syntheticCsv } from "../e2e/etsy-file-fixture.ts";
 import { readSupplierOutputs, supplierExports } from "../../src/features/fulfillment/export-history.ts";
 
+test("custom URLs match exact names, never position, default URLs or another SKU", () => {
+  const definition: OrderDefinition = { language: 1, format: "csv", lookups: {}, columns: [
+    { position: 1, label: "Back", required: true, map: { op: "designCatalog", field: "extra:Back" } },
+    { position: 2, label: "Front", map: { op: "designCatalog", field: "extra:Front" } },
+  ] };
+  const facts = { sku: "A", receiptId: "1", transactionId: "2", quantity: "1" };
+  const asset = { code: "A", designUrl: "https://example.test/art", mockupUrl: null };
+  const back = { name: "Back", url: "https://example.test/back" };
+  const other = { name: "back", url: "https://example.test/other" };
+  for (const extraUrls of [[other, back], [back, other]]) {
+    const assets = new Map([["A", { ...asset, extraUrls }]]);
+    assert.deepEqual(projectOrder(definition, facts, new Map(), assets).map(cell => cell.value), [back.url, ""]);
+    assert.equal(projectOrder(definition, facts, new Map([[1, ""]]), assets)[0].issue, "Required");
+    assert.equal(projectOrder(definition, { ...facts, sku: "a" }, new Map(), assets)[0].value, "");
+  }
+  for (const row of [asset, { ...asset, extraUrls: [other] }]) {
+    const [cell] = projectOrder(definition, facts, new Map(), new Map([["A", row]]));
+    assert.equal(cell.value, "");
+    assert.equal(cell.issue, "Required");
+  }
+});
+
 test("history joins only by output ID across legacy pages, retains partial saves and independent shop files", async () => {
   const file = (id: string) => ({ id, kind: "output" as const, supplier: "Print", versionId: "one", exportedAt: "2026-12-01T00:00:00Z", lineCount: 1, sha256: "a".repeat(64) });
   const outputs = await readSupplierOutputs({ async outputs(shop, cursor, limit) {

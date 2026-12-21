@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { VariationSample } from "./variation-sample";
+import { validExtraUrlName } from "./design-catalog";
 import { Button, Input, Select, Table, Textarea } from "@/components/ui";
 import { lines, mappingChange, purchasedSource, rangeLabel, usesManual, type Column, type Definition, type Review } from "./supplier-setup";
 import { LookupEditor } from "./template-lookup-editor";
@@ -21,9 +22,18 @@ export function PublishedMappingEditor({ definition, ...actions }: TemplateActio
 export function MappingEditor({ save, editJson, port, run, selection, review, initial, toolbar }: TemplateActions & { selection: TemplateSelection; review: Review; initial?: Definition }) {
   const [rules, setRules] = useState<Record<number, Partial<Column>>>(() => initial ? Object.fromEntries(initial.columns.map(c => [c.position, c])) : {});
   const [lookups, setLookups] = useState<Definition["lookups"]>(initial?.lookups ?? {});
-  const groups = lookupGroups(Object.values(rules), lookups);
+  const allRules = Object.values(rules);
+  const groups = lookupGroups(allRules, lookups);
+  const needsNames = allRules.some(column => column.map?.op === "designCatalog");
   const [labels, setLabels] = useState<string[]>([]);
   const suggestions = useId();
+  const [savedNames, setSavedNames] = useState<Set<string> | null>();
+  const requestedNames = useRef(false);
+  useEffect(() => {
+    if (!needsNames || requestedNames.current) return;
+    requestedNames.current = true;
+    void port.assetNames().then(setSavedNames, () => setSavedNames(null));
+  }, [needsNames, port, savedNames]);
   const [issue, fail] = useState("");
   function patch(position: number, value: Partial<Column>) {
     setRules({ ...rules, [position]: { ...rules[position], ...value } });
@@ -33,8 +43,11 @@ export function MappingEditor({ save, editJson, port, run, selection, review, in
     for (const { position, label, choices } of review.columns) {
       const rule = rules[position] ?? {};
       const map = rule.map ?? { op: "empty" };
+      if (map.op === "designCatalog" && map.field.startsWith("extra:") && !validExtraUrlName(map.field.slice(6))) {
+        return fail(`Column ${position}: enter a custom URL name of 1–60 characters without control characters.`);
+      }
       if (action !== "json" && map.op === "empty" && (rule.required || rule.requiredWhen)) return fail(`Column ${position}: remove the requirement or supply a value.`);
-      if (action !== "json" && rule.requiredWhen && !purchasedSource({ op: "source", field: rule.requiredWhen.field }) && !Object.values(rules).some(other => other.map?.op === "source" && other.map.field === rule.requiredWhen?.field && other.editable === false)) {
+      if (action !== "json" && rule.requiredWhen && !purchasedSource({ op: "source", field: rule.requiredWhen.field }) && !allRules.some(other => other.map?.op === "source" && other.map.field === rule.requiredWhen?.field && other.editable === false)) {
         return fail(`Column ${position}: map ${lookupLabel(rule.requiredWhen.field)} directly without edits before using it in a requirement.`);
       }
       const allowed = choices ?? lines(String(data.get(`choices${position}`) ?? ""));
@@ -67,6 +80,14 @@ export function MappingEditor({ save, editJson, port, run, selection, review, in
         {review.omitted.map((item, i) => <p key={i}>Excluded {item.kind} · {rangeLabel("row", item.first, item.last)}, {rangeLabel("column", item.left, item.right)}</p>)}
       </details>}
       {issue && <p role="alert">{issue}</p>}
+      {needsNames && savedNames === undefined && <p role="status">Loading saved URL names…</p>}
+      {needsNames && savedNames === null && <div className={styles.row}>
+        <span role="alert">Could not load saved URL names. Enter a name manually or retry.</span>
+        <Button type="button" onClick={() => {
+          requestedNames.current = false;
+          setSavedNames(undefined);
+        }}>Retry URL names</Button>
+      </div>}
       <VariationSuggestions value={labels.length ? suggestions : undefined}>
       <Table regionLabel="Column mappings" className={mapping.columns} filters={<>
         <details>
@@ -87,7 +108,7 @@ export function MappingEditor({ save, editJson, port, run, selection, review, in
             return <tr key={position}>
               <th scope="row">#{position} · <span className={styles.label}>{label || "(blank)"}</span>{choices && <p>Allowed: {choices.join(" / ")}</p>}</th>
               <td>{suggestion && (!map || map.op === "empty") && <Button type="button" onClick={() => patch(position, mappingChange(rule, { op: "source", field: suggestion }))}>Use {suggestion}</Button>}
-                <Rule label={`Mapping ${position}`} map={map} choices={choices}
+                <Rule label={`Mapping ${position}`} map={map} choices={choices} urlNames={savedNames ?? undefined}
                   change={next => patch(position, mappingChange(rule, next))} />
                 {map && map.op !== "empty" && (purchasedSource(map)
                   ? <p>Uses the exact Etsy value. Switch to Manual entry to edit it in Orders.</p>

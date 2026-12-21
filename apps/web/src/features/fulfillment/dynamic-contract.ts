@@ -12,8 +12,9 @@ const routes = Object.entries(endpoints).map(([key, route]) => ({ name: key as N
 const params: Record<string, typeof uuid> = { ":id": uuid, ":template": uuid, ":shop": decimal, ":group": groupId };
 export function matchRoute(path: string, method: string) {
   const parts = path.split("/");
+  const literal = path === workspace.productTypePolicy.path || path === workspace.importDesigns.path;
   const candidates = routes.filter(route => route.parts.length === parts.length && route.parts.every((part, i) =>
-    part === parts[i] || (part.startsWith(":") && path !== workspace.productTypePolicy.path)));
+    part === parts[i] || (part.startsWith(":") && !literal)));
   if (!candidates.length) return;
   if (!candidates[0].parts.every((part, i) => !part.startsWith(":") || params[part](parts[i]))) throw new DynamicFailure("invalid_request");
   return { name: candidates.find(route => route.method === method)?.name, allow: candidates.map(route => route.method).join(", ") };
@@ -46,7 +47,7 @@ export async function validResult(name: Name, url: URL, body: unknown, status: n
     && (status === 202) === value.groups.some(g => g.state === "pending");
   if (status === 202) return name === "previewRun" && "remaining" in value;
   if ("remaining" in value) return false;
-  if (("items" in value && "revision" in value) || ("id" in value && ("enabled" in value && "key" in value || "archived" in value)))
+  if ("catalogsCreated" in value || ("items" in value && "revision" in value) || ("id" in value && ("enabled" in value && "key" in value || "archived" in value)))
     return workspaceResult(name, url, body, value, id, child);
   if ("suppliers" in value) {
     const management = url.searchParams.get("view") === "management";

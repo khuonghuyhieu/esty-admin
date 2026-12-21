@@ -27,6 +27,31 @@ const ordinary: Definition = {
 const preset = { schema: 1, supplier: { name: "Paper Studio", code: "PAP" }, template: { name: "Packing", definition: ordinary } };
 const jsonFile = (data: unknown) => new File([JSON.stringify(data)], "preset.json");
 
+test("supplier setup offers all 50 extra names without mixing in the built-in URLs", async t => {
+  const names = Array.from({ length: 49 }, (_, i) => `Sleeve ${i + 1}`).concat("Back");
+  const asset = { code: "A", designUrl: "https://example.test/design", mockupUrl: "https://example.test/mockup",
+    extraUrls: names.map(name => ({ name, url: "https://example.test/asset" })) };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ revision: 1, nextCursor: null, items: [asset] }));
+  const port = setupAdapter(dynamicClient("g".repeat(43), t.signal));
+  assert.deepEqual(await port.assetNames(), new Set(names));
+  asset.extraUrls.push({ name: "Too many", url: "https://example.test/extra" });
+  await assert.rejects(port.assetNames(), { code: "upstream_unavailable" });
+});
+
+test("asset suggestions collect only distinct exact names across one catalog revision", async () => {
+  const url = "https://example.test/asset";
+  const asset = { code: "SKU", designUrl: url, mockupUrl: null };
+  const designAssets: SetupClient["designAssets"] = async query => {
+    if (!query?.cursor) return { revision: 4, nextCursor: "next", items: [asset,
+      { ...asset, code: "A", extraUrls: [{ name: "Back", url }] }] };
+    assert.deepEqual(query, { limit: 50, revision: 4, cursor: "next" });
+    return { revision: 4, nextCursor: null, items: [
+      { ...asset, code: "B", extraUrls: [{ name: "back", url }, { name: "Back", url }] }] };
+  };
+  const port = setupAdapter({ designAssets } as SetupClient);
+  assert.deepEqual(await port.assetNames(), new Set(["Back", "back"]));
+});
+
 test("local preset accepts only a bounded new supplier and current ordinary template", async () => {
   const serialized = JSON.stringify(preset);
   const exact = serialized.padEnd(256 * 1024);

@@ -11,6 +11,21 @@ const definition: Definition = { language: 1, format: "xlsx", sheet: "Packing", 
 const template = { name: "Sheet", definition };
 const file = (value: string) => new File([value], "template.json");
 
+test("custom URL presets preserve exact canonical names and count Unicode code points", async () => {
+  const custom = (name: string): Definition => ({ ...definition, columns: [
+    { position: 1, label: "Art", map: { op: "designCatalog", field: `extra:${name}` } },
+  ] });
+  for (const name of ["Back:É", "back:É", "𐐀".repeat(60)]) {
+    const value = { ...template, definition: custom(name) };
+    const json = templateJson(supplier, value);
+    assert.deepEqual(await readTemplatePreset(json, "ART"), value);
+    assert.deepEqual((await readSupplierPreset(file(json), [])).template, value);
+  }
+  for (const name of ["", " side", "side ", "e\u0301", "x\u0085y", "𐐀".repeat(61)]) {
+    await assert.rejects(readTemplatePreset(templateJson(supplier, { ...template, definition: custom(name) }), "ART"));
+  }
+});
+
 test("template import extracts only the matching layout and never relaxes Add supplier uniqueness", async () => {
   const json = templateJson(supplier, template);
   assert.deepEqual(JSON.parse(json), { schema: 1, supplier: { name: "Studio", code: "ART" }, template });

@@ -5,7 +5,7 @@ Proposed PostgreSQL relations under app_private. Use existing workspace and auth
 | Record | Fields and invariants |
 | --- | --- |
 | design_catalogs | workspace_id, id (UUID), name (1–120 trimmed characters), archived, revision. Primary key (workspace_id, id). Empty catalogs are valid. |
-| designs | workspace_id, id (UUID), catalog_id, code, optional name, design_url, optional mockup_url, archived, revision. One mandatory parent. No cascade deletion. |
+| designs | workspace_id, id (UUID), catalog_id, code, optional name, design_url, optional mockup_url, extra_urls JSONB NOT NULL DEFAULT '[]', archived, revision. One mandatory parent. No cascade deletion. |
 | design_catalog_state | One monotonically increasing revision per workspace. No row means revision zero. |
 | supplier_groups | Add nullable catalog_revision for catalog-dependent reservations. Old and unrelated groups have null. Preserve historical immutability and existing issuance rights. |
 
