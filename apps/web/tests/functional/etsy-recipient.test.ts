@@ -27,6 +27,25 @@ test("recipient consent URL binds exact client, callback, scope, PKCE and unique
   assert.throws(() => readRecipientConfig({ ...environment, ETSY_CLIENT_ID: "client\nheader" }), /configuration_unavailable/);
 });
 
+test("hosted invitation start accepts only the registered production callback", async () => {
+  const hosted = { ...environment, APP_SESSION_MODE: "hosted", APP_ORIGIN: "https://app.fizzyglobalco.com",
+    APP_API_ORIGIN: "https://api.fizzyglobalco.com", APP_AUTH_URL: "https://auth.example.test",
+    APP_AUTH_API_KEY: "sb_publishable_synthetic" };
+  const registered = "https://api.fizzyglobalco.com/integrations/etsy/callback";
+  for (const redirect_uri of [registered, "https://api.lovora.us/integrations/etsy/callback", `${registered}/`, `${registered}?x=1`]) {
+    const input = new NextRequest(`${hosted.APP_ORIGIN}/api/integrations/etsy/invite/start`, {
+      method: "POST", headers: { host: "app.fizzyglobalco.com", origin: hosted.APP_ORIGIN,
+        "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: JSON.stringify({ secret }),
+    });
+    const response = await handleInvitationStart(input, hosted, async url => {
+      assert.equal(url, "https://api.fizzyglobalco.com/integrations/etsy/invite/start");
+      return new Response(null, { status: 303, headers: { location: consent({ redirect_uri }) } });
+    });
+    assert.equal(response.status, redirect_uri === registered ? 200 : 503);
+    if (response.ok) assert.deepEqual(await response.json(), { consentUrl: consent({ redirect_uri }) });
+  }
+});
+
 test("recipient bridge requires no Lovora login and forwards only exact capability plus technical protection", async () => {
   let calls = 0;
   const response = await handleInvitationStart(request({ secret }, { cookie: "untrusted=browser-cookie", authorization: "Bearer caller", "x-app-access-token": "caller-token", "x-forwarded-host": "evil.test" }), environment, async (url, init) => {

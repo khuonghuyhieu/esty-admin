@@ -153,7 +153,7 @@ export async function readinessSuccessorSmoke(t: TestContext, evidence: string, 
   assert.equal(sha256(uploaded), etsyReadinessReplacement.uploadedArchiveDigest);
   const vercel: Record<string, any> = {
     [`/v9/projects/${artifactTarget.project}`]: json(join(history, 'vercel-project.json')),
-    [`/v9/projects/${artifactTarget.project}/domains/api.lovora.us`]: json(join(history, 'vercel-domain.json')),
+    [`/v9/projects/${artifactTarget.project}/domains/api.fizzyglobalco.com`]: { ...json(join(history, 'vercel-domain.json')), name: 'api.fizzyglobalco.com' },
     [`/v10/projects/${artifactTarget.project}/env`]: json(join(history, 'vercel-env-metadata-only.json')),
     [`/v13/deployments/${f.packet.predecessor.id}`]: json(join(history, 'vercel-predecessor.json')),
     [`/v6/deployments/${f.packet.predecessor.id}/files`]: json(join(history, 'vercel-predecessor-tree.json')),
@@ -195,10 +195,10 @@ export async function readinessSuccessorSmoke(t: TestContext, evidence: string, 
     if (url.hostname === 'api.vercel.com') {
       if (method !== 'GET') count.create++;
       assert.equal(method, 'GET', 'No CREATE or real promotion transport is available');
-      if (url.pathname === '/v4/aliases/api.lovora.us') {
+      if (url.pathname === '/v4/aliases/api.fizzyglobalco.com') {
         const currentAlias = fault === 'wrong-alias' ? 'dpl_unapproved' : alias;
         if (fault === 'wrong-alias') observedFault = true;
-        return Response.json({ ...json(join(history, 'vercel-alias.json')), deploymentId: currentAlias, deployment: { id: currentAlias } });
+        return Response.json({ ...json(join(history, 'vercel-alias.json')), alias: 'api.fizzyglobalco.com', deploymentId: currentAlias, deployment: { id: currentAlias } });
       }
       if (url.pathname.startsWith(`/v8/deployments/${candidate.id}/files/`)) {
         const bytes = Buffer.from(uploaded);
@@ -211,7 +211,7 @@ export async function readinessSuccessorSmoke(t: TestContext, evidence: string, 
       if (fault === 'wrong-candidate' && url.pathname === `/v13/deployments/${candidate.id}`) { value.id = f.origin.id; observedFault = true; }
       return Response.json(value);
     }
-    if (![candidate.url, 'api.lovora.us'].includes(url.hostname)) { count.external++; assert.fail(`Unrecorded network destination: ${url.hostname}`); }
+    if (![candidate.url, 'api.fizzyglobalco.com'].includes(url.hostname)) { count.external++; assert.fail(`Unrecorded network destination: ${url.hostname}`); }
     const headers = new Headers(init.headers), candidateHttp = url.hostname === candidate.url;
     if (!candidateHttp && alias !== candidate.id) count.predecessorHttp++;
     assert.ok(!recovery || candidateHttp || alias === candidate.id, 'Recovery must not query predecessor health');

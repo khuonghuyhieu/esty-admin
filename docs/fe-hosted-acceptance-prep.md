@@ -51,7 +51,7 @@ All paths below refer to this worktree's committed source. Line references ident
 |---|---|
 | `APP_SESSION_MODE` | Hosted mode selected; local relaxation forbidden on hosted platforms. |
 | `APP_ORIGIN` | Exact approved FE HTTPS origin; Host/Origin alignment, no path/query/credentials. Do not assume a preview alias shares production cookies. |
-| `APP_API_ORIGIN` | Approved API HTTPS origin and intended deployment; final BE target remains `https://api.lovora.us`. |
+| `APP_API_ORIGIN` | Approved API HTTPS origin and intended deployment; final BE target remains `https://api.fizzyglobalco.com`. |
 | `APP_AUTH_URL` | Auth base/project aligned with BE issuer/project; supported root or `/auth/v1` base. |
 | `APP_AUTH_API_KEY` | Server-held publishable key or matching-project legacy anon class; not service-role/secret/admin. Confirmation only, no key disclosure. |
 | `APP_API_TECHNICAL_KEY` | Server-only technical bearer provisioned and aligned with BE; no value, digest or browser alias requested. |

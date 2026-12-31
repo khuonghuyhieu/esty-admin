@@ -14,7 +14,7 @@ const hosted = {
   SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: 'aws-0-ap-northeast-2.pooler.supabase.com',
   SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'postgres.eotmpaliqcxxcotrcols',
   DATABASE_URL: `postgresql://postgres.eotmpaliqcxxcotrcols:${canary}@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres`,
-  BROWSER_ORIGIN: 'https://app.lovora.us',
+  BROWSER_ORIGIN: 'https://app.fizzyglobalco.com',
 };
 
 async function runStartup(mode: 'managed' | 'import' | 'initializer' | 'hang' | 'bind' | 'config' | 'unknown-config',
@@ -184,8 +184,8 @@ test('startup config rejects identify only fixed app and Etsy fields without val
     APP_RETENTION_POLICY_ID: 'synthetic-policy',
     DATABASE_URL: `postgresql://app_runtime:${canary}@127.0.0.1:55432/postgres`,
     ETSY_ENABLED: 'true', ETSY_CLIENT_ID: canary, ETSY_SHARED_SECRET: canary,
-    ETSY_CALLBACK_URL: 'https://api.lovora.us/integrations/etsy/callback',
-    ETSY_RETURN_ORIGIN: 'https://app.lovora.us', ETSY_INVITATION_ORIGIN: 'https://app.lovora.us',
+    ETSY_CALLBACK_URL: 'https://api.fizzyglobalco.com/integrations/etsy/callback',
+    ETSY_RETURN_ORIGIN: 'https://app.fizzyglobalco.com', ETSY_INVITATION_ORIGIN: 'https://app.fizzyglobalco.com',
     ETSY_INVITATION_TTL_SECONDS: '300', ETSY_RETENTION_SECONDS: '300',
     ETSY_TOKEN_ACTIVE_KEY_ID: 'synthetic', ETSY_TOKEN_KEYRING: JSON.stringify({ synthetic: Buffer.alloc(32, 1).toString('base64url') }),
   };

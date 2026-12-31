@@ -140,14 +140,14 @@ function completedRecoveryFixture(artifact: VerifiedArtifact, fault = '') {
         sourceCommit: fault === 'app-controller' ? data.journals[0].sha : app.revision,
         sourceDigest: app.sourceDigest, artifactSha256: fault === 'app-artifact' ? '0'.repeat(64) : app.artifactDigest } });
     const response = await h.transport(raw, init);
-    if (url.hostname === 'api.vercel.com' && path === '/v4/aliases/api.lovora.us') {
+    if (url.hostname === 'api.vercel.com' && path === '/v4/aliases/api.fizzyglobalco.com') {
       aliases++;
       const alias = await response.json() as any;
       if (alias.deploymentId === 'dpl_previous') alias.deploymentId = app.id;
       if (fault === 'alias' || (fault === 'alias-drift' && aliases > 1)) alias.deploymentId = 'dpl_foreign';
       return Response.json(alias);
     }
-    if (url.hostname === 'api.lovora.us' && h.counts().promotions === 0) {
+    if (url.hostname === 'api.fizzyglobalco.com' && h.counts().promotions === 0) {
       effects.predecessorHttp++;
       if (response.headers.has('x-activation-config-digest')) response.headers.set('x-activation-config-digest',
         fault === 'runtime' ? '0'.repeat(64) : '2735b4ec8d3d26b9a5e14f81954c25729159b96b62bc6d508754d7b4f337064a');
@@ -234,12 +234,12 @@ function completedBridgeMigrationFixture(f: { artifact: VerifiedArtifact; policy
         statuses[0]!.id++; return Response.json(statuses);
       }
     }
-    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.lovora.us') {
+    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.fizzyglobalco.com') {
       const alias = await response.json() as { deploymentId: string };
       if (alias.deploymentId === origin.predecessor.id) alias.deploymentId = installed.id;
       return Response.json(alias);
     }
-    if (url.hostname === 'api.lovora.us' && response.headers.has('x-activation-config-digest')) {
+    if (url.hostname === 'api.fizzyglobalco.com' && response.headers.has('x-activation-config-digest')) {
       response.headers.set('x-activation-config-digest', fault === 'runtime' ? '0'.repeat(64) : installed.configDigest);
       response.headers.set('x-app-schema-mode', 'team-schema-bridge');
     }
@@ -323,12 +323,12 @@ function completedTeamReleaseFixture(f: Parameters<typeof completedBridgeMigrati
           sourceDigest: migrated.sourceDigest, artifactSha256: migrated.artifactDigest } });
     }
     const response = await h.transport(raw, init);
-    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.lovora.us') {
+    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.fizzyglobalco.com') {
       const alias = await response.json() as { deploymentId: string };
       if (alias.deploymentId === h.installed.id) alias.deploymentId = migrated.id;
       return Response.json(alias);
     }
-    if (url.hostname === 'api.lovora.us' && response.headers.has('x-activation-config-digest')) {
+    if (url.hostname === 'api.fizzyglobalco.com' && response.headers.has('x-activation-config-digest')) {
       response.headers.delete('x-app-schema-mode');
       response.headers.set('x-activation-config-digest', migrated.configDigest);
     }
@@ -528,16 +528,16 @@ function fulfillmentReleaseFixture(f: Parameters<typeof completedBridgeMigration
           sourceDigest: previous.sourceDigest, artifactSha256: previous.artifactDigest } });
     }
     const response = await h.transport(raw, init);
-    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.lovora.us') {
+    if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.fizzyglobalco.com') {
       const alias = await response.json() as { deploymentId: string };
       if (alias.deploymentId === h.migrated.id) alias.deploymentId = previous.id;
       return Response.json(alias);
     }
-    if (url.hostname === 'api.lovora.us' || url.hostname.endsWith('.vercel.app')) {
+    if (url.hostname === 'api.fizzyglobalco.com' || url.hostname.endsWith('.vercel.app')) {
       const protectedHealth = init?.method !== 'OPTIONS' && ['/health/live', '/health/ready'].includes(url.pathname)
         && new Headers(init?.headers).get('authorization') === `Bearer ${h.credentials.bearer}`;
       if (protectedHealth) {
-        const predecessor = url.hostname === 'api.lovora.us' && h.counts().promotions === 0;
+        const predecessor = url.hostname === 'api.fizzyglobalco.com' && h.counts().promotions === 0;
         response.headers.set('x-activation-config-digest', predecessor ? previous.configDigest : request.configDigest);
         response.headers.set('x-app-account-provisioning', 'hosted-v1');
         response.headers.set('cache-control', 'private, no-store');
@@ -878,11 +878,11 @@ test('ordinary release and follow-on retain genuine recovery authority after Act
           return Response.json({ sha: followOn.run.revision, commit: { tree: { sha: followOn.run.tree } } });
         }
         const response = await followOn.transport(raw, init);
-        if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.lovora.us') {
+        if (url.hostname === 'api.vercel.com' && url.pathname === '/v4/aliases/api.fizzyglobalco.com') {
           const alias = await response.json() as any;
           return Response.json({ ...alias, deploymentId: 'dpl_candidate' });
         }
-        if (url.hostname === 'api.lovora.us' && response.headers.has('x-activation-config-digest')) {
+        if (url.hostname === 'api.fizzyglobalco.com' && response.headers.has('x-activation-config-digest')) {
           response.headers.set('x-activation-config-digest', h.schema.configDigest);
         }
         return response;
@@ -2030,7 +2030,7 @@ test('L0 strict cutover acceptance retains committed versions and same-ID final 
   state.acknowledgeMigration(report); state.submitted('promotion'); state.acknowledgePromotion();
   const result = state.finish({ stage: 'receipt', category: null, nextAction: 'run-acceptance', receiptDigest: '9'.repeat(64),
     proof: { deploymentId: 'dpl_held', artifactDigest: state.request.artifactDigest, configDigest: state.request.configDigest,
-      schemaDigest: manifestDigest(state.request.schema.target), domain: 'api.lovora.us', checks: 'passed' } });
+      schemaDigest: manifestDigest(state.request.schema.target), domain: 'api.fizzyglobalco.com', checks: 'passed' } });
   assert.equal(result.status, 'accepted');
   assert.deepEqual(result.effects, { create: 'ACKed', migration: 'ACKed', promotion: 'ACKed' });
   assert.deepEqual(result.migration?.after, etsyReleaseManifest.map(item => item.name));
@@ -2049,13 +2049,13 @@ const revision = 'a'.repeat(40);
 const digest = 'b'.repeat(64);
 const deploy = parseDeployConfig({ VERCEL_TOKEN: 'synthetic-provider-token', VERCEL_PROJECT_ID: 'prj_uITHKLUGGE98VxrEcs5FoktBbcls',
   VERCEL_SCOPE: 'khuonghuyhieu0705s-projects', VERCEL_TEAM_ID: artifactTarget.owner, REPOSITORY: 'https://github.com/synthetic/repository',
-  DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: 'c'.repeat(64), API_ORIGIN: 'https://api.lovora.us', BROWSER_ORIGIN: 'https://app.lovora.us' });
+  DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: 'c'.repeat(64), API_ORIGIN: 'https://api.fizzyglobalco.com', BROWSER_ORIGIN: 'https://app.fizzyglobalco.com' });
 const project = { id: deploy.VERCEL_PROJECT_ID, name: 'esty-admin-api', accountId: deploy.VERCEL_TEAM_ID,
   rootDirectory: 'apps/api', framework: 'nestjs', nodeVersion: '24.x', buildCommand: null, installCommand: null, outputDirectory: null,
   link: { type: 'github', org: 'synthetic', repo: 'repository', repoId: 123, productionBranch: 'main', deployHooks: [] } };
 const deployment = { id: 'dpl_synthetic', projectId: deploy.VERCEL_PROJECT_ID, ownerId: deploy.VERCEL_TEAM_ID, target: 'production', readyState: 'READY' };
-const domain = { name: 'api.lovora.us', projectId: deploy.VERCEL_PROJECT_ID, verified: true };
-const alias = { alias: 'api.lovora.us', projectId: deploy.VERCEL_PROJECT_ID, deploymentId: deployment.id, deployment: { id: deployment.id } };
+const domain = { name: 'api.fizzyglobalco.com', projectId: deploy.VERCEL_PROJECT_ID, verified: true };
+const alias = { alias: 'api.fizzyglobalco.com', projectId: deploy.VERCEL_PROJECT_ID, deploymentId: deployment.id, deployment: { id: deployment.id } };
 function synthetic(options: { project?: unknown; domain?: unknown; deployment?: unknown; alias?: (count: number) => unknown; smoke?: () => Response; postStatus?: number; createId?: string; files?: unknown; onUpload?: () => Promise<void>; onRequest?: (url: URL, init?: RequestInit) => void; artifact?: VerifiedArtifact } = {}) {
   let bindings = 0, requests = 0;
   const selected = options.artifact ?? artifact;
@@ -2072,7 +2072,7 @@ function synthetic(options: { project?: unknown; domain?: unknown; deployment?: 
       assert.equal(url.searchParams.get('teamId'), deploy.VERCEL_TEAM_ID);
       assert.equal(url.searchParams.get('slug'), deploy.VERCEL_SCOPE);
       if (url.pathname === `/v9/projects/${deploy.VERCEL_PROJECT_ID}`) return Response.json(options.project ?? project);
-      if (url.pathname.endsWith('/domains/api.lovora.us')) return Response.json(options.domain ?? domain);
+      if (url.pathname.endsWith('/domains/api.fizzyglobalco.com')) return Response.json(options.domain ?? domain);
       if (url.pathname === '/v2/files') {
         uploads++;
         assert.equal(init?.method, 'POST'); assert.equal(headers.get('content-type'), 'application/octet-stream');
@@ -2099,7 +2099,7 @@ function synthetic(options: { project?: unknown; domain?: unknown; deployment?: 
       if (url.pathname === `/v13/deployments/${deployment.id}`) {
         return Response.json(options.deployment ?? deployment);
       }
-      if (url.pathname === '/v4/aliases/api.lovora.us') { bindings++; return Response.json(options.alias?.(bindings) ?? alias); }
+      if (url.pathname === '/v4/aliases/api.fizzyglobalco.com') { bindings++; return Response.json(options.alias?.(bindings) ?? alias); }
       throw new Error('Unexpected synthetic provider route; no network fallback.');
     }
     assert.equal(url.origin, deploy.API_ORIGIN);
@@ -2124,7 +2124,7 @@ test('source approval rejects dirty, mismatched revision and changed manifest', 
 });
 test('deploy context rejects retired, mixed, wrong project, implicit target and unsafe origins', () => {
   for (const changes of [{ RENDER_API_KEY: 'synthetic' }, { DATABASE_URL: 'synthetic' }, { MIGRATION_DATABASE_URL: 'synthetic' },
-    { API_ORIGIN: 'http://api.lovora.us' }, { API_ORIGIN: 'https://other.example' }, { VERCEL_PROJECT_ID: 'prj_other' },
+    { API_ORIGIN: 'http://api.fizzyglobalco.com' }, { API_ORIGIN: 'https://other.example' }, { VERCEL_PROJECT_ID: 'prj_other' },
     { VERCEL_SCOPE: 'other' }, { VERCEL_TEAM_ID: '../other' }, { DEPLOYMENT_TARGET: undefined }, { DEPLOYMENT_TARGET: 'preview' },
     { REPOSITORY: deploy.REPOSITORY + '.git' }, { PREVIEW_ACCESS_KEY: 'wrong' }]) assert.throws(() => parseDeployConfig({ ...deploy, ...changes }));
 });
@@ -2580,7 +2580,7 @@ function etsyPacket(root: string): EtsyReleasePacket {
     sourceDigest: 'c'.repeat(64), artifactDigest: 'd'.repeat(64), runtimeDigest: 'e'.repeat(64), configBundleDigest: 'f'.repeat(64),
     migrationInputDigest: '1'.repeat(64), previousDigest: manifestDigest(etsyReleaseManifest.slice(0, 3)), targetDigest: manifestDigest(etsyReleaseManifest),
     target: 'local', driverDigest: '2'.repeat(64), nodeDigest: '3'.repeat(64), cliDigest: '4'.repeat(64), cliOwnFilesDigest: '5'.repeat(64),
-    browserOrigin: 'https://app.lovora.us', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(), metadataDigest: '6'.repeat(64),
+    browserOrigin: 'https://app.fizzyglobalco.com', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(), metadataDigest: '6'.repeat(64),
     predecessor: { id: 'dpl_old', revision: '7'.repeat(40), tree: '8'.repeat(40), sourceDigest: '9'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: 'b'.repeat(64) },
     window: { start: Date.now() - 1000, end: Date.now() + 600000 },
     grants: { exclusiveOwnerLease: 'synthetic-exclusive-lease', automatedDelivery: 'disabled', maintenance: 'approved-readiness-interruption',
@@ -2825,8 +2825,8 @@ test('Etsy setup provider checks exact pending503 reason config archive and alia
     assert.notEqual(headers.get('authorization'), `Bearer ${githubCanary}`);
     if (url.origin === 'https://api.vercel.com') {
       assert.equal(headers.get('authorization'), 'Bearer synthetic-provider-token');
-      if (url.pathname.endsWith('/domains/api.lovora.us')) return Response.json(domain);
-      if (url.pathname === '/v4/aliases/api.lovora.us') return Response.json({ ...alias, deploymentId: fault === 'alias' ? 'dpl_other' : 'dpl_old', deployment: { id: fault === 'alias' ? 'dpl_other' : 'dpl_old' } });
+      if (url.pathname.endsWith('/domains/api.fizzyglobalco.com')) return Response.json(domain);
+      if (url.pathname === '/v4/aliases/api.fizzyglobalco.com') return Response.json({ ...alias, deploymentId: fault === 'alias' ? 'dpl_other' : 'dpl_old', deployment: { id: fault === 'alias' ? 'dpl_other' : 'dpl_old' } });
       if (url.pathname === `/v9/projects/${artifactTarget.project}`) return Response.json({ ...project, link: { ...project.link, org: 'khuonghuyhieu', repo: 'esty-admin' } });
       if (url.pathname.includes('/env')) return Response.json({ envs: fault === 'metadata' ? envs.slice(1) : envs });
       if (url.pathname === '/v13/deployments/dpl_old') return Response.json({ ...deployment, id: 'dpl_old', regions: ['icn1'],
@@ -2858,9 +2858,9 @@ test('Etsy setup provider checks exact pending503 reason config archive and alia
       }
       throw new Error('Unapproved synthetic provider route');
     }
-    assert.ok(['https://synthetic.vercel.app', 'https://api.lovora.us'].includes(url.origin));
+    assert.ok(['https://synthetic.vercel.app', 'https://api.fizzyglobalco.com'].includes(url.origin));
     if (url.origin === 'https://synthetic.vercel.app') candidateHttpReads++;
-    const old = url.origin === 'https://api.lovora.us', digest = old ? packet.predecessor.configDigest : packet.runtimeDigest;
+    const old = url.origin === 'https://api.fizzyglobalco.com', digest = old ? packet.predecessor.configDigest : packet.runtimeDigest;
     if (healthFault && url.pathname === healthFault.route && init?.method !== 'OPTIONS'
       && (headers.get('authorization') === `Bearer ${'c'.repeat(64)}`) === healthFault.authorized) {
       const response = new Response(new ReadableStream({

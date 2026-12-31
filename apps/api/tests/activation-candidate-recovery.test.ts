@@ -31,6 +31,7 @@ function fixture(t: TestContext) {
     controlDigest: sha256('synthetic-control'), guard: { digest: sha256('synthetic-executable'), verify() { return {}; } } };
   const candidate = json(join(captured, 'candidate-metadata.json')), observed = json(join(captured, 'provider-observations.json'));
   assert.ok(object(candidate) && object(observed));
+  assert.ok(object(observed.domain) && object(observed.alias));
   const values: Record<string, unknown> = {
     '/commits/main': { sha: target.workflowRevision, commit: { tree: { sha: target.workflowTree } } },
     [`/actions/runs/${target.workflowRun}`]: { id: Number(target.workflowRun), run_attempt: 1, status: 'completed', conclusion: 'failure',
@@ -41,8 +42,8 @@ function fixture(t: TestContext) {
     [`/deployments/${target.journal}/statuses?per_page=100`]: [{ state: 'in_progress', description: `ack:${target.candidate}`,
       log_url: `https://github.com/khuonghuyhieu/esty-admin/actions/runs/${target.workflowRun}` }],
     [`/v13/deployments/${target.candidate}`]: candidate.metadata,
-    [`/v9/projects/${target.project}/domains/api.lovora.us`]: observed.domain,
-    [`/v4/aliases/api.lovora.us?projectId=${target.project}`]: observed.alias,
+    [`/v9/projects/${target.project}/domains/api.fizzyglobalco.com`]: { ...observed.domain, name: 'api.fizzyglobalco.com' },
+    [`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`]: { ...observed.alias, alias: 'api.fizzyglobalco.com' },
     [`/v6/deployments/${target.candidate}/files`]: observed.fileEnvelope,
     [`/v8/deployments/${target.candidate}/files/${target.partitionUid}`]: { data: readFileSync(join(captured, 'candidate-source.tgz.part1')).toString('base64') },
   };
@@ -50,7 +51,7 @@ function fixture(t: TestContext) {
   async function read(path: string) { calls.remote++; assert.ok(Object.hasOwn(values, path), `Unexpected recovery read: ${path}`); return structuredClone(values[path]); }
   const io: RecoveryIo = { github: read, vercel: read, async promote() {
     calls.promote++;
-    values[`/v4/aliases/api.lovora.us?projectId=${target.project}`] = { alias: 'api.lovora.us', projectId: target.project, deploymentId: target.candidate };
+    values[`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`] = { alias: 'api.fizzyglobalco.com', projectId: target.project, deploymentId: target.candidate };
     return { code: 0, aborted: false };
   } };
   const bearer = () => { calls.bearer++; return { value: 'a'.repeat(64), dispose() { calls.disposed++; this.value = ''; } }; };
@@ -83,7 +84,7 @@ test('recovery rejects source, config, region, alias, journal and archive mismat
       if (kind === 'region') candidate.regions = ['iad1'];
       else { assert.ok(object(candidate.meta)); candidate.meta.activationConfigDigest = '0'.repeat(64); }
     }
-    if (kind === 'alias') f.values[`/v4/aliases/api.lovora.us?projectId=${target.project}`] = { alias: 'api.lovora.us', projectId: target.project, deploymentId: 'dpl_other' };
+    if (kind === 'alias') f.values[`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`] = { alias: 'api.fizzyglobalco.com', projectId: target.project, deploymentId: 'dpl_other' };
     if (kind === 'journal') f.values[`/deployments/${target.journal}/statuses?per_page=100`] = [{ state: 'success' }];
     if (kind === 'archive') f.values[`/v8/deployments/${target.candidate}/files/${target.partitionUid}`] = { data: 'YWJj' };
     assert.deepEqual(await attestBridgeRecovery(f.context, f.io, f.bearer, AbortSignal.timeout(30000), f.transport), { stage: 'metadata', category: 'refused' });
@@ -443,8 +444,8 @@ test('external proof, lineage, exclusion and current-main mismatches cannot reac
         run.head_sha = bridgeExternalStartupProof.workflowRevision;
       }
       if (kind === 'exclusion') f.values[`/deployments/${target.journal}/statuses?per_page=100`] = [{ state: 'success' }];
-      if (kind === 'alias') f.values[`/v4/aliases/api.lovora.us?projectId=${target.project}`] = {
-        alias: 'api.lovora.us', projectId: target.project, deploymentId: target.candidate,
+      if (kind === 'alias') f.values[`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`] = {
+        alias: 'api.fizzyglobalco.com', projectId: target.project, deploymentId: target.candidate,
       };
       if (kind === 'region') {
         const candidate = f.values[`/v13/deployments/${target.candidate}`]; assert.ok(object(candidate)); candidate.regions = ['iad1'];

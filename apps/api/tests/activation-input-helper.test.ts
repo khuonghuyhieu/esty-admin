@@ -40,7 +40,7 @@ function fixture(t: { after(fn: () => void): void }, boundPublic = false) {
     SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'postgres.eotmpaliqcxxcotrcols' };
   const url = (role: string) => `postgresql://${role}.eotmpaliqcxxcotrcols:synthetic-${role}-credential@${metadata.SUPABASE_SESSION_HOST}:5432/postgres`;
   const bridge = { ...metadata, API_RUNTIME: 'vercel', APP_SCHEMA_MODE: 'activation-bridge', APP_FOUNDATION_ENABLED: 'false',
-    DATABASE_URL: url('postgres'), BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: 'a'.repeat(64) };
+    DATABASE_URL: url('postgres'), BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: 'a'.repeat(64) };
   const app = { ...bridge, APP_SCHEMA_MODE: 'strict', APP_FOUNDATION_ENABLED: 'true', SUPABASE_DATABASE_USER: 'app_runtime.eotmpaliqcxxcotrcols',
     DATABASE_URL: url('app_runtime'), APP_WORKSPACE_ID: request.workspaceId, APP_EMAIL_ENABLED: 'false',
     APP_AUTH_URL: 'https://eotmpaliqcxxcotrcols.supabase.co/auth/v1', APP_AUTH_API_KEY: 'sb_publishable_synthetic-only', APP_RETENTION_POLICY_ID: request.retentionPolicyId };

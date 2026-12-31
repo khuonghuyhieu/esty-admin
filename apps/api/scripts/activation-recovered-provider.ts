@@ -239,10 +239,10 @@ export function heldD2Provider(run: ActivationRun, artifact: VerifiedArtifact, g
       check();
       if (id === bridgeRecovery.candidate) return retained.binding(id);
       if (id !== heldD2.candidate) refuse();
-      const domain = object(await io.vercel(`/v9/projects/${bridgeRecovery.project}/domains/api.lovora.us`));
-      const alias = object(await io.vercel(`/v4/aliases/api.lovora.us?projectId=${bridgeRecovery.project}`));
-      if (domain.name !== 'api.lovora.us' || domain.projectId !== bridgeRecovery.project || domain.verified !== true
-        || domain.redirect || domain.gitBranch || domain.customEnvironmentId || alias.alias !== 'api.lovora.us'
+      const domain = object(await io.vercel(`/v9/projects/${bridgeRecovery.project}/domains/api.fizzyglobalco.com`));
+      const alias = object(await io.vercel(`/v4/aliases/api.fizzyglobalco.com?projectId=${bridgeRecovery.project}`));
+      if (domain.name !== 'api.fizzyglobalco.com' || domain.projectId !== bridgeRecovery.project || domain.verified !== true
+        || domain.redirect || domain.gitBranch || domain.customEnvironmentId || alias.alias !== 'api.fizzyglobalco.com'
         || alias.projectId !== bridgeRecovery.project || alias.deploymentId !== id || alias.deletedAt || alias.redirect
         || alias.microfrontends || (alias.deployment != null && object(alias.deployment).id !== id)) refuse();
     },

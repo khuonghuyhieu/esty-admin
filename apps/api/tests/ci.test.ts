@@ -980,7 +980,7 @@ test('L3 canonical strict reservation binds the complete request and survives a 
   await runRoutinePhase({ artifact: f.artifact, request: f.request, env, cli: f.cli, reports, signal: AbortSignal.timeout(15000) });
   assert.deepEqual([...sourceReads].sort(), [`/repos/${repository}/commits/main`,
     `/repos/${repository}/commits/${f.packet.predecessor.revision}`].sort());
-  assert.deepEqual([...origins].sort(), ['https://api.github.com', 'https://api.lovora.us', 'https://api.vercel.com'].sort());
+  assert.deepEqual([...origins].sort(), ['https://api.github.com', 'https://api.fizzyglobalco.com', 'https://api.vercel.com'].sort());
   assert.equal(h.reservation()!.payload.requestDigest, sha256(canonical(f.request)));
   assert.equal(h.reservation()!.payload.migrationPacket, f.packetDigest);
   assert.equal(h.reservation()!.payload.configDigest, f.request.configDigest);
@@ -1018,7 +1018,7 @@ test('L3 strict GitHub source refusal retains reservation and fences mutations w
     st.after(() => { st.mock.restoreAll(); syncBuiltinESMExports(); });
     st.mock.method(globalThis, 'fetch', async (raw: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const url = new URL(String(raw)), auth = new Headers(init?.headers).get('authorization');
-      if (!['https://api.github.com', 'https://api.vercel.com', 'https://api.lovora.us'].includes(url.origin)) {
+      if (!['https://api.github.com', 'https://api.vercel.com', 'https://api.fizzyglobalco.com'].includes(url.origin)) {
         foreignRequests++; throw new Error('Unexpected synthetic origin; no network fallback.');
       }
       if (url.origin !== 'https://api.github.com') assert.notEqual(auth, `Bearer ${h.credentials.github}`);
@@ -1322,9 +1322,10 @@ test('L0 accepted result requires same deployment and all exact final proof plus
   state.submitted('create'); state.acknowledgeCreate('dpl_candidate');
   state.submitted('promotion'); state.acknowledgePromotion();
   const proof = { deploymentId: 'dpl_candidate', artifactDigest: request.artifactDigest, configDigest: request.configDigest,
-    schemaDigest: sha256(JSON.stringify(request.schema.target)), domain: 'api.lovora.us', checks: 'passed' };
+    schemaDigest: sha256(JSON.stringify(request.schema.target)), domain: 'api.fizzyglobalco.com', checks: 'passed' };
   for (const altered of [{ ...proof, deploymentId: 'dpl_other' }, { ...proof, configDigest: '0'.repeat(64) },
     { ...proof, artifactDigest: '0'.repeat(64) }, { ...proof, schemaDigest: '0'.repeat(64) },
+    { ...proof, domain: 'api.lovora.us' }, { ...proof, domain: 'api.fizzyglobalco.com.evil.example' },
     { ...proof, domain: 'other.invalid' }, { ...proof, checks: 'READY' }]) {
     assert.throws(() => state.finish({ stage: 'receipt', category: null, nextAction: 'run-acceptance',
       receiptDigest: 'a'.repeat(64), proof: altered }));
@@ -2149,11 +2150,11 @@ test('Team provisioning candidate and final proof require approved mode plus act
       request, requestDigest: sha256(canonical(request)) };
     const transport: typeof fetch = async (raw, init) => {
       const response = await h.transport(raw, init), url = new URL(String(raw));
-      if (url.hostname !== 'api.lovora.us' && !url.hostname.endsWith('.vercel.app')) return response;
+      if (url.hostname !== 'api.fizzyglobalco.com' && !url.hostname.endsWith('.vercel.app')) return response;
       const health = ['/health/live', '/health/ready'].includes(url.pathname);
       const authorized = init?.method !== 'OPTIONS' && health && response.status !== 401 && response.status !== 403
         && new Headers(init?.headers).get('authorization') === `Bearer ${h.credentials.bearer}`;
-      const final = url.hostname === 'api.lovora.us' && h.counts().promotions > 0;
+      const final = url.hostname === 'api.fizzyglobalco.com' && h.counts().promotions > 0;
       if (response.headers.has('x-activation-config-digest')) response.headers.set('x-activation-config-digest',
         fault === 'candidate-value-mismatch' && !final ? '0'.repeat(64) : request.configDigest);
       if (authorized && !(fault === 'candidate-mode-missing' && !final) && !(fault === 'final-mode-missing' && final)) {
@@ -2424,8 +2425,8 @@ test('routine migration refuses an incompatible predecessor before SQL authoriza
     let http = 0;
     const provider = createProvider(f.artifact, run, schema, credentials, AbortSignal.timeout(10000), async raw => {
       const url = String(raw);
-      if (url.includes('/domains/')) return Response.json({ name: 'api.lovora.us', projectId: artifactTarget.project, verified: true });
-      if (url.includes('/aliases/')) return Response.json({ alias: 'api.lovora.us', projectId: artifactTarget.project, deploymentId: 'dpl_previous' });
+      if (url.includes('/domains/')) return Response.json({ name: 'api.fizzyglobalco.com', projectId: artifactTarget.project, verified: true });
+      if (url.includes('/aliases/')) return Response.json({ alias: 'api.fizzyglobalco.com', projectId: artifactTarget.project, deploymentId: 'dpl_previous' });
       if (url.includes('/deployments/')) return Response.json({ id: 'dpl_previous', projectId: artifactTarget.project,
         ownerId: artifactTarget.owner, target: 'production', readyState: 'READY', regions: [mismatch === 'region' ? 'iad1' : 'icn1'],
         meta: { sourceCommit: mismatch === 'source' ? 'f'.repeat(40) : packet.predecessor.revision,
@@ -2447,13 +2448,13 @@ test('L2 compatible predecessor keeps its separately approved old config when ca
     let healthyReads = 0;
     const provider = createProvider(f.artifact, run, schema, credentials, AbortSignal.timeout(10000), async (raw, init) => {
       const url = new URL(String(raw)), headers = new Headers(init?.headers);
-      if (url.pathname.includes('/domains/')) return Response.json({ name: 'api.lovora.us', projectId: artifactTarget.project, verified: true });
-      if (url.pathname.includes('/aliases/')) return Response.json({ alias: 'api.lovora.us', projectId: artifactTarget.project, deploymentId: packet.predecessor.id });
+      if (url.pathname.includes('/domains/')) return Response.json({ name: 'api.fizzyglobalco.com', projectId: artifactTarget.project, verified: true });
+      if (url.pathname.includes('/aliases/')) return Response.json({ alias: 'api.fizzyglobalco.com', projectId: artifactTarget.project, deploymentId: packet.predecessor.id });
       if (url.pathname.includes('/deployments/')) return Response.json({ id: packet.predecessor.id, projectId: artifactTarget.project,
         ownerId: artifactTarget.owner, target: 'production', readyState: 'READY', regions: ['icn1'],
         meta: { sourceCommit: packet.predecessor.revision, artifactSha256: packet.predecessor.artifact } });
-      if (init?.method === 'OPTIONS') return headers.get('origin') === 'https://app.lovora.us'
-        ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.lovora.us' } })
+      if (init?.method === 'OPTIONS') return headers.get('origin') === 'https://app.fizzyglobalco.com'
+        ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.fizzyglobalco.com' } })
         : Response.json({ status: 'unauthorized' }, { status: 401 });
       if (headers.get('authorization') !== `Bearer ${credentials.bearer}`) return Response.json({ status: 'unauthorized' }, { status: 401 });
       if (url.pathname === '/__release_unknown_route') return new Response(null, { status: 404 });
@@ -2591,7 +2592,7 @@ function authorizationFailureFixture(f: AuthorizationFixtureInput, readOnlyHisto
       configDigest: request.configDigest, requestDigest, migrationPacket: packetDigest,
       releaseRequest: request, historicalHandoff: h.marker } };
   const status = (id: number, state: string, description: string, seconds: number) => ({ id, state, description,
-    created_at: time(seconds), log_url: `https://github.com/${repository}/actions/runs/${controllerRun}`, environment_url: 'https://api.lovora.us' });
+    created_at: time(seconds), log_url: `https://github.com/${repository}/actions/runs/${controllerRun}`, environment_url: 'https://api.fizzyglobalco.com' });
   const statuses = [status(898, 'error', 'strict:unresolved', -190), status(897, 'in_progress', `strict:reserved:${requestDigest}`, -200)];
   const outcome = { requestDigest, previous: null, result: { version: 1, request, status: 'refused', stage: 'reserve',
     category: 'validation', nextAction: 'inspect-retained-evidence', effects: { create: 'not-started', migration: 'not-started', promotion: 'not-started' },
@@ -3726,8 +3727,8 @@ test('candidate bypass is header-only and cannot mask final custom-domain applic
   let transitionMode: string | undefined;
   const transport: typeof fetch = async (raw, init) => {
     const url = String(raw), headers = new Headers(init?.headers); observed.push({ url, headers });
-    if (init?.method === 'OPTIONS') return headers.get('origin') === 'https://app.lovora.us'
-      ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.lovora.us' } })
+    if (init?.method === 'OPTIONS') return headers.get('origin') === 'https://app.fizzyglobalco.com'
+      ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.fizzyglobalco.com' } })
       : Response.json({ status: 'unauthorized' }, { status: 401 });
     if (headers.get('authorization') !== `Bearer ${credentials.bearer}`) return Response.json({ status: 'unauthorized' }, { status: 401 });
     const attestation = { 'x-activation-config-digest': oldSchema.configDigest,
@@ -3738,7 +3739,7 @@ test('candidate bypass is header-only and cannot mask final custom-domain applic
     return new Response(null, { status: 404 });
   };
   const provider = createProvider(f.artifact, run, oldSchema, credentials, AbortSignal.timeout(10000), transport);
-  await provider.http('https://synthetic.vercel.app', true); await provider.http('https://api.lovora.us', false);
+  await provider.http('https://synthetic.vercel.app', true); await provider.http('https://api.fizzyglobalco.com', false);
   assert.equal(observed.length, 16);
   assert.ok(observed.slice(0, 8).every(row => row.headers.get('x-vercel-protection-bypass') === credentials.bypass));
   assert.ok(observed.slice(8).every(row => !row.headers.has('x-vercel-protection-bypass')));
@@ -3747,9 +3748,9 @@ test('candidate bypass is header-only and cannot mask final custom-domain applic
   // into ordinary current-schema deployment authority, even at the final domain.
   for (transitionMode of ['team-schema-bridge', 'unknown-transition']) {
     await assert.rejects(provider.http('https://synthetic.vercel.app', true), /transition.*authority/);
-    await assert.rejects(provider.http('https://api.lovora.us', false), /transition.*authority/);
+    await assert.rejects(provider.http('https://api.fizzyglobalco.com', false), /transition.*authority/);
   }
-  await assert.rejects(checkHostedHttp('https://synthetic.vercel.app', 'https://app.lovora.us', credentials.bearer,
+  await assert.rejects(checkHostedHttp('https://synthetic.vercel.app', 'https://app.fizzyglobalco.com', credentials.bearer,
     async () => Response.json({ status: 'ready', database: 'down', migrations: 'pending' })), /contract differs/);
 });
 
@@ -4009,7 +4010,7 @@ function secretConfiguration(phase: 'bridge' | 'app' = 'bridge') {
     SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: 'aws-0-ap-northeast-2.pooler.supabase.com',
     SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'postgres.eotmpaliqcxxcotrcols',
     DATABASE_URL: 'postgresql://postgres.eotmpaliqcxxcotrcols:synthetic-only@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
-    BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: 'a'.repeat(64) };
+    BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: 'a'.repeat(64) };
   if (phase === 'app') Object.assign(values, { APP_SCHEMA_MODE: 'strict', APP_FOUNDATION_ENABLED: 'true',
     SUPABASE_DATABASE_USER: 'app_runtime.eotmpaliqcxxcotrcols',
     DATABASE_URL: values.DATABASE_URL!.replace('postgres.eotmpaliqcxxcotrcols:', 'app_runtime.eotmpaliqcxxcotrcols:'),
@@ -4462,7 +4463,7 @@ test('configuration refuses privileged credential aliases before mutation or dec
     SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: 'aws-0-ap-northeast-2.pooler.supabase.com',
     SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'postgres.eotmpaliqcxxcotrcols',
     DATABASE_URL: 'postgresql://postgres.eotmpaliqcxxcotrcols:synthetic-only@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
-    BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: 'a'.repeat(64) };
+    BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: 'a'.repeat(64) };
   const packet = { ...activationPacket(), bridgeConfigDigest: sha256(canonical(values)) };
   const expected = { ...values, APP_ACTIVATION_CONFIG_DIGEST: packet.bridgeConfigDigest };
   const entries = Object.entries(expected).map(([key, value], index) =>
@@ -4686,8 +4687,8 @@ test('provider runtime configuration attestation cannot be replaced by deploymen
     const transport: typeof fetch = async (raw, init) => {
       const url = new URL(String(raw)), headers = new Headers(init?.headers);
       assert.equal(headers.has('x-vercel-protection-bypass'), false);
-      if (init?.method === 'OPTIONS') return headers.get('origin') === 'https://app.lovora.us'
-        ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.lovora.us' } })
+      if (init?.method === 'OPTIONS') return headers.get('origin') === 'https://app.fizzyglobalco.com'
+        ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.fizzyglobalco.com' } })
         : new Response(null, { status: 401 });
       const authorized = headers.get('authorization') === `Bearer ${credentials.bearer}`;
       const responseHeaders: Record<string, string> = {};
@@ -5021,10 +5022,10 @@ test('actual retained bundle manual reservation uses the current controller with
             buildCommand: null, installCommand: null, outputDirectory: null,
             link: { type: 'github', org: 'khuonghuyhieu', repo: 'esty-admin', productionBranch: 'main', repoId: 1, deployHooks: [] },
           });
-          if (url.pathname === `/v9/projects/${retainedActivation.project}/domains/api.lovora.us`) {
-            return Response.json({ name: 'api.lovora.us', projectId: retainedActivation.project, verified: true });
+          if (url.pathname === `/v9/projects/${retainedActivation.project}/domains/api.fizzyglobalco.com`) {
+            return Response.json({ name: 'api.fizzyglobalco.com', projectId: retainedActivation.project, verified: true });
           }
-          if (url.pathname === '/v4/aliases/api.lovora.us') return Response.json({ alias: 'api.lovora.us',
+          if (url.pathname === '/v4/aliases/api.fizzyglobalco.com') return Response.json({ alias: 'api.fizzyglobalco.com',
             projectId: retainedActivation.project, deploymentId: scenario === 'changed-predecessor' ? 'dpl_changed' : f.packet.predecessorId });
         }
         throw new Error(`Unexpected synthetic activation request: ${url.origin}${url.pathname}`);

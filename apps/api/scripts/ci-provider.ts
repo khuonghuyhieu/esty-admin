@@ -427,11 +427,11 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
     return json(url.href, credentials.vercel, {}, 200, maximum);
   };
   async function alias(): Promise<string> {
-    const domain = object(await provider(`/v9/projects/${artifactTarget.project}/domains/api.lovora.us`));
-    predicate('domain.project-binding', domain.name === 'api.lovora.us' && domain.projectId === artifactTarget.project && domain.verified === true
+    const domain = object(await provider(`/v9/projects/${artifactTarget.project}/domains/api.fizzyglobalco.com`));
+    predicate('domain.project-binding', domain.name === 'api.fizzyglobalco.com' && domain.projectId === artifactTarget.project && domain.verified === true
       && !domain.redirect && !domain.gitBranch && !domain.customEnvironmentId, 'Unverified production domain.');
-    const value = object(await provider(`/v4/aliases/api.lovora.us?projectId=${artifactTarget.project}`));
-    predicate('domain.alias-identity', value.alias === 'api.lovora.us' && value.projectId === artifactTarget.project && deploymentId.test(value.deploymentId)
+    const value = object(await provider(`/v4/aliases/api.fizzyglobalco.com?projectId=${artifactTarget.project}`));
+    predicate('domain.alias-identity', value.alias === 'api.fizzyglobalco.com' && value.projectId === artifactTarget.project && deploymentId.test(value.deploymentId)
       && (value.deployment == null || object(value.deployment).id === value.deploymentId)
       && !value.deletedAt && !value.redirect && !value.microfrontends, 'Unverified production alias.');
     return value.deploymentId;
@@ -498,7 +498,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
       }
       return response;
     };
-    if (!recovery) await checkHostedHttp('https://api.lovora.us', 'https://app.lovora.us', credentials.bearer, http, 'current', diagnostics?.trace);
+    if (!recovery) await checkHostedHttp('https://api.fizzyglobalco.com', 'https://app.fizzyglobalco.com', credentials.bearer, http, 'current', diagnostics?.trace);
     predicate('reservation.predecessor-alias-stable', await alias() === observedAlias, 'Historical handoff predecessor alias changed.');
     return observedAlias;
   }
@@ -511,8 +511,8 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
     async preflight() {
       await vercelDeployment({ VERCEL_TOKEN: credentials.vercel, VERCEL_PROJECT_ID: artifactTarget.project,
         VERCEL_SCOPE: artifactTarget.scope, VERCEL_TEAM_ID: artifactTarget.owner, REPOSITORY: `https://github.com/${repository}`,
-        DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: credentials.bearer, API_ORIGIN: 'https://api.lovora.us',
-        BROWSER_ORIGIN: 'https://app.lovora.us' }, artifact, transport, diagnostics?.trace).preflight(signal);
+        DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: credentials.bearer, API_ORIGIN: 'https://api.fizzyglobalco.com',
+        BROWSER_ORIGIN: 'https://app.fizzyglobalco.com' }, artifact, transport, diagnostics?.trace).preflight(signal);
       if (approvedRequest?.bridge) {
         const metadata = object(await provider(`/v10/projects/${artifactTarget.project}/env?decrypt=false`));
         if (!Array.isArray(metadata.envs) || metadata.envs.some((entry: unknown) => object(entry).key === 'APP_ACCOUNT_PROVISIONING_KEY')) {
@@ -712,7 +712,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
       if (!numeric(journal) || description.length > 140 || !/^[a-zA-Z0-9_: .-]+$/.test(description)) throw new Error('Invalid public journal status.');
       const result = object(await github(`/deployments/${journal}/statuses`, { method: 'POST', body: JSON.stringify({ state, description,
         auto_inactive: false, log_url: `https://github.com/${repository}/actions/runs/${run.run}`,
-        environment_url: 'https://api.lovora.us' }) }, 201));
+        environment_url: 'https://api.fizzyglobalco.com' }) }, 201));
       predicate('receipt.remote-status-acknowledgement', numeric(result.id) && result.state === state, 'Durable status acknowledgement is unknown.');
     },
     async confirmRoutineJournal(journal, description, state = 'in_progress') {
@@ -761,7 +761,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         throw new Error('Approved compatible predecessor identity differs.');
       }
       if (bridgePrior && meta.sourceDigest !== bridgePrior.sourceDigest) throw new Error('Bridge predecessor source digest differs.');
-      await checkHostedHttp('https://api.lovora.us', 'https://app.lovora.us', credentials.bearer, async (url, init) => {
+      await checkHostedHttp('https://api.fizzyglobalco.com', 'https://app.fizzyglobalco.com', credentials.bearer, async (url, init) => {
         const response = await request(url, init);
         if (bridgePrior && response.headers.has('x-app-schema-mode')) {
           await response.body?.cancel(); throw new Error('Bridge installation requires the approved strict predecessor.');
@@ -827,7 +827,7 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
       const checks = ['final-origin-login', 'current-me', 'workspace-capabilities', 'protected-routes', 'refresh',
         'local-logout', 'old-jwt-denial', 'current-negative-admission', 'cross-user-isolation', 'csrf-csp-public-regressions'];
       if (Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))
-        || value.version !== 1 || value.packetDigest !== activation.packetDigest || value.origin !== 'https://app.lovora.us'
+        || value.version !== 1 || value.packetDigest !== activation.packetDigest || value.origin !== 'https://app.fizzyglobalco.com'
         || !/^prj_[A-Za-z0-9]{1,124}$/.test(value.projectId) || value.projectId === artifactTarget.project
         || !deploymentId.test(value.deploymentId) || value.revision !== packet.feRevision
         || value.sourceDigest !== packet.feSourceDigest || value.configDigest !== packet.feConfigDigest
@@ -842,15 +842,15 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
         || deployed.target !== 'production' || deployed.readyState !== 'READY' || meta.githubCommitSha !== packet.feRevision
         || (deployed.gitSource && object(deployed.gitSource).sha !== packet.feRevision)) throw new Error('FE source/deployment identity differs.');
       const checkBinding = async () => {
-        const domain = object(await provider(`/v9/projects/${value.projectId}/domains/app.lovora.us`));
-        const bound = object(await provider(`/v4/aliases/app.lovora.us?projectId=${value.projectId}`));
-        if (domain.name !== 'app.lovora.us' || domain.projectId !== value.projectId || domain.verified !== true
-          || domain.redirect || domain.gitBranch || domain.customEnvironmentId || bound.alias !== 'app.lovora.us'
+        const domain = object(await provider(`/v9/projects/${value.projectId}/domains/app.fizzyglobalco.com`));
+        const bound = object(await provider(`/v4/aliases/app.fizzyglobalco.com?projectId=${value.projectId}`));
+        if (domain.name !== 'app.fizzyglobalco.com' || domain.projectId !== value.projectId || domain.verified !== true
+          || domain.redirect || domain.gitBranch || domain.customEnvironmentId || bound.alias !== 'app.fizzyglobalco.com'
           || bound.projectId !== value.projectId || bound.deploymentId !== value.deploymentId
           || bound.deletedAt || bound.redirect || bound.microfrontends) throw new Error('FE final domain differs.');
       };
       await checkBinding();
-      const response = await request('https://app.lovora.us/login', { cache: 'no-store', credentials: 'omit' });
+      const response = await request('https://app.fizzyglobalco.com/login', { cache: 'no-store', credentials: 'omit' });
       const policy = response.headers.get('content-security-policy') ?? '';
       const scripts = policy.split(';').map(part => part.trim()).find(part => part.startsWith('script-src ')) ?? '';
       if (response.status !== 200 || response.redirected || !response.headers.get('content-type')?.startsWith('text/html')
@@ -864,8 +864,8 @@ function providerImplementation(artifact: VerifiedArtifact, run: RunIdentity,
     },
     async binding(id) { predicate('domain.same-deployment', await alias() === id, 'Production alias changed.'); },
     async http(origin, candidate) {
-      if (candidate ? !/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(origin) : origin !== 'https://api.lovora.us') throw new Error('Invalid acceptance origin.');
-      await checkHostedHttp(origin, 'https://app.lovora.us', credentials.bearer, async (url, init) => {
+      if (candidate ? !/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(origin) : origin !== 'https://api.fizzyglobalco.com') throw new Error('Invalid acceptance origin.');
+      await checkHostedHttp(origin, 'https://app.fizzyglobalco.com', credentials.bearer, async (url, init) => {
         const response = await request(url, { ...init,
           headers: { ...init?.headers, ...(candidate && !activation ? { 'x-vercel-protection-bypass': credentials.bypass } : {}) } });
         const provisioningHealth = init?.method !== 'OPTIONS' && ['/health/live', '/health/ready'].includes(new URL(url).pathname)

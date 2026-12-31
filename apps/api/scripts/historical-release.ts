@@ -538,7 +538,7 @@ export async function proveFailedAuthorization(item: HistoricalItem, current: Ve
     && reserved.state === 'in_progress' && reserved.description === `strict:reserved:${p.requestDigest}`
     && positive(terminal.id) && positive(reserved.id) && terminal.id > reserved.id
     && statuses.every(raw => { const s = object(raw); return s.log_url === `https://github.com/${repository}/actions/runs/${request.controller.run}`
-      && s.environment_url === 'https://api.lovora.us'; }), 'authorization-status-effects');
+      && s.environment_url === (isCurrent ? 'https://api.fizzyglobalco.com' : 'https://api.lovora.us'); }), 'authorization-status-effects');
   const run = object(await proofIo.read(`/actions/runs/${request.controller.run}`));
   const producer = object(await proofIo.read(`/actions/runs/${request.producer.run}`));
   const repositoryId = object(run.repository).id;

@@ -121,7 +121,7 @@ export class EtsyOwnerClient {
       if (typeof value.access_token !== 'string' || !/^[A-Za-z0-9_.-]{16,16384}$/.test(value.access_token)
         || String(value.token_type).toLowerCase() !== 'bearer') refuse();
       this.#access = value.access_token; // Deliberately discard refresh token; never decode claims as authority.
-      const admitted = await this.#request('https://api.lovora.us/v1/app/me', { headers: this.#headers() });
+      const admitted = await this.#request('https://api.fizzyglobalco.com/v1/app/me', { headers: this.#headers() });
       const me = setupObject(admitted.value), membership = setupObject(me.membership);
       if (admitted.response.status !== 200 || membership.role !== 'owner' || membership.status !== 'active'
         || !Array.isArray(me.capabilities) || !['etsy.connection.read', 'etsy.connection.manage'].every(capability => (me.capabilities as unknown[]).includes(capability))) {
@@ -134,7 +134,7 @@ export class EtsyOwnerClient {
     if (!this.#admitted || this.#uncertain) refuse();
     // Unknown writes require an explicit new session and inspection, never replay in this client.
     if (body) this.#uncertain = true;
-    const result = await this.#request(`https://api.lovora.us/v1/app/integrations/etsy${path}`,
+    const result = await this.#request(`https://api.fizzyglobalco.com/v1/app/integrations/etsy${path}`,
       { method: body ? 'POST' : 'GET', headers: this.#headers(), ...(body ? { body: JSON.stringify(body) } : {}) });
     if (result.response.status !== 200) throw new EtsyOwnerError(result.response.status >= 500 ? 'unknown' : 'denied');
     const value = setupObject(result.value);
@@ -186,7 +186,7 @@ export class EtsyOwnerClient {
         || url.username || url.password || !/^#[A-Za-z0-9_-]{43}$/.test(url.hash)) refuse();
       privateDirectory(dirname(resolve(output)), false);
       this.#uncertain = true;
-      const result = await this.#request('https://api.lovora.us/integrations/etsy/invite/start', {
+      const result = await this.#request('https://api.fizzyglobalco.com/integrations/etsy/invite/start', {
         method: 'POST', headers: { Authorization: `Bearer ${this.#settings.technicalKey}`,
           Origin: this.#settings.invitationOrigin, 'Content-Type': 'application/json' },
         body: JSON.stringify({ secret: url.hash.slice(1) }),
@@ -195,7 +195,7 @@ export class EtsyOwnerClient {
       const consent = new URL(result.response.headers.get('location') ?? '');
       if (consent.origin !== 'https://www.etsy.com' || consent.pathname !== '/oauth/connect' || consent.hash
         || consent.username || consent.password || consent.searchParams.get('client_id') !== this.#settings.clientId
-        || consent.searchParams.get('redirect_uri') !== 'https://api.lovora.us/integrations/etsy/callback'
+        || consent.searchParams.get('redirect_uri') !== 'https://api.fizzyglobalco.com/integrations/etsy/callback'
         || consent.searchParams.get('scope') !== 'shops_r' || consent.searchParams.get('response_type') !== 'code'
         || consent.searchParams.get('code_challenge_method') !== 'S256'
         || !/^[A-Za-z0-9_-]{43}$/.test(consent.searchParams.get('state') ?? '')

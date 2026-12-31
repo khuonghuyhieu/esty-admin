@@ -45,7 +45,7 @@ flowchart TD
         FEStart["Vercel receives the commit"]
         FEGates["Contract check, functional tests, lint, Next build"]
         FEDeploy["Create FE production deployment"]
-        FEAlias["Assign app.lovora.us"]
+        FEAlias["Assign app.fizzyglobalco.com"]
         FEStatus["Publish native Vercel status"]
         FESmoke["GitHub performs public hosted smoke"]
         FEStart --> FEGates --> FEDeploy --> FEAlias --> FEStatus --> FESmoke
@@ -62,7 +62,7 @@ flowchart TD
         Migration["Approved versioned migration before delivery"]
         Activation["Explicit first-activation dispatch"]
         BECandidate["Create and attest candidate; promote only after checks"]
-        BEAccept["Verify api.lovora.us and record accepted delivery"]
+        BEAccept["Verify api.fizzyglobalco.com and record accepted delivery"]
         BEStart --> BEArtifact --> Enabled
         Enabled -->|"No: observed"| BESkip --> BEFail
         Enabled -->|"Yes: not enabled yet"| BEMode
@@ -163,7 +163,7 @@ The missing-generator dependency and impossible Secret readback were real defect
 | GitHub environment `be-production` secrets | `VERCEL_TOKEN`, `BE_PREVIEW_ACCESS_KEY`, `VERCEL_AUTOMATION_BYPASS_SECRET` | Routine provider deployment and protected acceptance. Names were verified; names alone do not validate values. |
 | Protected first-activation inputs | `VERCEL_CONFIGURATION_TOKEN` and `BE_ACTIVATION_{BRIDGE,APP,ROLE,MIGRATION,BOOTSTRAP}_INPUTS` | Separate configuration, DB and existing-user bootstrap authority. Formats and worker isolation are defined in the existing activation handoff. |
 | Vercel BE project `esty-admin-api`, Production | Validated runtime database, TLS, technical bearer, workspace and public Auth settings | Values used by the running Nest application. Never install migration/operator/Auth-admin credentials into this runtime. |
-| Vercel FE project `esty-admin`, Production | `APP_SESSION_MODE`, `APP_ORIGIN`, `APP_API_ORIGIN`, `APP_AUTH_URL`, `APP_AUTH_API_KEY`, `APP_API_TECHNICAL_KEY`, `APP_SESSION_COOKIE_KEY` | Server-only BFF/session configuration. Mode defaults to hosted; its absence alone is not an additional required setting. Public origins are `https://app.lovora.us` and `https://api.lovora.us`. |
+| Vercel FE project `esty-admin`, Production | `APP_SESSION_MODE`, `APP_ORIGIN`, `APP_API_ORIGIN`, `APP_AUTH_URL`, `APP_AUTH_API_KEY`, `APP_API_TECHNICAL_KEY`, `APP_SESSION_COOKIE_KEY` | Server-only BFF/session configuration. Mode defaults to hosted; its absence alone is not an additional required setting. Public origins are `https://app.fizzyglobalco.com` and `https://api.fizzyglobalco.com`. |
 | Vercel FE Deployment Checks | Exact context `BE delivery accepted`, when required by the approved coupled release | Holds production domain assignment until genuine BE delivery succeeds; needs actual project configuration and verification. |
 
 This table lists names, not secret values. Do not confuse the GitHub name `BE_PREVIEW_ACCESS_KEY` with its matching BE runtime name `PREVIEW_ACCESS_KEY`. Keep browser session/token/invitation expiry separate from the approved `manual-retention-v1` policy, which introduces no scheduled data purge.
@@ -206,8 +206,8 @@ These are explanatory exit checkpoints for existing feature001 tasks, not duplic
 | 3 | Explicit disposition for old uncertain executions | Still unresolved; preserve originals | BE coordinator/operator, with owner decision only for a genuinely new recovery/risk choice |
 | 4 | Complete secure activation input packet and FE configuration inputs | Name/format design exists; actual binding is not established | Operator prepares one consolidated entry path; owner supplies values privately where necessary |
 | 5 | Compatible bridge, roles, migrations and existing-user Owner bootstrap | No completed production phase receipt at the last handoff | Existing BE operator |
-| 6 | Strict BE accepted at `api.lovora.us` | Pending | BE delivery pipeline/operator |
-| 7 | Configured FE accepted at `app.lovora.us` with a real Owner session | Pending; HTML/public smoke does not satisfy it | FE operator and integration acceptance |
+| 6 | Strict BE accepted at `api.fizzyglobalco.com` | Pending | BE delivery pipeline/operator |
+| 7 | Configured FE accepted at `app.fizzyglobalco.com` with a real Owner session | Pending; HTML/public smoke does not satisfy it | FE operator and integration acceptance |
 | 8 | Routine push delivery enabled and one actual run accepted | Disabled pending initial activation | Delivery coordinator |
 
 Do not repeat the completed retention decision, create another Auth account, reset the password, regenerate the workspace/run, or rerun completed reviews merely to move between these checkpoints. New code changes require affected checks and their scoped review; completing an existing CI run requires collecting its result.

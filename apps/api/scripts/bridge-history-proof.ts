@@ -56,7 +56,7 @@ export async function observeBridgeHttpHistory(input: unknown, expectedAlias: st
   const startedAt = Date.now(), deadline = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
   const hostname = new URL(bridgeWitness.origin).hostname;
   const paths = [`/v13/deployments/${prior.id}`, `/v13/deployments/${hostname}`,
-    `/v9/projects/${artifactTarget.project}/domains/api.lovora.us`, '/v4/aliases/api.lovora.us'];
+    `/v9/projects/${artifactTarget.project}/domains/api.fizzyglobalco.com`, '/v4/aliases/api.fizzyglobalco.com'];
   const get = async (url: string, headers: Record<string, string>) => {
     deadline.throwIfAborted();
     const response = await transport(url, { method: 'GET', redirect: 'error', cache: 'no-store', signal: deadline,
@@ -84,9 +84,9 @@ export async function observeBridgeHttpHistory(input: unknown, expectedAlias: st
           || meta.sourceCommit !== prior.revision || meta.sourceDigest !== prior.sourceDigest
           || meta.artifactSha256 !== prior.artifactDigest) refuse();
       } else if (index === 2) {
-        if (value.name !== 'api.lovora.us' || value.projectId !== artifactTarget.project || value.verified !== true
+        if (value.name !== 'api.fizzyglobalco.com' || value.projectId !== artifactTarget.project || value.verified !== true
           || value.redirect || value.gitBranch || value.customEnvironmentId) refuse();
-      } else if (value.alias !== 'api.lovora.us' || value.projectId !== artifactTarget.project
+      } else if (value.alias !== 'api.fizzyglobalco.com' || value.projectId !== artifactTarget.project
         || value.deploymentId !== expectedAlias || (value.deployment != null && object(value.deployment).id !== expectedAlias)
         || value.deletedAt || value.redirect || value.microfrontends) refuse();
     }

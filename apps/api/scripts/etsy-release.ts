@@ -544,7 +544,9 @@ export function validateEtsyReleasePacket(value: unknown, digest: string, now = 
     if (!hex.test(digest) || sha256(canonical(data)) !== digest || data.version !== 1
       || typeof data.runId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(data.runId)
       || typeof data.ledgerRoot !== 'string' || resolve(data.ledgerRoot) !== data.ledgerRoot || /[\x00-\x1f\x7f]/.test(data.ledgerRoot)
-      || data.browserOrigin !== 'https://app.lovora.us' || !revision.test(String(data.revision)) || !revision.test(String(data.tree))
+      // Only the exact archived incident packet retains its original browser binding.
+      || data.browserOrigin !== (digest === heldEtsyIncident.packetDigest ? 'https://app.lovora.us' : 'https://app.fizzyglobalco.com')
+      || !revision.test(String(data.revision)) || !revision.test(String(data.tree))
       || !['sourceDigest', 'artifactDigest', 'runtimeDigest', 'configBundleDigest', 'migrationInputDigest', 'driverDigest', 'nodeDigest', 'cliDigest', 'cliOwnFilesDigest', 'metadataDigest'].every(key => typeof data[key] === 'string' && hex.test(data[key] as string))
       || !/^(?:local|supabase:[a-z]{20})$/.test(String(data.target))
       // Packet parsing is also used for read-only history; execution separately binds the actual operator and artifact.
@@ -924,12 +926,12 @@ export function etsyProviderOperations(packet: EtsyReleasePacket, packetDigest: 
     return json(url.href, { Authorization: `Bearer ${credentials.token}` }, maximum);
   };
   async function readAlias(): Promise<string> {
-    const domain = await provider(`/v9/projects/${artifactTarget.project}/domains/api.lovora.us`);
-    const binding = await provider(`/v4/aliases/api.lovora.us?projectId=${artifactTarget.project}`);
+    const domain = await provider(`/v9/projects/${artifactTarget.project}/domains/api.fizzyglobalco.com`);
+    const binding = await provider(`/v4/aliases/api.fizzyglobalco.com?projectId=${artifactTarget.project}`);
     const id = binding.deploymentId;
     predicate('strict.domain-binding', typeof id === 'string' && deploymentId.test(id)
-      && domain.name === 'api.lovora.us' && domain.projectId === artifactTarget.project && domain.verified === true
-      && !domain.redirect && !domain.gitBranch && !domain.customEnvironmentId && binding.alias === 'api.lovora.us'
+      && domain.name === 'api.fizzyglobalco.com' && domain.projectId === artifactTarget.project && domain.verified === true
+      && !domain.redirect && !domain.gitBranch && !domain.customEnvironmentId && binding.alias === 'api.fizzyglobalco.com'
       && binding.projectId === artifactTarget.project && !binding.deletedAt && !binding.redirect && !binding.microfrontends
       && (binding.deployment == null || binding.deployment.id === id));
     return id;
@@ -989,7 +991,7 @@ export function etsyProviderOperations(packet: EtsyReleasePacket, packetDigest: 
         && old.target === 'production' && old.readyState === 'READY' && !old.gitSource && equal(old.regions, ['icn1'])
         && meta.sourceCommit === packet.predecessor.revision && meta.artifactSha256 === packet.predecessor.artifactDigest
         && meta.sourceDigest === packet.predecessor.sourceDigest);
-      if (!recovery) await health('https://api.lovora.us', packet.predecessor.configDigest, credentials.predecessorBearer, pending, false);
+      if (!recovery) await health('https://api.fizzyglobalco.com', packet.predecessor.configDigest, credentials.predecessorBearer, pending, false);
       await alias(observedAlias);
     },
     async candidate(id: string, pending: boolean, final: boolean) {
@@ -1016,7 +1018,7 @@ export function etsyProviderOperations(packet: EtsyReleasePacket, packetDigest: 
       const verify = () => verifyCandidateArchive(archive, uid, artifact);
       const uploadedDigest = diagnostics?.trace ? diagnostics.trace.sync('strict.uploaded-archive', verify) : verify();
       if (replacement) predicate('replacement.uploaded-archive', uploadedDigest === replacement.uploadedArchiveDigest);
-      await health(final ? 'https://api.lovora.us' : candidate.origin, packet.runtimeDigest, credentials.bearer, pending, !final);
+      await health(final ? 'https://api.fizzyglobalco.com' : candidate.origin, packet.runtimeDigest, credentials.bearer, pending, !final);
     },
   };
   return diagnostics ? diagnostics.operations('strict-provider', operations) : operations;

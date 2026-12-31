@@ -64,7 +64,7 @@ try {
   await readOwnedEtsyFixture();
   docker(["exec", container, "sh", "-c", "for i in 1 2 3 4 5; do pg_isready -U postgres -d etsy_fixture >/dev/null && exit 0; sleep 1; done; exit 1"], { stdio: "ignore" });
   const config = parseEtsyConfig({ ETSY_ENABLED: "true", APP_FOUNDATION_ENABLED: "true", ETSY_CLIENT_ID: "synthetic_bp_fe012",
-    ETSY_SHARED_SECRET: randomBytes(24).toString("hex"), ETSY_CALLBACK_URL: "https://api.lovora.us/integrations/etsy/callback",
+    ETSY_SHARED_SECRET: randomBytes(24).toString("hex"), ETSY_CALLBACK_URL: "https://api.fizzyglobalco.com/integrations/etsy/callback",
     ETSY_RETURN_ORIGIN: "https://website.example", ETSY_INVITATION_ORIGIN: "https://invite.example", ETSY_INVITATION_TTL_SECONDS: "600",
     ETSY_RETENTION_SECONDS: "900", ETSY_TOKEN_ACTIVE_KEY_ID: "test", ETSY_TOKEN_KEYRING: JSON.stringify({ test: randomBytes(32).toString("base64url") }) });
   const f = await etsyFixture({ after(fn) { after.push(fn); } }, config);

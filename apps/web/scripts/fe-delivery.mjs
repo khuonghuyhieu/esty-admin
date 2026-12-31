@@ -9,7 +9,7 @@ const statusContext = "Vercel – esty-admin";
 const revisionPattern = /^[a-f0-9]{40}$/;
 const deploymentPattern = /^dpl_[A-Za-z0-9]{16,64}$/;
 const mainUrl = `https://api.github.com/repos/${repository}/git/ref/heads/main`;
-const origin = "https://app.lovora.us";
+const origin = "https://app.fizzyglobalco.com";
 
 /** @typedef {{ kind: "anonymous" } | { kind: "github-actions", token: string }} GitHubCredentials */
 /** @type {GitHubCredentials} */

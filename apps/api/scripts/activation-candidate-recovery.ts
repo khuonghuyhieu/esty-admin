@@ -78,10 +78,10 @@ export function inspectBridgeRecoveryOriginal(context: RecoveryContext) {
   return { packet, artifact };
 }
 async function alias(io: RecoveryIo, expected: string): Promise<void> {
-  const domain = object(await io.vercel(`/v9/projects/${target.project}/domains/api.lovora.us`));
-  const value = object(await io.vercel(`/v4/aliases/api.lovora.us?projectId=${target.project}`));
-  if (domain.name !== 'api.lovora.us' || domain.projectId !== target.project || domain.verified !== true
-    || domain.redirect || domain.gitBranch || domain.customEnvironmentId || value.alias !== 'api.lovora.us'
+  const domain = object(await io.vercel(`/v9/projects/${target.project}/domains/api.fizzyglobalco.com`));
+  const value = object(await io.vercel(`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`));
+  if (domain.name !== 'api.fizzyglobalco.com' || domain.projectId !== target.project || domain.verified !== true
+    || domain.redirect || domain.gitBranch || domain.customEnvironmentId || value.alias !== 'api.fizzyglobalco.com'
     || value.projectId !== target.project || value.deploymentId !== expected || value.deletedAt || value.redirect
     || value.microfrontends || (value.deployment != null && object(value.deployment).id !== expected)) refuse();
 }

@@ -191,7 +191,7 @@ export function composePhaseInputs(request: InputRequest, fields: Record<string,
   const runtimeUrl = url(`app_runtime.${project}`, supplied.APP_RUNTIME_DATABASE_PASSWORD!);
   const operatorUrl = url(`app_operator.${project}`, supplied.APP_OPERATOR_DATABASE_PASSWORD!);
   const bridge = { ...metadata, API_RUNTIME: 'vercel', APP_SCHEMA_MODE: 'activation-bridge', APP_FOUNDATION_ENABLED: 'false',
-    DATABASE_URL: migrationUrl, BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: supplied.PREVIEW_ACCESS_KEY! };
+    DATABASE_URL: migrationUrl, BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: supplied.PREVIEW_ACCESS_KEY! };
   const appFields = { APP_WORKSPACE_ID: request.workspaceId, APP_EMAIL_ENABLED: 'false',
     APP_AUTH_URL: `https://${project}.supabase.co/auth/v1`, APP_AUTH_API_KEY: supplied.APP_AUTH_API_KEY!,
     APP_RETENTION_POLICY_ID: request.retentionPolicyId };

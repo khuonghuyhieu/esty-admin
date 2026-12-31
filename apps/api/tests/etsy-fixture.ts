@@ -442,7 +442,7 @@ export async function etsyFixture(t: TestContext, etsyConfig: EtsyConfig) {
         Origin: etsyConfig.invitationOrigin, 'Content-Type': 'application/json' }, body: JSON.stringify({ secret }) });
     },
     async callback(stateValue: string, code = 'synthetic-code') {
-      return fetch(`${origin}/integrations/etsy/callback?${new URLSearchParams({ state: stateValue, code, iss: 'https://openapi.etsy.com' })}`, { redirect: 'manual', headers: { Host: 'api.lovora.us' } });
+      return fetch(`${origin}/integrations/etsy/callback?${new URLSearchParams({ state: stateValue, code, iss: 'https://openapi.etsy.com' })}`, { redirect: 'manual', headers: { Host: 'api.fizzyglobalco.com' } });
     },
   };
 }

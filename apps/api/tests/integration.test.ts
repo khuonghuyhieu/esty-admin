@@ -630,7 +630,7 @@ test('release failure retains acknowledged deployment and blocks duplicate execu
   const artifact = packaged.artifact;
   const config = parseDeployConfig({ VERCEL_TOKEN: 'synthetic-provider-token', VERCEL_PROJECT_ID: artifact.manifest.target.project,
     VERCEL_SCOPE: artifact.manifest.target.scope, VERCEL_TEAM_ID: artifact.manifest.target.owner, REPOSITORY: artifact.manifest.source.repository,
-    DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: 'c'.repeat(64), API_ORIGIN: 'https://api.lovora.us', BROWSER_ORIGIN: 'https://app.lovora.us' });
+    DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: 'c'.repeat(64), API_ORIGIN: 'https://api.fizzyglobalco.com', BROWSER_ORIGIN: 'https://app.fizzyglobalco.com' });
   let creates = 0;
   const transport: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -640,7 +640,7 @@ test('release failure retains acknowledged deployment and blocks duplicate execu
       nodeVersion: '24.x', buildCommand: null, installCommand: null, outputDirectory: null,
       link: { type: 'github', org: 'synthetic', repo: 'repository', repoId: 123, productionBranch: 'main', deployHooks: [] },
     });
-    if (url.pathname.endsWith('/domains/api.lovora.us')) return Response.json({ name: 'api.lovora.us', projectId: config.VERCEL_PROJECT_ID, verified: true });
+    if (url.pathname.endsWith('/domains/api.fizzyglobalco.com')) return Response.json({ name: 'api.fizzyglobalco.com', projectId: config.VERCEL_PROJECT_ID, verified: true });
     if (url.pathname === '/v2/files' && init?.method === 'POST') return new Response(null, { status: 200 });
     if (url.pathname === '/v13/deployments' && init?.method === 'POST') { creates++; return Response.json({ id: 'dpl_acknowledged' }); }
     if (url.pathname === '/v13/deployments/dpl_acknowledged') throw new TypeError('synthetic-private-message', {
@@ -721,7 +721,7 @@ Client.prototype.connect=function(...args) {
   const childArgs = process.platform === 'darwin' ? ['-p', '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip \"localhost:*\"))', process.execPath, ...nodeArgs] : nodeArgs;
   const child = spawn(executable, childArgs, {
     cwd: tmpdir(), env: { PATH: process.env.PATH, API_RUNTIME: 'vercel', VERCEL: '1', PORT: String(port),
-      BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: key, DATABASE_CA_PEM: peer.ca,
+      BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: key, DATABASE_CA_PEM: peer.ca,
       SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: hostname,
       SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'postgres.eotmpaliqcxxcotrcols',
       DATABASE_URL: `postgresql://postgres.eotmpaliqcxxcotrcols:synthetic-only@${hostname}:5432/postgres`,
@@ -737,7 +737,7 @@ Client.prototype.connect=function(...args) {
     for (const token of ['malformed', 'b'.repeat(64)]) {
       assert.equal((await get(origin, '/health/ready', { Authorization: `Bearer ${token}` })).status, 401);
     }
-    for (const [browserOrigin, status] of [['https://app.lovora.us', 204], ['https://untrusted.example', 401]] as const) {
+    for (const [browserOrigin, status] of [['https://app.fizzyglobalco.com', 204], ['https://untrusted.example', 401]] as const) {
       const response = await fetch(origin + '/health/ready', { method: 'OPTIONS',
         headers: { Origin: browserOrigin, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization' } });
       assert.equal(response.status, status);
@@ -848,7 +848,7 @@ async function currentReleaseFixture(t: TestContext, initialize = true) {
   const approval: SupersessionApproval = { version: 1, decision: 'accept-late-create-alias-risk-and-unresolved-https', previous, next: binding };
   const config = parseDeployConfig({ VERCEL_TOKEN: 'synthetic-provider-token', VERCEL_PROJECT_ID: artifact.manifest.target.project,
     VERCEL_SCOPE: artifact.manifest.target.scope, VERCEL_TEAM_ID: artifact.manifest.target.owner, REPOSITORY: artifact.manifest.source.repository,
-    DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: 'c'.repeat(64), API_ORIGIN: 'https://api.lovora.us', BROWSER_ORIGIN: 'https://app.lovora.us' });
+    DEPLOYMENT_TARGET: 'production', PREVIEW_ACCESS_KEY: 'c'.repeat(64), API_ORIGIN: 'https://api.fizzyglobalco.com', BROWSER_ORIGIN: 'https://app.fizzyglobalco.com' });
   const counts = { creates: 0, inspections: 0 };
   const behavior: { create?: () => Promise<Response>; inspectFailure?: boolean; beforeInspect?: () => void } = {};
   const transport: typeof fetch = async (value, init) => {
@@ -861,7 +861,7 @@ async function currentReleaseFixture(t: TestContext, initialize = true) {
         nodeVersion: '24.x', buildCommand: null, installCommand: null, outputDirectory: null,
         link: { type: 'github', org: 'synthetic', repo: 'repository', repoId: 123, productionBranch: 'main', deployHooks: [] },
       });
-      if (url.pathname.endsWith('/domains/api.lovora.us')) return Response.json({ name: 'api.lovora.us', projectId: config.VERCEL_PROJECT_ID, verified: true });
+      if (url.pathname.endsWith('/domains/api.fizzyglobalco.com')) return Response.json({ name: 'api.fizzyglobalco.com', projectId: config.VERCEL_PROJECT_ID, verified: true });
       if (url.pathname === '/v2/files' && init?.method === 'POST') return new Response(null, { status: 200 });
       if (url.pathname === '/v13/deployments' && init?.method === 'POST') {
         counts.creates++;
@@ -874,8 +874,8 @@ async function currentReleaseFixture(t: TestContext, initialize = true) {
         return Response.json({ id: 'dpl_synthetic', projectId: config.VERCEL_PROJECT_ID, ownerId: config.VERCEL_TEAM_ID, target: 'production', readyState: 'READY' });
       }
       if (url.pathname === '/v6/deployments/dpl_synthetic/files') return Response.json(fileTree(artifact));
-      if (url.pathname === '/v4/aliases/api.lovora.us') return Response.json({
-        alias: 'api.lovora.us', projectId: config.VERCEL_PROJECT_ID, deploymentId: 'dpl_synthetic', deployment: { id: 'dpl_synthetic' },
+      if (url.pathname === '/v4/aliases/api.fizzyglobalco.com') return Response.json({
+        alias: 'api.fizzyglobalco.com', projectId: config.VERCEL_PROJECT_ID, deploymentId: 'dpl_synthetic', deployment: { id: 'dpl_synthetic' },
       });
       throw new Error('Unexpected synthetic provider request; no network fallback.');
     }

@@ -756,7 +756,7 @@ async function main(args, env) {
           + `CI: [${selection.producer.run}](https://github.com/${repository}/actions/runs/${selection.producer.run}) / checks ${selection.checksJobId}\n\n`
           + `Artifact: [${selection.artifact.id}](https://github.com/${repository}/actions/runs/${selection.producer.run}/artifacts/${selection.artifact.id})\n\n`
           + `ZIP SHA-256: \`${selection.artifact.zipDigest}\`\n\nArchive SHA-256: \`${approval.archiveDigest}\`\n\n`
-          + `Target: \`${context.target}\` / https://api.lovora.us\n\n`
+          + `Target: \`${context.target}\` / https://api.fizzyglobalco.com\n\n`
           + `Configuration: \`${context.configDigest}\`\n\nSchema: \`${context.schemaDigest}\`\n\n`
           + `Account provisioning: \`${request.accountProvisioning ?? 'off'}\` (explicit privileged runtime intent)\n\n`
           + `Schema compatibility: \`${request.schemaCompatibility ?? 'strict'}\` (bridge installation only)\n\n`

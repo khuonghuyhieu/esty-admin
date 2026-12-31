@@ -85,8 +85,8 @@ function providerFixture(taskC = false) {
       target: 'production', readyState: 'READY', url: target.origin.slice(8), regions: ['icn1'], meta: {
         sourceCommit: target.revision, artifactSha256: target.artifactDigest, sourceDigest: target.sourceDigest,
         activationRun: target.activationRun, activationPacket: target.packetDigest, activationPhase: 'bridge', activationConfigDigest: target.configDigest } },
-    [`/v9/projects/${target.project}/domains/api.lovora.us`]: { name: 'api.lovora.us', projectId: target.project, verified: true },
-    [`/v4/aliases/api.lovora.us?projectId=${target.project}`]: { alias: 'api.lovora.us', projectId: target.project, deploymentId: target.candidate },
+    [`/v9/projects/${target.project}/domains/api.fizzyglobalco.com`]: { name: 'api.fizzyglobalco.com', projectId: target.project, verified: true },
+    [`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`]: { alias: 'api.fizzyglobalco.com', projectId: target.project, deploymentId: target.candidate },
     [`/deployments/${target.journal}`]: { id: target.journal, environment: 'be-production', task: 'deploy:esty-be-ci', payload: {
       run: target.workflowRun, activationRun: target.activationRun, activationPacket: target.packetDigest,
       artifact: target.artifactDigest, project: target.project, sourceDigest: target.sourceDigest } },
@@ -199,7 +199,7 @@ test('recovered provider refuses drifted main, alias, metadata, exclusion and ou
   for (const kind of ['main', 'alias', 'metadata', 'exclusion', 'bridge-write', 'wrong-journal'] as const) await t.test(kind, async () => {
     const p = providerFixture();
     if (kind === 'main') { p.values['/commits/main'] = { sha: target.revision }; await assert.rejects(p.provider.currentMain()); }
-    if (kind === 'alias') { p.values[`/v4/aliases/api.lovora.us?projectId=${target.project}`] = { deploymentId: target.predecessor }; await assert.rejects(p.provider.binding(target.candidate)); }
+    if (kind === 'alias') { p.values[`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`] = { deploymentId: target.predecessor }; await assert.rejects(p.provider.binding(target.candidate)); }
     if (kind === 'metadata') { p.values[`/v13/deployments/${target.candidate}`] = { id: target.candidate }; await assert.rejects(p.provider.binding(target.candidate)); }
     if (kind === 'exclusion') { p.values[p.statusPath] = [{ state: 'success' }]; await assert.rejects(p.provider.confirmJournal(target.journal, 'in_progress', `ack:${target.candidate}`)); }
     if (kind === 'bridge-write') await assert.rejects(p.provider.record(target.journal, 'in_progress', `activation:bridge:intent:${sha256('x')}`));
@@ -2720,8 +2720,8 @@ test('database-pair requires sealed current publication, bridge and exclusion be
     p.values[p.statusPath] = [{ state: scenario === 'exclusion' ? 'success' : 'in_progress',
       description: `activation:app-config:intent:${current.events[18]!.sha256}`,
       log_url: `https://github.com/khuonghuyhieu/esty-admin/actions/runs/${target.workflowRun}` }];
-    if (scenario === 'bridge') p.values[`/v4/aliases/api.lovora.us?projectId=${target.project}`] = {
-      alias: 'api.lovora.us', projectId: target.project, deploymentId: 'dpl_DifferentBridge',
+    if (scenario === 'bridge') p.values[`/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`] = {
+      alias: 'api.fizzyglobalco.com', projectId: target.project, deploymentId: 'dpl_DifferentBridge',
     };
     const read = async (path: string) => { assert.ok(Object.hasOwn(p.values, path)); return structuredClone(p.values[path]); };
     f.context.provider = heldCorrectionReadProvider(f.run, artifact,
