@@ -61,8 +61,8 @@ export function parseDeployConfig(value: unknown): DeployConfig {
   if (!/^[\x21-\x7e]{16,512}$/.test(config.VERCEL_TOKEN) || config.VERCEL_PROJECT_ID !== projectId || config.VERCEL_SCOPE !== scope
     || !/^team_[A-Za-z0-9]+$/.test(config.VERCEL_TEAM_ID) || config.DEPLOYMENT_TARGET !== 'production'
     || !/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(config.REPOSITORY) || config.REPOSITORY.endsWith('.git')
-    || !/^[a-f0-9]{64}$/.test(config.PREVIEW_ACCESS_KEY) || config.API_ORIGIN !== 'https://api.lovora.us'
-    || config.BROWSER_ORIGIN !== 'https://app.lovora.us') throw new Error('Invalid private deploy configuration.');
+    || !/^[a-f0-9]{64}$/.test(config.PREVIEW_ACCESS_KEY) || config.API_ORIGIN !== 'https://api.fizzyglobalco.com'
+    || config.BROWSER_ORIGIN !== 'https://app.fizzyglobalco.com') throw new Error('Invalid private deploy configuration.');
   return Object.freeze({ ...config, DEPLOYMENT_TARGET: 'production' });
 }
 async function json(response: Response, trace?: ChecksDiagnostics): Promise<Record<string, unknown>> {
@@ -176,16 +176,16 @@ export function vercelDeployment(input: DeployConfig, artifact: VerifiedArtifact
     if (seen.size !== uploads.length) throw new Error('Provider artifact evidence is incomplete.');
   }
   async function domain(signal: AbortSignal) {
-    const value = await provider(`/v9/projects/${projectId}/domains/api.lovora.us`, signal);
-    const valid = value?.name === 'api.lovora.us' && value.projectId === projectId && value.verified === true
+    const value = await provider(`/v9/projects/${projectId}/domains/api.fizzyglobalco.com`, signal);
+    const valid = value?.name === 'api.fizzyglobalco.com' && value.projectId === projectId && value.verified === true
       && !value.redirect && !value.gitBranch && !value.customEnvironmentId;
     trace?.check('configuration.project-domain', valid, 'domain-identity-verification-or-binding-differs');
     if (!valid) throw new Error('Unverified project domain.');
   }
   async function binding(expected: DeployState, signal: AbortSignal) {
     await domain(signal);
-    const alias = await provider(`/v4/aliases/api.lovora.us?projectId=${projectId}`, signal);
-    if (alias?.alias !== 'api.lovora.us' || alias.projectId !== projectId || alias.deploymentId !== expected.id
+    const alias = await provider(`/v4/aliases/api.fizzyglobalco.com?projectId=${projectId}`, signal);
+    if (alias?.alias !== 'api.fizzyglobalco.com' || alias.projectId !== projectId || alias.deploymentId !== expected.id
       || (alias.deployment != null && object(alias.deployment).id !== expected.id) || alias.deletedAt || alias.redirect || alias.microfrontends) throw new Error('Domain does not bind the approved deployment.');
     const actual = await inspect(expected.id, signal);
     if (actual.revision !== expected.revision || actual.status !== 'ready') throw new Error('Deployment changed during verification.');

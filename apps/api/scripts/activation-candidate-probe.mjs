@@ -65,7 +65,7 @@ export function bridgeBearer(raw, expectedDigest) {
   }
   if (!/^[a-f0-9]{64}$/.test(expectedDigest ?? '') || hash(canonical(values)) !== expectedDigest
     || values.API_RUNTIME !== 'vercel' || values.APP_SCHEMA_MODE !== 'activation-bridge'
-    || values.APP_FOUNDATION_ENABLED !== 'false' || values.BROWSER_ORIGIN !== 'https://app.lovora.us'
+    || values.APP_FOUNDATION_ENABLED !== 'false' || values.BROWSER_ORIGIN !== 'https://app.fizzyglobalco.com'
     || !/^[a-f0-9]{64}$/.test(values.PREVIEW_ACCESS_KEY ?? '')) refuse();
   return values.PREVIEW_ACCESS_KEY;
 }
@@ -128,13 +128,13 @@ async function requestHeldAcceptance(binding, stage, bearer, bypass, transport, 
   const module = new URL('./hosted-acceptance.js', import.meta.url);
   if (!existsSync(module)) module.pathname = module.pathname.replace(/\.js$/, '.ts');
   const { checkHostedHttp } = await import(module.href);
-  const origin = stage === 'candidate' ? binding.origin : 'https://api.lovora.us';
+  const origin = stage === 'candidate' ? binding.origin : 'https://api.fizzyglobalco.com';
   if (!/^[\x21-\x7e]{16,512}$/.test(bypass ?? '')) refuse();
   const deadline = new AbortController(), timeout = setTimeout(() => deadline.abort(), 90000);
   const cancellation = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   let requests = 0;
   try {
-    await checkHostedHttp(origin, 'https://app.lovora.us', bearer, async (url, init = {}) => {
+    await checkHostedHttp(origin, 'https://app.fizzyglobalco.com', bearer, async (url, init = {}) => {
       if (![`${origin}/health/live`, `${origin}/health/ready`, `${origin}/__release_unknown_route`].includes(url)
         || ++requests > 8) refuse();
       const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 10000);
@@ -214,7 +214,7 @@ export async function probeHeldAppCandidate(env, event, transport = fetch, signa
     if (Object.entries(values).some(([key, value]) => !keys.includes(key) || typeof value !== 'string'
       || value.length > 16384 || value.includes('\0')) || hash(canonical(values)) !== binding.configDigest
       || values.API_RUNTIME !== 'vercel' || values.APP_SCHEMA_MODE !== 'strict' || values.APP_FOUNDATION_ENABLED !== 'true'
-      || values.APP_EMAIL_ENABLED !== 'false' || values.BROWSER_ORIGIN !== 'https://app.lovora.us'
+      || values.APP_EMAIL_ENABLED !== 'false' || values.BROWSER_ORIGIN !== 'https://app.fizzyglobalco.com'
       || !/^[a-f0-9]{64}$/.test(values.PREVIEW_ACCESS_KEY ?? '')) refuse();
     bearer = values.PREVIEW_ACCESS_KEY; raw = '';
     result.bindingDigest = heldHash(binding); result.workflowRevision = revision; result.workflowRun = env.GITHUB_RUN_ID;

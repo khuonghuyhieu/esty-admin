@@ -23,7 +23,7 @@ import { importedFactsInput, importedForItem } from '../src/fulfillment/imported
 
 import { parseContract, responseSchema } from './fulfillment-contract.js';
 const config = parseEtsyConfig({ETSY_ENABLED:'true',APP_FOUNDATION_ENABLED:'true',ETSY_CLIENT_ID:'synthetic_bp',
-  ETSY_SHARED_SECRET:randomBytes(24).toString('hex'),ETSY_CALLBACK_URL:'https://api.lovora.us/integrations/etsy/callback',
+  ETSY_SHARED_SECRET:randomBytes(24).toString('hex'),ETSY_CALLBACK_URL:'https://api.fizzyglobalco.com/integrations/etsy/callback',
   ETSY_RETURN_ORIGIN:'https://website.example',ETSY_INVITATION_ORIGIN:'https://invite.example',ETSY_INVITATION_TTL_SECONDS:'600',
   ETSY_RETENTION_SECONDS:'900',ETSY_TOKEN_ACTIVE_KEY_ID:'test',ETSY_TOKEN_KEYRING:JSON.stringify({test:randomBytes(32).toString('base64url')})})!;
 

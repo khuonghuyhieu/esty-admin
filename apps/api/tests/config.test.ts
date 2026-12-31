@@ -26,13 +26,14 @@ test('Etsy configuration is opt-in and enabled settings fail closed without leak
   const enabled = {
     ETSY_ENABLED: 'true', APP_FOUNDATION_ENABLED: 'true',
     ETSY_CLIENT_ID: 'synthetic_app', ETSY_SHARED_SECRET: 'synthetic_secret',
-    ETSY_CALLBACK_URL: 'https://api.lovora.us/integrations/etsy/callback',
+    ETSY_CALLBACK_URL: 'https://api.fizzyglobalco.com/integrations/etsy/callback',
     ETSY_RETURN_ORIGIN: 'https://website.example', ETSY_INVITATION_ORIGIN: 'https://invite.example',
     ETSY_INVITATION_TTL_SECONDS: '600', ETSY_RETENTION_SECONDS: '900',
     ETSY_TOKEN_ACTIVE_KEY_ID: 'test_key',
     ETSY_TOKEN_KEYRING: JSON.stringify({ test_key: Buffer.alloc(32, 7).toString('base64url') }),
   };
   const parsed = parseEtsyConfig(enabled)!;
+  assert.equal(parsed.callbackUrl, 'https://api.fizzyglobalco.com/integrations/etsy/callback');
   assert.equal(parsed.invitationTtlSeconds, 600);
   assert.equal(parsed.retentionSeconds, 900);
   assert.deepEqual(parsed.keyring.get('test_key'), Buffer.alloc(32, 7));
@@ -43,7 +44,10 @@ test('Etsy configuration is opt-in and enabled settings fail closed without leak
     ETSY_ENABLED: ['yes', 'TRUE', ''],
     APP_FOUNDATION_ENABLED: ['false'],
     ETSY_SHARED_SECRET: ['private:value', 'private value', 'private\nvalue'],
-    ETSY_CALLBACK_URL: ['https://evil.example/callback', `${enabled.ETSY_CALLBACK_URL}/`, `${enabled.ETSY_CALLBACK_URL}?private=value`],
+    ETSY_CALLBACK_URL: ['https://evil.example/callback', 'https://api.lovora.us/integrations/etsy/callback',
+      'https://api.fizzyglobalco.com.evil.example/integrations/etsy/callback', 'https://api.fizzyglobalco.com:443/integrations/etsy/callback',
+      'http://api.fizzyglobalco.com/integrations/etsy/callback', 'https://api.fizzyglobalco.com/integrations/etsy/other',
+      `${enabled.ETSY_CALLBACK_URL}/`, `${enabled.ETSY_CALLBACK_URL}?private=value`, `${enabled.ETSY_CALLBACK_URL}#fragment`],
     ETSY_RETURN_ORIGIN: ['http://website.example', 'https://website.example/', 'https://private:value@website.example', 'https://website.example#private'],
     ETSY_INVITATION_ORIGIN: ['null', 'https://invite.example/path', 'https://invite.example?private=value'],
     ETSY_INVITATION_TTL_SECONDS: ['299', '604801', '600.0', ' 600'],
@@ -533,7 +537,7 @@ const setupRuntime = () => ({
   APP_AUTH_API_KEY: 'sb_publishable_synthetic', APP_EMAIL_ENABLED: 'false',
   APP_RETENTION_POLICY_ID: 'synthetic-explicit-retention',
   ETSY_ENABLED: 'false', ETSY_CLIENT_ID: 'fixture_app', ETSY_SHARED_SECRET: 'secret_canary',
-  ETSY_CALLBACK_URL: 'https://api.lovora.us/integrations/etsy/callback',
+  ETSY_CALLBACK_URL: 'https://api.fizzyglobalco.com/integrations/etsy/callback',
   ETSY_RETURN_ORIGIN: 'https://return.example', ETSY_INVITATION_ORIGIN: 'https://invite.example',
   ETSY_INVITATION_TTL_SECONDS: '600', ETSY_RETENTION_SECONDS: '900',
   ETSY_TOKEN_ACTIVE_KEY_ID: 'fixture', ETSY_TOKEN_KEYRING: JSON.stringify({ fixture: Buffer.alloc(32, 9).toString('base64url') }),

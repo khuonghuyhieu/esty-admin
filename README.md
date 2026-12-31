@@ -142,12 +142,16 @@ Actual final compiler0; broad selection215/246 passed with31 failures, then corr
 
 The split backend workflows are live. **BE CI** passed on `main`, and the input-free **BE Deploy** completed a production release after PR #11. The deployment journal confirms the same artifact and deployment through final verification at `api.lovora.us`. [Verified BE Deploy](https://github.com/khuonghuyhieu/esty-admin/actions/runs/46224880014)
 
+**Production domain cutover:** Set FE `APP_ORIGIN=https://app.fizzyglobalco.com` and `APP_API_ORIGIN=https://api.fizzyglobalco.com`; set BE `BROWSER_ORIGIN` to the FE origin. Register and configure `ETSY_CALLBACK_URL=https://api.fizzyglobalco.com/integrations/etsy/callback` exactly. Review `SITE_URL`, Auth redirect allowlists and Etsy return/invitation origins before enabling traffic. The Etsy recipient page is `/integrations/etsy/invite`; `/auth/invitation` has no FE handler. Keep account invitation delivery disabled.
+
+Require fresh alias, TLS, deployment identity, CORS and authenticated smoke evidence for these hosts. Earlier receipts prove only the previous domains. For rollback, restore the matching approved artifact, environment, aliases and provider registration together; never treat a previous-domain receipt as current acceptance.
+
 ### Choose the workflow by ticket type
 
 | Ticket | Actions and checks |
 | --- | --- |
 | Backend code with unchanged schema | Open a PR, wait for **BE required checks**, merge, then wait for [BE CI](https://github.com/khuonghuyhieu/esty-admin/actions/workflows/be-ci.yml) on the new `main` commit. Open [BE Deploy](https://github.com/khuonghuyhieu/esty-admin/actions/workflows/be-deploy.yml), select `main`, and click **Run workflow**. There are no custom inputs. |
-| Frontend only | Check the Vercel preview on the PR, merge, and verify the Vercel production deployment and `app.lovora.us`. Vercel Git integration currently triggers frontend deployment. **FE delivery evidence** observes the resulting status and can run smoke checks. A manual FE Deploy workflow is not available. |
+| Frontend only | Check the Vercel preview on the PR, merge, and verify the Vercel production deployment and `app.fizzyglobalco.com`. Vercel Git integration currently triggers frontend deployment. **FE delivery evidence** observes the resulting status and can run smoke checks. A manual FE Deploy workflow is not available. |
 | Backend and frontend with a new API dependency | Deploy and verify a backward-compatible backend change first. Merge the frontend change that depends on the new API after the backend is serving it, because merging can trigger an automatic Vercel frontend deployment. |
 | Database migration | Use [BE maintenance](https://github.com/khuonghuyhieu/esty-admin/actions/workflows/be-delivery.yml) with the approved migration packet, selected artifact and release window. Follow the maintenance input table below. |
 | Activation or incident recovery | Use **BE maintenance** with the approved activation or recovery instructions. **BE candidate read-only probe** is an incident-specific diagnostic entrypoint. |
@@ -165,7 +169,7 @@ Old artifacts and retained995 remain immutable historical evidence, not a fallba
 1. Wait for successful **BE CI** on the exact current `main` SHA, with its immutable `be-tested-<run_id>-1` artifact. PR CI validates source but cannot be a release producer. A failed, missing, expired, ambiguous or wrong-source artifact is a refusal, not permission to copy another ID.
 2. Run **BE Deploy** on `main`, first attempt only. The resolver has no production environment or provider/SQL secrets. Its summary pins commit, producer/check, artifact, archive digest, target and request before approval.
 3. Approve that exact candidate through the existing protected `be-production` environment. The direct `production` job rechecks current main, both registered workflows/runs, the frozen selection, source/tree/operator and artifact bytes. Branch drift requires a new separately authorized dispatch; it never silently replaces the candidate.
-4. Require exact full runtime configuration, uploaded bytes and protected readiness before promoting the same deployment ID. Only final `api.lovora.us` alias/TLS/HTTP acceptance is deployment success. Routine delivery has no migration/history-runner step or SQL credentials.
+4. Require exact full runtime configuration, uploaded bytes and protected readiness before promoting the same deployment ID. Only final `api.fizzyglobalco.com` alias/TLS/HTTP acceptance is deployment success. Routine delivery has no migration/history-runner step or SQL credentials.
 5. For an explicitly approved migration, recovery or historical activation, use **BE maintenance**, retaining path `be-delivery.yml` / historical workflow ID **404086547**:
 
 | Maintenance input | Selection |
@@ -563,7 +567,7 @@ macOS Keychain/browser/network access may require explicit sandbox permission; t
 
 ## Backend prototype — existing code and historical Vercel guide
 
-This section preserves earlier local/vercel evidence and operator packaging. Current Vercel adaptation and the single remaining owner checklist below supersede old setup assumptions; do not create another BE project or infer api.lovora.us protection from historical platform settings. Existing local commands retain their meaning.
+This section preserves earlier local/vercel evidence and operator packaging. Current Vercel adaptation and the single remaining owner checklist below supersede old setup assumptions; do not create another BE project or infer api.fizzyglobalco.com protection from historical platform settings. Existing local commands retain their meaning.
 
 Only `/health/live` and `/health/ready` are implemented. Keep one Supabase project and a separate BE Vercel project rooted at `apps/api`; no new auth/business modules, operational DB roles or Cloud Run/AWS/Azure infrastructure. [Feature001 plan/evidence](specs/001-connectivity-foundation/plan.md) records the actual checks; [operator acceptance guide](specs/001-connectivity-foundation/quickstart.md) details the future gates.
 
@@ -711,7 +715,7 @@ npm run release:approved --workspace=@esty-admin/api -- --approve-release \
   --operator-file <absolute-ephemeral-approved-operator.json> --deploy-file <absolute-private-deploy.vercel.json>
 ```
 
-Do not invoke an approved release during source/local preparation. Under one `.openai/reports/releases/operator.lock`, the driver verifies exact clean published main/tree/public source/manifest/artifact and freezes a verified private snapshot, then runs read-only status, migration/report and exact prebuilt upload/create. No Git rebuild, npm check/build/install or deployment fallback runs during release. Provider-returned deployment/project/owner/target plus full file-tree evidence must match this invocation's uploaded content; arbitrary meta is not proof. Same-deployment api.lovora.us binding and safe TLS/HTTP must hold before and after smoke. POST200/READY/provider URL alone is insufficient. Unknown identity/file evidence/state/domain/cancellation retains the lock for manual reconciliation; committed DB plus failed deploy never triggers automatic rollback. Provider attestation compatibility remains an external fail-closed gate, not locally proven behavior.
+Do not invoke an approved release during source/local preparation. Under one `.openai/reports/releases/operator.lock`, the driver verifies exact clean published main/tree/public source/manifest/artifact and freezes a verified private snapshot, then runs read-only status, migration/report and exact prebuilt upload/create. No Git rebuild, npm check/build/install or deployment fallback runs during release. Provider-returned deployment/project/owner/target plus full file-tree evidence must match this invocation's uploaded content; arbitrary meta is not proof. Same-deployment api.fizzyglobalco.com binding and safe TLS/HTTP must hold before and after smoke. POST200/READY/provider URL alone is insufficient. Unknown identity/file evidence/state/domain/cancellation retains the lock for manual reconciliation; committed DB plus failed deploy never triggers automatic rollback. Provider attestation compatibility remains an external fail-closed gate, not locally proven behavior.
 
 ### Current-schema-only supersession repair — READY_FOR_REVIEW
 
@@ -782,9 +786,9 @@ Owner conversion, Production variables, target/TLS/rights preflights and api-dom
 3. **Resolve remaining provider-policy/platform/capacity evidence:** intended-use/Hobby eligibility, real worker10s/cancellation enforcement and the Supabase connection budget remain unproven. Owner-observed maxconnections60/current9 is not capacity proof. Configured controls/local tests are not enforcement evidence; the fresh native install also reported6 high-severity advisories. No paid upgrade, payment method, trial, provider switch or dependency upgrade is authorized.
 4. **Keep FE connectivity separately gated:** FE remains fixtures-only without an API client; T014–T016, caller-authentication design and actual UI→API→DB E2E need their own authorized FE work. Preserve the independent FE audit and T013 visual gate; never expose the upstream bearer in browser code or add an unsolicited proxy.
 
-## Required BE endpoint — api.lovora.us
+## Required BE endpoint — api.fizzyglobalco.com
 
-Required final BE is **https://api.lovora.us** on existing Vercel esty-admin-api backed by Supabase cloud. [Domain acceptance](specs/001-connectivity-foundation/plan.md#hosted-custom-domain-setup-and-acceptance--t048) requires exact provider DNS, verified same-deployment alias/TLS and actual safe HTTP. Local/copied/provider-only proof is incomplete. Dated2026-10-28 lookup was NXDOMAIN, not a current DNS check. No actual provider/domain/SQL operation is authorized by these docs.
+Required final BE is **https://api.fizzyglobalco.com** on existing Vercel esty-admin-api backed by Supabase cloud. [Domain acceptance](specs/001-connectivity-foundation/plan.md#hosted-custom-domain-setup-and-acceptance--t048) requires exact provider DNS, verified same-deployment alias/TLS and actual safe HTTP. Local/copied/provider-only proof is incomplete. The 2026-10-28 NXDOMAIN lookup was for the previous hostname, not a current DNS check. No actual provider/domain/SQL operation is authorized by these docs.
 
 ## Current feature006 — local session journey accepted
 

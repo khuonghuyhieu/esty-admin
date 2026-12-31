@@ -130,7 +130,7 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
     const actual = await provider.inspect(id);
     if (!actual.ready) refuse();
     await provider.attest(id);
-    await provider.http(final ? 'https://api.lovora.us' : actual.origin, !final);
+    await provider.http(final ? 'https://api.fizzyglobalco.com' : actual.origin, !final);
     await provider.binding(final ? id : bridge!.policy.predecessor.id);
     verify();
   }
@@ -226,7 +226,7 @@ export async function executeBridgePhase(input: { request: ReleaseRequest; phase
     await candidate(true); await provider.currentMain(); verify();
     if (Date.now() - (read(receiptPath('history-final')).value as PhaseReceipt).at > 60000) refuse();
     const receipt = finish(previous);
-    write('accepted.json', { requestDigest: digest, receipt, deploymentId: id, domain: 'api.lovora.us',
+    write('accepted.json', { requestDigest: digest, receipt, deploymentId: id, domain: 'api.fizzyglobalco.com',
       packagedDigest: request.schema.targetDigest, liveDigest: bridge.liveAfterDigest,
       historyProof: { kind: 'strict-predecessor-http', witness: bridge.policy.predecessor.id,
         receipts: ['history-before', 'history-candidate', 'history-final'].map(current => read(receiptPath(current as BridgePhase)).identity.sha256) },

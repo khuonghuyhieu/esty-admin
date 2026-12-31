@@ -71,7 +71,7 @@ export function parseEtsyConfig(env: NodeJS.ProcessEnv): EtsyConfig | undefined 
   const clientId = credential('ETSY_CLIENT_ID');
   const sharedSecret = credential('ETSY_SHARED_SECRET');
   const callbackUrl = env.ETSY_CALLBACK_URL;
-  if (callbackUrl !== 'https://api.lovora.us/integrations/etsy/callback') invalid('ETSY_CALLBACK_URL');
+  if (callbackUrl !== 'https://api.fizzyglobalco.com/integrations/etsy/callback') invalid('ETSY_CALLBACK_URL');
   const returnOrigin = origin('ETSY_RETURN_ORIGIN');
   const invitationOrigin = origin('ETSY_INVITATION_ORIGIN');
   const invitationTtlSeconds = duration('ETSY_INVITATION_TTL_SECONDS', 300, 604800);

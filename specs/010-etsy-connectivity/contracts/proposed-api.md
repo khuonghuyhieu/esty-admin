@@ -145,7 +145,7 @@ Optional operator commands remain trusted adapters to the same service, with exp
 
 ## 2. Exact transaction-authenticated callback
 
-**Proposed registered URI:** `https://api.lovora.us/integrations/etsy/callback`
+**Proposed registered URI:** `https://api.fizzyglobalco.com/integrations/etsy/callback`
 **Method:** GET only, exact raw path and configured host; no prefix, trailing-slash, case, encoded-path, HEAD or alternate-method alias.
 
 Alongside the exact invitation ingress in section1, this is a narrowly proposed non-preflight technical-bearer exception. The initial early router check recognizes the exact method/path/host and enabled configuration, then validates the callback envelope. It does not bypass authentication for `/integrations/etsy/*`, `/v1/app/*`, health, operator paths or any other route. Requests elsewhere retain the existing technical guard before DB work; app operations additionally retain JWT/current-session/current-membership checks. Existing OPTIONS behavior remains unchanged.

@@ -24,7 +24,7 @@ import { githubReader, retainedActivation } from './activation-retained.mjs';
 import { heldEtsyIncident, continuationCandidate, continuationApplication, continuationIncident,
   validateEtsyContinuationApproval, validateEtsyReleasePacket } from './etsy-release.js';
 import type { EtsyContinuationApproval } from './etsy-release.js';
-import { committedEtsyContinuation } from './activation-preflight-disposition.mjs';
+import { committedEtsyContinuation, completedEtsyRecovery } from './activation-preflight-disposition.mjs';
 import { readEvidence, writeReleaseEvidence } from './release-journal.js';
 import { privateDirectory } from './private-files.mjs';
 import { emitRoutineResult, routineFailureResult } from './routine-retained.mjs';
@@ -77,7 +77,7 @@ type ReleaseOperation = 'create' | 'migration' | 'promotion';
 type ReleaseMigration = Pick<MigrationReport, 'result' | 'database_outcome' | 'before' | 'after' | 'attempted' | 'reporting'>;
 interface ReleaseProof {
   deploymentId: string; artifactDigest: string; configDigest: string; schemaDigest: string;
-  domain: 'api.lovora.us'; checks: 'passed';
+  domain: 'api.fizzyglobalco.com' | 'api.lovora.us'; checks: 'passed';
 }
 export interface ReleaseResult {
   version: 1; request: ReleaseRequest | null;
@@ -282,13 +282,16 @@ export function validateReleaseResult(value: unknown): ReleaseResult {
     || data.category === 'evidence-persistence' || data.evidence === 'unconfirmed';
   if (data.status === 'accepted') {
     const proof = releaseObject(data.proof, ['deploymentId', 'artifactDigest', 'configDigest', 'schemaDigest', 'domain', 'checks']);
+    // The completed recovery archive predates the cutover. Never admit its host for a new request.
+    const archived = data.request.continuation?.kind === 'promote-etsy-recovery'
+      && sha256(canonical(data.request)) === completedEtsyRecovery.requestDigest;
     if (unknown || !known || effects.promotion !== 'ACKed' || data.receiptDigest === null
       || data.stage !== 'receipt' || data.category !== null || !releaseChoice(data.nextAction, ['run-acceptance', 'none'])
       || proof.deploymentId !== data.deploymentId
       || proof.artifactDigest !== (data.request.continuation ? continuationApplication(data.request.continuation).artifactDigest : data.request.artifactDigest)
       || proof.configDigest !== data.request.configDigest
       || proof.schemaDigest !== (data.request.bridge?.liveAfterDigest ?? manifestDigest(data.request.schema.target))
-      || proof.domain !== 'api.lovora.us' || proof.checks !== 'passed'
+      || proof.domain !== (archived ? 'api.lovora.us' : 'api.fizzyglobalco.com') || proof.checks !== 'passed'
       || (data.request.migration && (data.migration === null || data.migration.database_outcome !== 'committed'
         || data.migration.reporting !== 'written'))) releaseRefusal();
   } else if (data.proof !== null || data.category === null || data.status !== (unknown ? 'unknown' : started ? 'failed' : 'refused')
@@ -564,7 +567,7 @@ export class ReleaseDiagnostics {
       evidence: this.#unconfirmed ? 'unconfirmed' : 'confirmed', proof: { deploymentId: state.deploymentId,
         artifactDigest: this.request.continuation ? continuationApplication(this.request.continuation).artifactDigest : this.request.artifactDigest,
         configDigest: this.request.configDigest,
-        schemaDigest: this.request.bridge?.liveAfterDigest ?? this.request.schema.targetDigest, domain: 'api.lovora.us', checks: 'passed' } });
+        schemaDigest: this.request.bridge?.liveAfterDigest ?? this.request.schema.targetDigest, domain: 'api.fizzyglobalco.com', checks: 'passed' } });
   }
 }
 
@@ -755,7 +758,7 @@ export async function deliver(input: { artifact: VerifiedArtifact; run: RunIdent
     const finalReady = (await provider.inspect(id)).ready;
     diagnostics?.trace?.check('domain.final-readiness', finalReady, 'promoted-candidate-not-ready');
     if (!finalReady) throw new Error('Promoted candidate is not ready.');
-    await provider.attest(id); await provider.http('https://api.lovora.us', false); await provider.binding(id);
+    await provider.attest(id); await provider.http('https://api.fizzyglobalco.com', false); await provider.binding(id);
     diagnostics?.at('receipt', 'evidence-persistence');
     verify(); receipt({ phase: 'accepted', journal, id, artifact: artifact.digest, configDigest, region: 'icn1', cases: 8 });
     if (diagnostics) await diagnostics.guard('evidence-persistence', () => provider.record(journal!, 'success', `accepted:${id}`));
@@ -807,7 +810,7 @@ export async function deliverActivationCandidate(input: {
   if (promoted.code !== 0 || promoted.aborted) throw new Error('Activation promotion outcome is unknown.');
   await provider.binding(id);
   if (!(await provider.inspect(id)).ready) throw new Error('Activation final candidate is not ready.');
-  await provider.attest(id); await provider.http('https://api.lovora.us', false); await provider.binding(id);
+  await provider.attest(id); await provider.http('https://api.fizzyglobalco.com', false); await provider.binding(id);
   verify();
   return id;
 }

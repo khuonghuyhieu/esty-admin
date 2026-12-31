@@ -36,7 +36,7 @@ const packet = {
 };
 const bearer = 'a'.repeat(64), bypass = 'synthetic-bypass-never-print', canary = 'PRIVATE_RESPONSE_ERROR_CANARY';
 const bridge = { API_RUNTIME: 'vercel', APP_SCHEMA_MODE: 'activation-bridge', APP_FOUNDATION_ENABLED: 'false',
-  BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: bearer };
+  BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: bearer };
 const syntheticDigest = createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.entries(bridge).sort()))).digest('hex');
 function context() {
   const revision = 'b'.repeat(40);
@@ -253,9 +253,9 @@ function acceptanceContext(stage = 'candidate') {
     const headers = new Headers(init.headers);
     assert.equal(headers.get('x-vercel-protection-bypass'), bypass);
     assert.equal(init.redirect, 'manual'); assert.equal(init.credentials, 'omit');
-    const cors = headers.get('origin') === 'https://app.lovora.us';
+    const cors = headers.get('origin') === 'https://app.fizzyglobalco.com';
     if (init.method === 'OPTIONS') return new Response(cors ? null : '{"status":"unauthorized"}',
-      { status: cors ? 204 : 401, headers: cors ? { 'access-control-allow-origin': 'https://app.lovora.us' }
+      { status: cors ? 204 : 401, headers: cors ? { 'access-control-allow-origin': 'https://app.fizzyglobalco.com' }
         : { 'content-type': 'application/json' } });
     if (url.endsWith('/__release_unknown_route')) return Response.json({ status: 'not_found' }, { status: 404 });
     if (headers.get('authorization') !== `Bearer ${bearer}`) return Response.json({ status: 'unauthorized' }, { status: 401 });
@@ -271,7 +271,7 @@ test('D2 protected acceptance checks all eight cases at candidate and final TLS 
     const f = acceptanceContext(stage), result = await f.probe();
     assert.equal(result.acceptance, 'passed'); assert.equal(result.gateDigest, heldHash(f.gate));
     assert.deepEqual(f.calls.map(call => new URL(call.url).origin),
-      Array(8).fill(stage === 'candidate' ? f.binding.origin : 'https://api.lovora.us'));
+      Array(8).fill(stage === 'candidate' ? f.binding.origin : 'https://api.fizzyglobalco.com'));
     assert.deepEqual(f.calls.slice(2, 5).map(call => new Headers(call.init.headers).get('authorization')),
       [null, 'Bearer malformed', `Bearer ${'0'.repeat(64)}`]);
     assert.equal(f.env.BE_ACTIVATION_APP_INPUTS, undefined);

@@ -85,7 +85,7 @@ test('foundation-enabled held phase rehearsal preserves strict pending HTTP thro
     const local = await app.getUrl(), requests: string[] = [];
     const http = async (raw: string, init: RequestInit = {}) => {
       const target = new URL(raw);
-      assert.ok([candidateOrigin, 'https://api.lovora.us'].includes(target.origin));
+      assert.ok([candidateOrigin, 'https://api.fizzyglobalco.com'].includes(target.origin));
       requests.push(target.origin + target.pathname);
       // Only the synthetic provider/domain mapping is replaced. Nest, bearer,
       // CORS, config attestation, pg readiness and migration SQL are real.
@@ -115,7 +115,7 @@ test('foundation-enabled held phase rehearsal preserves strict pending HTTP thro
       async candidate(id, pending, final) {
         assert.equal(id, candidate);
         if (final) assert.equal(alias, id);
-        await checkHostedHttp(final ? 'https://api.lovora.us' : candidateOrigin,
+        await checkHostedHttp(final ? 'https://api.fizzyglobalco.com' : candidateOrigin,
           f.packet.browserOrigin, values.PREVIEW_ACCESS_KEY, http, pending ? 'migrations_pending' : 'current');
       },
       async migrate() {
@@ -149,7 +149,7 @@ test('foundation-enabled held phase rehearsal preserves strict pending HTTP thro
     if (scenario === 'exact') {
       await journey();
       assert.equal(sql, 1); assert.equal(promotions, 1); assert.equal(alias, candidate);
-      assert.ok(requests.includes('https://api.lovora.us/health/ready'));
+      assert.ok(requests.includes('https://api.fizzyglobalco.com/health/ready'));
       const receipt = readEvidence(join(root, f.approval.runId, 'final-domain-ack.receipt.json')).value as { deploymentId: string };
       assert.equal(receipt.deploymentId, candidate);
     } else {
@@ -188,7 +188,7 @@ test('L3 owned emitted strict journey changes only fourth migration and the same
     const logicalUrl = `postgresql://${approvedTarget.SUPABASE_DATABASE_USER}:${db.owned.password}@${approvedTarget.SUPABASE_SESSION_HOST}:5432/postgres`;
     const runtime: Record<string, string> = { ...Object.fromEntries(activationRuntimeKeys.map(key => [key, ''])), ...target,
       API_RUNTIME: 'vercel', VERCEL: '1', APP_SCHEMA_MODE: 'strict', APP_FOUNDATION_ENABLED: 'false', ETSY_ENABLED: 'false',
-      DATABASE_URL: logicalUrl, DATABASE_CA_PEM: peer.ca, BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: 'c'.repeat(64) };
+      DATABASE_URL: logicalUrl, DATABASE_CA_PEM: peer.ca, BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: 'c'.repeat(64) };
     runtime.APP_ACTIVATION_CONFIG_DIGEST = runtimeConfigDigest(runtime);
     const oldRuntime: Record<string, string> = { ...runtime, ETSY_CLIENT_ID: 'independent-old-config' };
     oldRuntime.APP_ACTIVATION_CONFIG_DIGEST = runtimeConfigDigest(oldRuntime);
@@ -334,7 +334,7 @@ test('L3 owned emitted strict journey changes only fourth migration and the same
 });
 
 const config = parseEtsyConfig({ ETSY_ENABLED: 'true', APP_FOUNDATION_ENABLED: 'true', ETSY_CLIENT_ID: 'synthetic_app',
-  ETSY_SHARED_SECRET: randomBytes(24).toString('hex'), ETSY_CALLBACK_URL: 'https://api.lovora.us/integrations/etsy/callback',
+  ETSY_SHARED_SECRET: randomBytes(24).toString('hex'), ETSY_CALLBACK_URL: 'https://api.fizzyglobalco.com/integrations/etsy/callback',
   ETSY_RETURN_ORIGIN: 'https://website.example', ETSY_INVITATION_ORIGIN: 'https://invite.example',
   ETSY_INVITATION_TTL_SECONDS: '600', ETSY_RETENTION_SECONDS: '900', ETSY_TOKEN_ACTIVE_KEY_ID: 'test',
   ETSY_TOKEN_KEYRING: JSON.stringify({ test: randomBytes(32).toString('base64url') }) })!;
@@ -1062,7 +1062,7 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
       [`Bearer ${fixture.technical}`, `Bearer ${fixture.technical}`]]) {
       const status = await new Promise<number>((resolve, reject) => {
         const request = httpRequest(fixture.origin + '/integrations/etsy/invite/start', {
-          method: 'POST', timeout: 2500, headers: { Host: 'api.lovora.us', Origin: config.invitationOrigin,
+          method: 'POST', timeout: 2500, headers: { Host: 'api.fizzyglobalco.com', Origin: config.invitationOrigin,
             'Content-Type': 'application/json', 'Content-Length': '8192',
             ...(authorization ? { Authorization: authorization } : {}) },
         }, response => {
@@ -1080,34 +1080,34 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
     assert.equal((await api('/invitations', 'member', { expectedShopId: '8', expectedRevision: 0, idempotencyKey: randomUUID() })).status, 403);
     for (const path of ['/integrations/etsy/invite', '/integrations/etsy/callback/', '/integrations/etsy/Callback?state=x',
       '/integrations/etsy/%63allback?state=x', '/integrations/etsy/invite/start/']) {
-      const response = await fetch(fixture.origin + path, { headers: { Host: 'api.lovora.us' }, redirect: 'manual' });
+      const response = await fetch(fixture.origin + path, { headers: { Host: 'api.fizzyglobalco.com' }, redirect: 'manual' });
       assert.equal(response.status, 401, path);
     }
     for (const method of ['HEAD', 'POST']) {
-      assert.equal((await fetch(fixture.origin + '/integrations/etsy/callback?state=x', { method, headers: { Host: 'api.lovora.us' } })).status, 401);
+      assert.equal((await fetch(fixture.origin + '/integrations/etsy/callback?state=x', { method, headers: { Host: 'api.fizzyglobalco.com' } })).status, 401);
     }
     const offer = await invite();
     const badOrigin = await fetch(fixture.origin + '/integrations/etsy/invite/start', { method: 'POST', headers: {
-      Host: 'api.lovora.us', Authorization: `Bearer ${fixture.technical}`,
+      Host: 'api.fizzyglobalco.com', Authorization: `Bearer ${fixture.technical}`,
       Origin: 'https://other.example', 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: offer.secret }) });
     assert.equal(badOrigin.status, 400);
     assert.equal((await badOrigin.text()).includes(offer.secret), false);
     for (const body of ['[]', '{"secret":1}', JSON.stringify({ secret: offer.secret, extra: true }), '{',
       JSON.stringify({ secret: 'invalid' })]) {
       const response = await fetch(fixture.origin + '/integrations/etsy/invite/start', {
-        method: 'POST', headers: { Host: 'api.lovora.us', Authorization: `Bearer ${fixture.technical}`,
+        method: 'POST', headers: { Host: 'api.fizzyglobalco.com', Authorization: `Bearer ${fixture.technical}`,
           Origin: config.invitationOrigin, 'Content-Type': 'application/json' }, body });
       assert.equal(response.status, 400);
       assert.equal(await response.text(), 'Connection request unavailable.');
     }
     for (const host of ['invite.example', 'wrong.example']) {
       const response = await fetch(fixture.origin + '/integrations/etsy/invite/start', {
-        method: 'POST', headers: { Host: host, 'X-Forwarded-Host': 'api.lovora.us',
+        method: 'POST', headers: { Host: host, 'X-Forwarded-Host': 'api.fizzyglobalco.com',
           Authorization: `Bearer ${fixture.technical}`, Origin: config.invitationOrigin,
           'Content-Type': 'application/json' }, body: JSON.stringify({ secret: offer.secret }) });
       assert.equal(response.status, 404, 'Forwarded Host must not authorize a start on the wrong actual Host.');
     }
-    const emptyCallback = await fetch(fixture.origin + '/integrations/etsy/callback', { headers: { Host: 'api.lovora.us' } });
+    const emptyCallback = await fetch(fixture.origin + '/integrations/etsy/callback', { headers: { Host: 'api.fizzyglobalco.com' } });
     assert.equal(emptyCallback.status, 400);
     const oversized = await fixture.start('x'.repeat(9000));
     assert.equal(oversized.status, 400);
@@ -1118,13 +1118,14 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
     const starts = await Promise.all([fixture.start(offer.secret), fixture.start(offer.secret)]);
     assert.deepEqual(starts.map(response => response.status).sort(), [303, 400]);
     const consent = new URL(starts.find(response => response.status === 303)!.headers.get('location')!);
+    assert.deepEqual(consent.searchParams.getAll('redirect_uri'), ['https://api.fizzyglobalco.com/integrations/etsy/callback']);
     const oauthState = consent.searchParams.get('state')!;
     const before = state.tokenCalls;
     for (const outcome of ['code=private-synthetic-code', 'error=access_denied']) {
       for (const suffix of ['', '&iss=', '&iss=https://wrong.example', '&iss=https://openapi.etsy.com&iss=https://openapi.etsy.com',
         '&iss=https://openapi.etsy.com&unknown=x', '&iss=https://openapi.etsy.com&' + (outcome.startsWith('code=') ? 'error=denied' : 'code=code')]) {
         const refused = await fetch(`${fixture.origin}/integrations/etsy/callback?state=${oauthState}&${outcome}${suffix}`,
-          { headers: { Host: 'api.lovora.us' }, redirect: 'manual' });
+          { headers: { Host: 'api.fizzyglobalco.com' }, redirect: 'manual' });
         assert.equal(refused.status, 400);
         assert.equal(refused.headers.get('location'), null);
         assert.match(refused.headers.get('cache-control') ?? '', /no-store/);
@@ -1133,7 +1134,7 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
       }
     }
     const duplicate = await fetch(`${fixture.origin}/integrations/etsy/callback?state=${oauthState}&state=${oauthState}&code=code&iss=https://openapi.etsy.com`,
-      { headers: { Host: 'api.lovora.us' } });
+      { headers: { Host: 'api.fizzyglobalco.com' } });
     assert.equal(duplicate.status, 400);
     assert.equal(state.tokenCalls, before);
     assert.equal((await admin.query("SELECT count(*)::integer AS count FROM app_private.etsy_authorization_attempts WHERE state='pending'")).rows[0].count, 1);
@@ -1288,7 +1289,7 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
       state: denied.oauthState, error: 'access_denied', iss: 'https://openapi.etsy.com',
       error_description: 'private-synthetic', error_uri: 'https://wrong.example/private-synthetic',
     })}`;
-    const response = await fetch(denialUrl, { headers: { Host: 'api.lovora.us' }, redirect: 'manual' });
+    const response = await fetch(denialUrl, { headers: { Host: 'api.fizzyglobalco.com' }, redirect: 'manual' });
     assert.equal(response.status, 303);
     assert.equal(response.headers.get('location'), 'https://website.example/');
     assert.equal((await current()).state, 'reconnect_required');
@@ -1296,7 +1297,7 @@ test('owned PostgreSQL and actual Nest HTTP enforce Etsy invitation, callback an
       JOIN app_private.etsy_connection_invitations i ON i.id=a.invitation_id WHERE a.state_hash=$1`,
     [createHash('sha256').update(denied.oauthState).digest('hex')]);
     assert.deepEqual(denial.rows, [{ attempt: 'denied', invitation: 'declined' }]);
-    assert.equal((await fetch(denialUrl, { headers: { Host: 'api.lovora.us' }, redirect: 'manual' })).status, 400);
+    assert.equal((await fetch(denialUrl, { headers: { Host: 'api.fizzyglobalco.com' }, redirect: 'manual' })).status, 400);
     assert.equal(state.tokenCalls, before);
     const expired = await start();
     await admin.query("UPDATE app_private.etsy_authorization_attempts SET created_at=created_at-interval '301 seconds',expires_at=expires_at-interval '301 seconds' WHERE state='pending'");
@@ -1982,7 +1983,7 @@ async function ownerApprovalFixture(t: TestContext, settings: EtsyOwnerSettings)
     artifactDigest: artifact.digest, runtimeDigest: 'e'.repeat(64), configBundleDigest: 'f'.repeat(64),
     migrationInputDigest: '1'.repeat(64), previousDigest: manifestDigest(etsyReleaseManifest.slice(0, 3)), targetDigest: manifestDigest(etsyReleaseManifest),
     target: 'supabase:abcdefghijklmnopqrst', driverDigest: '2'.repeat(64), nodeDigest: '3'.repeat(64), cliDigest: '4'.repeat(64), cliOwnFilesDigest: '5'.repeat(64),
-    browserOrigin: 'https://app.lovora.us', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(), metadataDigest: '6'.repeat(64),
+    browserOrigin: 'https://app.fizzyglobalco.com', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(), metadataDigest: '6'.repeat(64),
     predecessor: { id: 'dpl_old', revision: '7'.repeat(40), tree: '8'.repeat(40), sourceDigest: '9'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: 'b'.repeat(64) },
     window: { start: Date.now() - 1000, end: Date.now() + 600000 },
     grants: { exclusiveOwnerLease: 'synthetic-owner-only', automatedDelivery: 'disabled', maintenance: 'approved-readiness-interruption',
@@ -2088,7 +2089,7 @@ test('Etsy setup Owner client completes explicit authenticated HTTP lifecycle an
     if (url.origin === 'https://abcdefghijklmnopqrst.supabase.co') {
       return nativeFetch(`http://127.0.0.1:${address.port}${url.pathname}${url.search}`, init);
     }
-    assert.equal(url.origin, 'https://api.lovora.us');
+    assert.equal(url.origin, 'https://api.fizzyglobalco.com');
     if (url.pathname === '/integrations/etsy/invite/start') {
       assert.deepEqual(Object.fromEntries(new Headers(init?.headers)), {
         authorization: `Bearer ${fixture.technical}`, 'content-type': 'application/json', origin: config.invitationOrigin });
@@ -2174,7 +2175,7 @@ test('Etsy setup exact three-to-four migration switches actual old and target st
     runtimeDigest: 'e'.repeat(64), configBundleDigest: 'f'.repeat(64), migrationInputDigest: '1'.repeat(64),
     previousDigest: manifestDigest(migrationManifest.slice(0, 3)), targetDigest: manifestDigest(migrationManifest),
     target: 'local', driverDigest: '2'.repeat(64), nodeDigest: '3'.repeat(64), cliDigest: '4'.repeat(64), cliOwnFilesDigest: '5'.repeat(64),
-    metadataDigest: '6'.repeat(64), browserOrigin: 'https://app.lovora.us', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(),
+    metadataDigest: '6'.repeat(64), browserOrigin: 'https://app.fizzyglobalco.com', runtimeKeys: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].sort(),
     predecessor: { id: 'dpl_old', revision: '7'.repeat(40), tree: '8'.repeat(40), sourceDigest: '9'.repeat(64), artifactDigest: 'a'.repeat(64), configDigest: 'b'.repeat(64) },
     window: { start: Date.now() - 1000, end: Date.now() + 600000 },
     grants: { exclusiveOwnerLease: 'owned-local-fixture', automatedDelivery: 'disabled', maintenance: 'approved-readiness-interruption',

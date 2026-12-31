@@ -253,4 +253,4 @@ jobs:
             printf '%s\n' 'BE deployment not accepted: eligibility, checked candidate and same-ID final-domain acceptance are required.' | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          printf '%s\n' 'Exact checked main artifact deployed and accepted at the same final-domain deployment ID. No SQL was run.' | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' 'Exact checked main artifact deployed and accepted at api.fizzyglobalco.com with the same deployment ID. No SQL was run.' | tee -a "$GITHUB_STEP_SUMMARY"

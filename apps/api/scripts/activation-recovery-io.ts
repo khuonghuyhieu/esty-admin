@@ -83,8 +83,8 @@ export function recoveryIo(guard: RecoveryGuard, signal: AbortSignal): RecoveryI
   const target = bridgeRecovery;
   const endpoints = [
     `/v13/deployments/${target.candidate}`,
-    `/v9/projects/${target.project}/domains/api.lovora.us`,
-    `/v4/aliases/api.lovora.us?projectId=${target.project}`,
+    `/v9/projects/${target.project}/domains/api.fizzyglobalco.com`,
+    `/v4/aliases/api.fizzyglobalco.com?projectId=${target.project}`,
     `/v6/deployments/${target.candidate}/files`,
     `/v8/deployments/${target.candidate}/files/${target.partitionUid}`,
   ];

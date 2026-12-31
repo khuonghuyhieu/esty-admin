@@ -49,7 +49,7 @@ jobs:
           node-version: 24.22.1
           package-manager-cache: false
       # Native Vercel already deployed. This job never builds, deploys, promotes or proves Owner admission.
-      - name: Verify public documents from the exact production source and deployment
+      - name: Verify app.fizzyglobalco.com documents from the exact production source and deployment
         env:
           FE_GITHUB_TOKEN: ${{ github.token }}
         run: node apps/web/scripts/fe-delivery.mjs smoke

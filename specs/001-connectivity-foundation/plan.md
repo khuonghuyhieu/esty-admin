@@ -1,5 +1,7 @@
 # Implementation plan: Connectivity foundation
 
+**Production domain cutover:** `https://app.fizzyglobalco.com` and `https://api.fizzyglobalco.com` supersede all earlier live targets below. Preserve dated receipts, archived packet digests and original status URLs as evidence only. Follow the [current rollout and rollback instructions](../../README.md#choose-the-workflow-by-ticket-type) and require fresh same-deployment proof.
+
 ## PR33 accepted-main integration
 
 ### Authority, parents and conflict plan

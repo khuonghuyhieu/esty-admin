@@ -103,8 +103,8 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
         accountId: artifactTarget.owner, rootDirectory: 'apps/api', framework: 'nestjs', nodeVersion: '24.x',
         buildCommand: null, installCommand: null, outputDirectory: null,
         link: { type: 'github', org: 'khuonghuyhieu', repo: 'esty-admin', productionBranch: 'main', repoId: 42, deployHooks: [] } });
-      if (path.includes('/domains/')) return Response.json({ name: 'api.lovora.us', projectId: artifactTarget.project, verified: true });
-      if (path.includes('/aliases/')) return Response.json({ alias: 'api.lovora.us', projectId: artifactTarget.project,
+      if (path.includes('/domains/')) return Response.json({ name: 'api.fizzyglobalco.com', projectId: artifactTarget.project, verified: true });
+      if (path.includes('/aliases/')) return Response.json({ alias: 'api.fizzyglobalco.com', projectId: artifactTarget.project,
         deploymentId: fault === 'alias-drift' && creates ? 'dpl_other' : alias });
       if (bridge && path.includes('/env')) return Response.json({ envs: [...activationRuntimeKeys, 'APP_ACTIVATION_CONFIG_DIGEST'].map(key =>
         ({ id: `env_${key}`, key, type: 'sensitive', target: ['production'] })) });
@@ -156,15 +156,15 @@ export function routineProviderFixture(artifact: VerifiedArtifact, fault = '', a
       const body = fault === 'witness-body' ? { status: 'ready', database: 'up', migrations: 'current', extra: true }
         : { status: 'ready', database: 'up', migrations: 'current' };
       return Response.json(body, { headers: attestation, status: fault === 'witness-status' ? 503 : fault === 'witness-redirect' ? 302 : 200 });
-    } else if (['synthetic.vercel.app', 'api.lovora.us'].includes(url.hostname)) {
+    } else if (['synthetic.vercel.app', 'api.fizzyglobalco.com'].includes(url.hostname)) {
       const phase = url.hostname === 'synthetic.vercel.app' ? 'candidate'
         : alias === (bridge?.predecessor.id ?? strict?.packet.predecessor.id) ? 'predecessor' : 'final';
       events.push(`${phase}:${method}:${path}`);
       if (headers.has('x-vercel-protection-bypass') !== (phase === 'candidate')) throw new Error('Synthetic bypass isolation differs.');
       const predecessor = phase === 'predecessor';
       if (strict?.http) return strict.http(url.href, init ?? {}, predecessor);
-      if (method === 'OPTIONS') return headers.get('origin') === 'https://app.lovora.us'
-        ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.lovora.us' } })
+      if (method === 'OPTIONS') return headers.get('origin') === 'https://app.fizzyglobalco.com'
+        ? new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://app.fizzyglobalco.com' } })
         : Response.json({ status: 'unauthorized' }, { status: 401 });
       if (headers.get('authorization') !== `Bearer ${credentials.bearer}`) return Response.json({ status: 'unauthorized' }, {
         status: 401, headers: fault === 'denial-leak' ? { 'x-activation-config-digest': configDigest } : {} });
@@ -433,7 +433,7 @@ export async function strictReleaseFixture(configDigest = runtimeConfigDigest(ro
     driverDigest: f.artifact.manifest.files.find(file => file.path === 'operator/apps/api/build/scripts/etsy-release.js')!.sha256,
     nodeDigest: f.artifact.manifest.build.nodeSha256, cliDigest: sha256(await readFile(join(f.root, 'tools/vercel/dist/vc.js'))),
     cliOwnFilesDigest: f.artifact.manifest.build.tools.find(tool => tool.name === 'vercel')!.filesDigest,
-    browserOrigin: 'https://app.lovora.us', runtimeKeys,
+    browserOrigin: 'https://app.fizzyglobalco.com', runtimeKeys,
     metadataDigest: currentAppMetadata({ envs }, Object.fromEntries(runtimeKeys.map(key => [key, '']))).metadataDigest,
     predecessor: { id: 'dpl_previous', revision: '7'.repeat(40), tree: '8'.repeat(40), sourceDigest: '9'.repeat(64),
       artifactDigest: 'a'.repeat(64), configDigest: predecessorDigest },
@@ -579,14 +579,14 @@ export function historicalProviderFixture(artifact: VerifiedArtifact, fault = ''
         ownerId: artifactTarget.owner, target: 'production', readyState: 'READY', regions: ['icn1'], meta: {
           sourceCommit: prior.controller.revision, sourceDigest: prior.sourceDigest,
           artifactSha256: fault === 'artifact' ? '0'.repeat(64) : prior.artifactDigest } });
-      if (path === '/v4/aliases/api.lovora.us') {
+      if (path === '/v4/aliases/api.fizzyglobalco.com') {
         aliases++;
         if (fault === 'alias' || (fault === 'alias-drift' && aliases > 1)) return Response.json({
-          alias: 'api.lovora.us', projectId: artifactTarget.project, deploymentId: 'dpl_other' });
+          alias: 'api.fizzyglobalco.com', projectId: artifactTarget.project, deploymentId: 'dpl_other' });
       }
     }
     const response = await h.transport(raw, init);
-    if (fault === 'runtime' && url.hostname === 'api.lovora.us' && response.headers.has('x-activation-config-digest')) {
+    if (fault === 'runtime' && url.hostname === 'api.fizzyglobalco.com' && response.headers.has('x-activation-config-digest')) {
       response.headers.set('x-activation-config-digest', '0'.repeat(64));
     }
     return response;

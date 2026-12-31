@@ -34,7 +34,7 @@ export function runtimeInputs(value: unknown, packet: Pick<ActivationPacket, 'br
   if (phase !== 'bridge' && phase !== 'app') refuse();
   const inputs = strings(value, phase === 'bridge' ? runtimeKeys : [...runtimeKeys, ...appKeys]);
   bound(inputs, phase === 'bridge' ? packet.bridgeConfigDigest : packet.appConfigDigest);
-  if (inputs.API_RUNTIME !== 'vercel' || inputs.BROWSER_ORIGIN !== 'https://app.lovora.us'
+  if (inputs.API_RUNTIME !== 'vercel' || inputs.BROWSER_ORIGIN !== 'https://app.fizzyglobalco.com'
     || inputs.APP_SCHEMA_MODE !== (phase === 'bridge' ? 'activation-bridge' : 'strict')
     || inputs.APP_FOUNDATION_ENABLED !== (phase === 'bridge' ? 'false' : 'true')
     || (phase === 'app' && inputs.APP_EMAIL_ENABLED !== 'false')) refuse();

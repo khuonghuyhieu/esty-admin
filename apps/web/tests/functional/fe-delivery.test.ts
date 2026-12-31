@@ -90,7 +90,7 @@ test("failed or malformed native status and another project's URL fail closed", 
     assert.throws(() => classifyStatus({ ...event, target_url }, revision));
     const transport = fixture();
     await assert.rejects(inspectStatus({ ...event, target_url }, transport.fetcher));
-    assert.equal(transport.requested.some(url => url.startsWith("https://app.lovora.us")), false);
+    assert.equal(transport.requested.some(url => url.startsWith("https://app.fizzyglobalco.com")), false);
   }
   assert.throws(() => classifyStatus(event, undefined));
 });
@@ -114,7 +114,7 @@ test("failed current-main lookup emits bounded CLI diagnostics without provider 
     await writeFile(eventPath, JSON.stringify(event));
     for (const scenario of [
       { transport: `return new Response("${canary}", { status: 403, headers: { "x-private": "${canary}", location: "https://example.com/${canary}" } });`, reason: "http-status", httpStatus: 403 },
-      { transport: `return new Response("${canary}", { status: 302, headers: { location: "https://app.lovora.us/${canary}" } });`, reason: "http-status", httpStatus: 302 },
+      { transport: `return new Response("${canary}", { status: 302, headers: { location: "https://app.fizzyglobalco.com/${canary}" } });`, reason: "http-status", httpStatus: 302 },
       { transport: `return new Response("${canary}", { status: 307, headers: { location: "https://api.github.com/other/${canary}" } });`, reason: "http-status", httpStatus: 307 },
       { transport: `return new Response("${canary}", { status: 200 });`, reason: "invalid-response", httpStatus: 200 },
       { transport: `return Response.json({ object: { sha: "${canary}" } });`, reason: "invalid-response", httpStatus: 200 },
@@ -145,7 +145,7 @@ test("failed current-main lookup emits bounded CLI diagnostics without provider 
           assert.deepEqual(init.headers, main
             ? { Accept: "application/vnd.github+json", Authorization: "Bearer ${jobCredentials.token}" }
             : { Accept: "text/html" });
-          if (!main) assert.ok(["https://app.lovora.us/", "https://app.lovora.us/privacy", "https://app.lovora.us/login"].includes(url));
+          if (!main) assert.ok(["https://app.fizzyglobalco.com/", "https://app.fizzyglobalco.com/privacy", "https://app.fizzyglobalco.com/login"].includes(url));
           ${scenario.transport}
         };
       `);
@@ -188,7 +188,7 @@ function fixture(options: { wrongDeployment?: boolean; redirect?: boolean; overs
       mainReads++;
       return Response.json({ object: { sha: options.stale || (options.advance && mainReads > 1) ? "b".repeat(40) : revision } });
     }
-    assert.ok(["https://app.lovora.us/", "https://app.lovora.us/privacy", "https://app.lovora.us/login"].includes(url));
+    assert.ok(["https://app.fizzyglobalco.com/", "https://app.fizzyglobalco.com/privacy", "https://app.fizzyglobalco.com/login"].includes(url));
     return new Response(options.oversized ? "x".repeat(256 * 1024 + 1) : "<!DOCTYPE html><html><body>Public document</body></html>", {
       status: options.redirect ? 302 : 200,
       headers: { "content-type": "text/html; charset=utf-8", "x-lovora-revision": revision, "x-lovora-deployment": options.wrongDeployment ? "dpl_anotherDeployment123456" : deploymentId },
@@ -204,7 +204,7 @@ test("public smoke binds actual responses to the status deployment and both curr
     const result = await smokeProduction(event, transport.fetcher, credentials);
     assert.deepEqual(result, { outcome: "passed", revision, deploymentId, paths: ["/", "/privacy", "/login"], scope: "public-documents-only-not-session-acceptance" });
     if (credentials) assert.equal(JSON.stringify(result).includes(credentials.token), false);
-    assert.equal(transport.requested.filter(url => url.startsWith("https://app.lovora.us")).length, 3);
+    assert.equal(transport.requested.filter(url => url.startsWith("https://app.fizzyglobalco.com")).length, 3);
     assert.equal(transport.requested.filter(url => url.startsWith("https://api.github.com")).length, 3);
   }
 });
@@ -213,7 +213,7 @@ for (const options of [{ wrongDeployment: true }, { redirect: true }, { oversize
   test(`public smoke refuses ${Object.keys(options)[0]} without accepting a status-only success`, async () => {
     const transport = fixture({ ...options, githubToken: jobCredentials.token });
     await assert.rejects(smokeProduction(event, transport.fetcher, jobCredentials));
-    if (options.wrongDeployment) assert.equal(transport.requested.filter(url => url.startsWith("https://app.lovora.us")).length, 6);
+    if (options.wrongDeployment) assert.equal(transport.requested.filter(url => url.startsWith("https://app.fizzyglobalco.com")).length, 6);
   });
 }
 
@@ -221,14 +221,14 @@ test("a stale source never probes production and cannot become a successful smok
   const transport = fixture({ stale: true, githubToken: jobCredentials.token });
   assert.deepEqual(await inspectStatus(event, transport.fetcher, jobCredentials), { outcome: "skipped", reason: "stale-source" });
   await assert.rejects(smokeProduction(event, transport.fetcher, jobCredentials));
-  assert.equal(transport.requested.some(url => url.startsWith("https://app.lovora.us")), false);
+  assert.equal(transport.requested.some(url => url.startsWith("https://app.fizzyglobalco.com")), false);
 });
 
 test("alias propagation waits through absent, missing and stale identity before accepting exact documents", async () => {
   const transport = fixture();
   let homeReads = 0;
   const fetcher: typeof fetch = async (input, init) => {
-    if (String(input) === "https://app.lovora.us/") {
+    if (String(input) === "https://app.fizzyglobalco.com/") {
       homeReads++;
       if (homeReads === 1) return new Response("Alias pending", { status: 404 });
       if (homeReads === 2) return new Response("<!doctype html><html></html>", { headers: { "content-type": "text/html" } });
@@ -249,7 +249,7 @@ test("alias readiness cannot extend the shared request deadline", async context 
   const timer = setTimeout(() => controller.abort(), 25);
   try {
     await assert.rejects(smokeProduction(event, transport.fetcher), { name: "AbortError" });
-    assert.equal(transport.requested.filter(url => url.startsWith("https://app.lovora.us")).length, 1);
+    assert.equal(transport.requested.filter(url => url.startsWith("https://app.fizzyglobalco.com")).length, 1);
   } finally { clearTimeout(timer); }
 });
 
@@ -257,7 +257,7 @@ test("alias readiness does not retry server failures or accept a pending deploym
   const transport = fixture();
   let publicReads = 0;
   const fetcher: typeof fetch = async (input, init) => {
-    if (String(input).startsWith("https://app.lovora.us")) {
+    if (String(input).startsWith("https://app.fizzyglobalco.com")) {
       publicReads++;
       return new Response("Unavailable", { status: 503 });
     }

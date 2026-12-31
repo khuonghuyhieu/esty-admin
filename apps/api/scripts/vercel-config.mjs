@@ -35,8 +35,8 @@ export function vercelConfiguration(runtime, operator) {
   if (runtime.VERCEL !== undefined && (runtime.API_RUNTIME !== 'vercel' || runtime.VERCEL !== '1' || runtime.RENDER !== undefined)) fail();
   if (runtime.PORT !== undefined && (!runtime.API_RUNTIME || !/^[1-9]\d{0,4}$/.test(runtime.PORT) || Number(runtime.PORT) > 65535)) fail();
   if (!/^[a-f0-9]{64}$/.test(runtime.PREVIEW_ACCESS_KEY ?? '')
-    || (runtime.BROWSER_ORIGIN !== undefined && runtime.BROWSER_ORIGIN !== 'https://app.lovora.us')
+    || (runtime.BROWSER_ORIGIN !== undefined && runtime.BROWSER_ORIGIN !== 'https://app.fizzyglobalco.com')
     || (operator.MIGRATION_TARGET !== undefined && operator.MIGRATION_TARGET !== 'supabase')
     || (operator.MIGRATION_CONFIRM_PROJECT_REF !== undefined && operator.MIGRATION_CONFIRM_PROJECT_REF !== tuple.SUPABASE_PROJECT_REF)) fail();
-  return { runtime: { ...convertedRuntime, API_RUNTIME: 'vercel', PREVIEW_ACCESS_KEY: runtime.PREVIEW_ACCESS_KEY, BROWSER_ORIGIN: 'https://app.lovora.us' }, operator: convertedOperator };
+  return { runtime: { ...convertedRuntime, API_RUNTIME: 'vercel', PREVIEW_ACCESS_KEY: runtime.PREVIEW_ACCESS_KEY, BROWSER_ORIGIN: 'https://app.fizzyglobalco.com' }, operator: convertedOperator };
 }

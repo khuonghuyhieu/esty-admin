@@ -105,7 +105,7 @@ test('HTTP disconnect and application shutdown release pending operations', asyn
 test('Vercel denies all unauthorized routes and unsafe preflights before any database connection', async () => {
   const peer = await silentPeer();
   const config = { ...parseConfig({ DATABASE_URL: url(peer.port) }), runtime: 'vercel' as const,
-    browserOrigin: 'https://app.lovora.us', previewAccessKey: 'a'.repeat(64) };
+    browserOrigin: 'https://app.fizzyglobalco.com', previewAccessKey: 'a'.repeat(64) };
   const app = await createApplication(config);
   await app.listen(0, '127.0.0.1');
   const origin = await app.getUrl();
@@ -437,7 +437,7 @@ test('hosted strict twelve and distinct provisioning bridges preserve protected 
     SUPABASE_PROJECT_REF: 'eotmpaliqcxxcotrcols', SUPABASE_SESSION_HOST: 'aws-0-ap-northeast-2.pooler.supabase.com',
     SUPABASE_DATABASE_NAME: 'postgres', SUPABASE_DATABASE_USER: 'app_runtime.eotmpaliqcxxcotrcols',
     DATABASE_URL: 'postgresql://app_runtime.eotmpaliqcxxcotrcols:synthetic-only@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres',
-    BROWSER_ORIGIN: 'https://app.lovora.us', PREVIEW_ACCESS_KEY: 'a'.repeat(64),
+    BROWSER_ORIGIN: 'https://app.fizzyglobalco.com', PREVIEW_ACCESS_KEY: 'a'.repeat(64),
     APP_FOUNDATION_ENABLED: 'true', APP_WORKSPACE_ID: randomUUID(),
     APP_AUTH_URL: 'https://eotmpaliqcxxcotrcols.supabase.co/auth/v1', APP_AUTH_API_KEY: 'sb_publishable_owned_fixture',
     APP_EMAIL_ENABLED: 'false', APP_RETENTION_POLICY_ID: 'owned-fixture',

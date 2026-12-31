@@ -335,7 +335,7 @@ All Etsy fields below are server-only. Set exact approved values through a separ
 | `ETSY_ENABLED` | Absent/`false` disables; only literal `true` enables. Keep disabled pending explicit bounded activation authority. Enabled configuration requires `APP_FOUNDATION_ENABLED=true`. |
 | `ETSY_CLIENT_ID` | Existing registered app identifier, `[A-Za-z0-9_-]{1,256}`; not a newly registered app. |
 | `ETSY_SHARED_SECRET` | Existing app shared secret, `[A-Za-z0-9_-]{1,256}`; not an OAuth access/refresh token. |
-| `ETSY_CALLBACK_URL` | Exactly `https://api.lovora.us/integrations/etsy/callback`. |
+| `ETSY_CALLBACK_URL` | Exactly `https://api.fizzyglobalco.com/integrations/etsy/callback`. |
 | `ETSY_RETURN_ORIGIN` | Owner-approved canonical HTTPS origin only; no credentials, path, query or fragment, including no trailing slash. |
 | `ETSY_INVITATION_ORIGIN` | Independently approved canonical HTTPS origin with the same origin-only constraints; a configured origin does not create a recipient confirmation page. |
 | `ETSY_INVITATION_TTL_SECONDS` | Explicit decimal integer300–604800, no leading zero; owner selects policy. Distinct from the300-second OAuth attempt. |
@@ -544,7 +544,7 @@ Only after source/local evidence, separately authorized review, publication/arti
 
 1. Reuse owner-confirmed **existing** registered/access-enabled app and resources. Bind exact non-secret app/target-shop configuration and callback/return origins through the later approved setup mechanism; do not request approval evidence again. Do not register a new app, assume a sandbox or infer Commercial eligibility from a key's existence.
 2. Owner provisions the minimum server-only app credentials and versioned encryption keyring using an approved secure channel. Never send secrets through chat, argv, screenshots, reports or repository files; preserve originals and do not silently redo setup.
-3. Verify exact `https://api.lovora.us/integrations/etsy/callback` registration, TLS/platform routing and query/body/header logging redaction under explicit hosted/provider authorization. Keep ordinary API bearer protection. If the platform cannot satisfy callback privacy/access, stop real consent and report the specific blocker.
+3. Verify exact `https://api.fizzyglobalco.com/integrations/etsy/callback` registration, TLS/platform routing and query/body/header logging redaction under explicit hosted/provider authorization. Keep ordinary API bearer protection. If the platform cannot satisfy callback privacy/access, stop real consent and report the specific blocker.
 4. If authorized, one server-side `GET /v3/application/openapi-ping` establishes only current application access/application_id. It does not prove user consent, shops_r or shop ownership.
 5. Create one approved invitation row, open it without side effects, then explicitly start one bound OAuth attempt; intended account performs real Etsy consent. Observe the exact HTTPS callback, single exchange, encrypted candidate, getMe identity and matching getShop projection before claiming connection active. Record actual scopes/expiry and safe IDs/statuses, never raw code/state/token/link or provider bodies.
 6. Under separate explicit lifecycle permission, exercise a real refresh and subsequent identity/read, same-account reconnect, local disconnect and owner-performed Etsy Revoke. Record actual returned rotation behavior and observed denial without extrapolating token reuse/grace or global revocation. A withheld lifecycle grant remains an open acceptance gate, not a simulated pass.

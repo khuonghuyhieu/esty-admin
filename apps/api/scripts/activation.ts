@@ -269,7 +269,7 @@ async function worker(run: ActivationRun, phase: ActivationPhase, artifact: Veri
     if (!id || !current.events.some(event => event.phase === phase && event.kind === 'promotion-intent')) refuse();
     await provider.currentMain(); await provider.binding(id);
     if (!(await provider.inspect(id)).ready) refuse();
-    await provider.attest(id); await provider.http('https://api.lovora.us', false); await provider.binding(id);
+    await provider.attest(id); await provider.http('https://api.fizzyglobalco.com', false); await provider.binding(id);
     return publicOutcome({ phase, deploymentId: id, config: phase === 'bridge' ? packet.bridgeConfigDigest : packet.appConfigDigest }, 'not_started', 1, id);
   }
   if (!cli.endsWith('/vercel/dist/vc.js')

@@ -858,3 +858,11 @@ Both owned fixtures were explicitly released and guarded-cleaned. Fresh P2 clean
 Production SMTP/sender/setup, hosted006 HTTPS/Secure-cookie/runtime integration, other browser engines, owner visual acceptance,001-owned hosted migration delivery and Git/publication/deployment remain separate gates. Existing BE hosted PASS and completed owner setup are preserved, not invalidated or automatically repeated. Local006 acceptance is not hosted/owner/product approval.
 
 This entry and README's006 section are additive under the fresh exclusive shared-document lease; every pre-existing BE001/005/010/hosted/automation/history byte is preserved. Runtime nine-file protected-hash receipts predate these two authorized documentation additions; no source/artifact baseline was rewritten. No source edit, test/build/install/runtime/reviewer/Git/cloud action occurred in this closeout. Return the shared-document lease explicitly, then STOP WRITES.
+
+## 001 / 010 · Step 6 — Production domain migration
+
+Current delivery targets are `https://app.fizzyglobalco.com` and `https://api.fizzyglobalco.com`. The exact Etsy callback is `https://api.fizzyglobalco.com/integrations/etsy/callback`. Prior receipts retain their original hosts and do not prove the new deployment.
+
+Node 24 local checks: API suite 1,567 passed, 11 skipped; web and API typechecks passed; focused web tests 30/30 passed; activation probe/recovery 101 passed, 70 skipped. The coordinator reported 322/322 web tests passed and independently compared `activation-input-helper` on baseline `6136085` and the proposed changes: both had 17 passed, 79 failed and 8 skipped, with identical failing tests.
+
+No hosted actions or invitation feature changes. The account redirect `/auth/invitation` still has no web route. Production environment alignment, updated configuration digests, deployment and fresh hosted acceptance remain pending.
